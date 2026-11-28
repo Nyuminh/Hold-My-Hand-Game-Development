@@ -54,16 +54,35 @@ namespace Blocks.Gameplay.Core
             yield return new WaitForSeconds(1);
             actor.CoreMovement.SetPosition(launch + new Vector3(host ? -2 : 0, .12f, -.7f));
             yield return new WaitForSeconds(1);
-            if (!host) actor.CoreMovement.SetPosition(launch + new Vector3(-2, -3.2f, 3.8f));
             bool chainTest = Environment.GetCommandLineArgs().Contains("-chainQA");
-            bool measuredTaut = false;
-            bool caught = false;
+            int fullLinks = tether.GetComponentsInChildren<MeshFilter>().Length;
+            if (chainTest)
+            {
+                if (host) tether.RequestHaul();
+                yield return new WaitForSeconds(.35f);
+                if (tether.IsSuspended || tether.DeployedLength != CoopTetherChain.Length || fullLinks == 0)
+                { Fail("grounded haul"); yield break; }
+                Debug.Log("PASS grounded haul ignored");
+            }
+            if (!host) actor.CoreMovement.SetPosition(launch + new Vector3(-2, -3.2f, 3.8f));
+            bool caught = false, shortened = false;
             while (Time.realtimeSinceStartup < deadline)
             {
-                if (chainTest && tether.IsSuspended && !measuredTaut)
+                if (chainTest && !shortened && tether.IsSuspended &&
+                    tether.DeployedLength < CoopTetherChain.Length - .15f &&
+                    tether.GetComponentsInChildren<MeshFilter>().Length < fullLinks)
                 {
-                    measuredTaut = MeasureChain(tether, true);
-                    if (!measuredTaut) { yield return null; continue; }
+                    shortened = true;
+                    Debug.Log($"PASS reeled chain {tether.DeployedLength:F2} m");
+                    if (host)
+                    {
+                        tether.RequestSetHauling(false);
+                        float held = tether.DeployedLength;
+                        yield return new WaitForSeconds(.3f);
+                        if (held != tether.DeployedLength || !tether.IsSuspended) { Fail("released reel"); yield break; }
+                        Debug.Log("PASS released reel holds length");
+                        tether.RequestHaul();
+                    }
                 }
                 if (tether.IsSuspended && !caught)
                 {
@@ -77,7 +96,12 @@ namespace Blocks.Gameplay.Core
                     Debug.Log("PASS replicated rescue on " + (host ? "host" : "client"));
                     if (chainTest)
                     {
-                        if (!MeasureChain(tether, false)) { Fail("slack chain after rescue"); yield break; }
+                        yield return new WaitForSeconds(.4f);
+                        if (!shortened || tether.DeployedLength != CoopTetherChain.Length ||
+                            tether.GetComponentsInChildren<MeshFilter>().Length != fullLinks ||
+                            !actor.CoreMovement.IsMovementEnabled || !actor.CoreMovement.IsGrounded)
+                        { Fail("standing after rescue"); yield break; }
+                        Debug.Log("PASS full chain and grounded movement restored");
                         // Leave time for the other peer to receive the final rescue state.
                         yield return new WaitForSeconds(host ? 4 : 2);
                         Application.Quit(0);
@@ -90,35 +114,6 @@ namespace Blocks.Gameplay.Core
             }
             Debug.LogError("FAIL rescue on " + (host ? "host" : "client") + " at " + actor.transform.position + " caught=" + caught);
             Application.Quit(3);
-        }
-
-        static bool MeasureChain(CoopTetherChain tether, bool taut)
-        {
-            if (!tether.ChainVisible) return false;
-            var links = tether.GetComponentsInChildren<MeshFilter>();
-            if (links.Length == 0) return false;
-            var expected = tether.chainModel.GetComponentInChildren<MeshFilter>().sharedMesh;
-            float pitch = CoopTetherChain.Length / links.Length;
-            Vector3 start = default, end = default;
-            float length = 0, maxGap = 0, lowest = float.MaxValue;
-            for (int i = 0; i < links.Length; i++)
-            {
-                if (links[i].sharedMesh != expected) return false;
-                var node = links[i].transform;
-                var center = node.TransformPoint(expected.bounds.center);
-                var half = node.up * (.5f * pitch);
-                var from = center - half;
-                if (i == 0) start = from; else maxGap = Mathf.Max(maxGap, Vector3.Distance(end, from));
-                end = center + half;
-                length += Vector3.Distance(from, end);
-                lowest = Mathf.Min(lowest, center.y);
-            }
-            float span = Vector3.Distance(start, end);
-            float sag = Mathf.Min(start.y, end.y) - lowest;
-            if (Mathf.Abs(length - CoopTetherChain.Length) > .003f || maxGap > .003f ||
-                (taut ? span < length - .12f : span > length - 1 || sag < .1f)) return false;
-            Debug.Log($"PASS {(taut ? "taut" : "slack")} chain: {links.Length} links, length={length:F4}, span={span:F3}, sag={sag:F3}, joint error={maxGap:F5}");
-            return true;
         }
 
         IEnumerator Puzzles(CorePlayerManager actor, bool host)
