@@ -11518,6 +11518,18 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 2939188532340873674, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
+      propertyPath: m_LocalScale.x
+      value: 2359.985
+      objectReference: {fileID: 0}
+    - target: {fileID: 2939188532340873674, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
+      propertyPath: m_LocalScale.y
+      value: 2359.985
+      objectReference: {fileID: 0}
+    - target: {fileID: 2939188532340873674, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
+      propertyPath: m_LocalScale.z
+      value: 2359.985
+      objectReference: {fileID: 0}
     - target: {fileID: 6507723845665482283, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
       propertyPath: m_Name
       value: Day-Night-Manager
@@ -30165,6 +30177,10 @@ MonoBehaviour:
   rearTriggerDistance: 0
   frontGatePosition: {fileID: 0}
   rearGatePosition: {fileID: 0}
+  rearDoorInnerLeft: {fileID: 0}
+  rearDoorInnerRight: {fileID: 0}
+  rearDoorOuter: {fileID: 0}
+  rearDoorOpenDuration: 1.8
 --- !u!95 &1307790720
 Animator:
   serializedVersion: 7
