@@ -15,6 +15,10 @@ namespace Blocks.Gameplay.Core
         public AbyssFallTrigger abyss;
         public event System.Action CrewFell;
         readonly NetworkVariable<int> suspended = new(); // 2: Child hanging, 3: Dad has pulled the pair into the abyss
+        readonly NetworkVariable<float> deployedLength = new(Length);
+        public float DeployedLength => deployedLength.Value;
+        bool pullKeyWasDown;
+        CorePlayerManager bracedDad;
         readonly NetworkVariable<bool> hauling = new();
         readonly NetworkVariable<bool> isChainEnabled = new(true);
         public bool IsChainEnabled => isChainEnabled.Value;
@@ -48,7 +52,7 @@ namespace Blocks.Gameplay.Core
 
         public void RequestSetHauling(bool isPulling)
         {
-            if (!IsSpawned) return;
+            if (!IsSpawned || !dad || !dad.IsOwner || (isPulling && !IsSuspended)) return;
             if (IsServer)
             {
                 SetHaulingInternal(isPulling);
@@ -63,7 +67,7 @@ namespace Blocks.Gameplay.Core
         void SetHaulingRpc(bool isPulling, RpcParams rpc = default)
         {
             var anchor = dad;
-            if (anchor && (anchor.OwnerClientId == rpc.Receive.SenderClientId || IsServer))
+            if (anchor && anchor.OwnerClientId == rpc.Receive.SenderClientId)
             {
                 SetHaulingInternal(isPulling);
             }
@@ -71,7 +75,7 @@ namespace Blocks.Gameplay.Core
 
         void SetHaulingInternal(bool isPulling)
         {
-            if (isPulling && (!Supported(dad) && suspended.Value == 2)) return;
+            if (isPulling && (!IsChainEnabled || !IsSuspended || !dad || !Supported(dad))) return;
             if (hauling.Value != isPulling)
             {
                 hauling.Value = isPulling;
@@ -86,21 +90,35 @@ namespace Blocks.Gameplay.Core
         Transform dadHand, childHand;
         HangingChain chain;
         public bool ChainVisible => chain != null && chain.Visible;
+        Vector3? caughtEdge;
+        Vector3 edgeInward;
         bool wasTaut;
         float recoverAt;
         float nextSound;
 
-        void Awake()
+        public override void OnNetworkSpawn()
         {
             if (chainModel) chain = new HangingChain(transform, chainModel, Length);
         }
 
-        public override void OnNetworkDespawn() => chain?.Hide();
+        public override void OnNetworkDespawn()
+        {
+            ReleaseStance();
+            chain?.Hide();
+        }
+
+        void ReleaseStance()
+        {
+            if (bracedDad && LevelOnePlayer.IsAlive(bracedDad)) bracedDad.SetMovementInputEnabled(true);
+            bracedDad = null;
+        }
 
         void LateUpdate()
         {
             if (!IsSpawned || !isChainEnabled.Value)
             {
+                ReleaseStance();
+                if (dad) dad.GetComponentInChildren<CoreAnimator>()?.SetPullingRope(false);
                 chain?.Hide();
                 return;
             }
@@ -124,7 +142,9 @@ namespace Blocks.Gameplay.Core
             if (IsServer)
             {
                 bool dadBelow = abyss != null && abyss.Below(dad.transform);
-                bool childBelow = abyss != null && abyss.Below(child.transform);
+                bool childBelow = (abyss != null && abyss.Below(child.transform)) ||
+                                  (dad.transform.position.y - child.transform.position.y > .8f);
+                childBelow &= !Supported(child);
                 if (dadBelow && suspended.Value != 3)
                 {
                     suspended.Value = 3;
@@ -142,9 +162,35 @@ namespace Blocks.Gameplay.Core
                 wasTaut = distance > Length;
             }
 
-            UpdateCrew();
-            ConstrainHands(Anchor(child, childHand) - Anchor(dad, dadHand));
-            chain?.Step(Anchor(dad, dadHand), Anchor(child, childHand), Time.deltaTime);
+            if (!IsSuspended) caughtEdge = null;
+            else if (!caughtEdge.HasValue && TryFindCliffEdge(dad.transform.position, child.transform.position, out var edge, out var normal))
+            {
+                caughtEdge = edge;
+                edgeInward = -Vector3.ProjectOnPlane(normal, Vector3.up).normalized;
+            }
+            Vector3? cliffEdge = caughtEdge;
+
+            if (IsServer && hauling.Value && IsSuspended)
+            {
+                if (!Supported(dad)) SetHaulingInternal(false);
+                else
+                {
+                    float minimum = cliffEdge.HasValue ? Vector3.Distance(a, cliffEdge.Value) + .25f : .5f;
+                    deployedLength.Value = Mathf.MoveTowards(DeployedLength, Mathf.Min(DeployedLength, minimum), 5f * Time.deltaTime);
+                }
+            }
+            UpdateCrew(cliffEdge);
+
+            if (!IsSuspended)
+            {
+                ConstrainHands(b - a);
+            }
+
+            float? groundY = null;
+            if (suspended.Value == 0 && TryFloor(dad, out var dadFloor) && TryFloor(child, out var childFloor) &&
+                Mathf.Abs(dadFloor.point.y - childFloor.point.y) < .08f)
+                groundY = (dadFloor.point.y + childFloor.point.y) * .5f;
+            chain?.Step(Anchor(dad, dadHand), Anchor(child, childHand), Time.deltaTime, DeployedLength, cliffEdge, groundY);
 
             // Cập nhật Animation kéo dây (Pulling A Rope / Pull Chain) trên Ba
             UpdateDadPullAnimation();
@@ -152,7 +198,13 @@ namespace Blocks.Gameplay.Core
 
         void UpdateDadPullAnimation()
         {
+            if (bracedDad && (!hauling.Value || !IsSuspended || bracedDad != dad)) ReleaseStance();
             if (dad == null) return;
+            if (hauling.Value && IsSuspended && dad.IsOwner && dad.MovementInputEnabled)
+            {
+                dad.SetMovementInputEnabled(false);
+                bracedDad = dad;
+            }
             var dadAnimator = dad.GetComponentInChildren<CoreAnimator>();
             if (dadAnimator != null)
             {
@@ -171,14 +223,14 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        void UpdateCrew()
+        void UpdateCrew(Vector3? cliffEdge)
         {
             if (suspended.Value == 3)
             {
                 if (child.IsOwner)
                 {
-                    var target = dad.transform.position + Vector3.down;
-                    child.CoreMovement.SetPosition(Vector3.MoveTowards(child.transform.position, target, 30f * Time.deltaTime), false);
+                    var fallTarget = dad.transform.position + Vector3.down;
+                    child.CoreMovement.SetPosition(Vector3.MoveTowards(child.transform.position, fallTarget, 30f * Time.deltaTime), false);
                     child.CoreMovement.SetVerticalVelocity(-9f);
                 }
                 return;
@@ -187,108 +239,154 @@ namespace Blocks.Gameplay.Core
             var fallen = child;
             var anchor = dad;
 
-            // Nhấn hoặc giữ phím E/F để Ba gồng sức kéo Con (cả trên mặt đất lẫn khi Con rơi lơ lửng)
-            if (anchor != null && anchor.IsOwner)
+            if (!IsSuspended)
+            {
+                pullKeyWasDown = false;
+                return;
+            }
+            if (anchor.IsOwner && !anchor.TryGetComponent<SoloCompanionDummy>(out _))
             {
                 bool pullPressed = false;
 #if ENABLE_INPUT_SYSTEM
                 if (Keyboard.current != null)
                 {
-                    pullPressed = Keyboard.current.eKey.isPressed || Keyboard.current.fKey.isPressed;
+                    pullPressed = Keyboard.current.gKey.isPressed;
                 }
 #else
-                pullPressed = Input.GetKey(KeyCode.E) || Input.GetKey(KeyCode.F);
+                pullPressed = Input.GetKey(KeyCode.G);
 #endif
 
-                if (pullPressed != hauling.Value)
+                if (pullPressed != pullKeyWasDown)
                 {
+                    pullKeyWasDown = pullPressed;
                     RequestSetHauling(pullPressed);
                 }
             }
 
-            if (suspended.Value == 0)
+            if (hauling.Value && anchor.IsOwner)
+                anchor.CoreMovement.ResetMovementForces();
+            if (IsServer && hauling.Value && Time.time >= nextSound)
             {
-                // Khi ở trên mặt đất: Ba kéo dây xích thì Con được kéo êm ái lại gần Ba
-                if (hauling.Value && fallen != null && anchor != null)
-                {
-                    if (fallen.IsOwner)
-                    {
-                        var groundCc = fallen.GetComponent<CharacterController>();
-                        if (groundCc != null && groundCc.enabled)
-                        {
-                            Vector3 toDad = anchor.transform.position - fallen.transform.position;
-                            toDad.y = 0;
-                            if (toDad.magnitude > 1.8f)
-                            {
-                                groundCc.Move(toDad.normalized * (5.5f * Time.deltaTime));
-                            }
-                        }
-                    }
-                    if (IsServer && Time.time >= nextSound)
-                    {
-                        ClinkRpc();
-                        nextSound = Time.time + 0.5f;
-                    }
-                }
-                return;
+                ClinkRpc();
+                nextSound = Time.time + .35f;
             }
 
-            if (!fallen.IsOwner) return;
-            var cc = fallen.GetComponent<CharacterController>();
-            if (!cc.enabled) return;
-
-            // Tính điểm neo thực tế (nếu dây vắt qua mép vực thì điểm neo là mép đá)
-            Vector3 anchorPos = Anchor(dad, dadHand);
-            if (Physics.Linecast(anchorPos, Anchor(child, childHand), out var ledgeHit, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
-                && ledgeHit.collider is not CharacterController)
+            if (!fallen.IsOwner || !fallen.TryGetComponent<CharacterController>(out var cc) || !cc.enabled) return;
+            Vector3 hand = Anchor(anchor, dadHand);
+            Vector3 pivot = cliffEdge ?? hand;
+            Vector3 inward = cliffEdge.HasValue ? edgeInward : Vector3.zero;
+            if (inward == Vector3.zero)
+                inward = Vector3.ProjectOnPlane(anchor.transform.position - fallen.transform.position, Vector3.up).normalized;
+            float floorY = cliffEdge?.y ?? anchor.transform.position.y;
+            Vector3 feet = fallen.transform.position;
+            float horizontal = Vector3.ProjectOnPlane(feet - pivot, Vector3.up).magnitude;
+            float hangingLength = Mathf.Max(.25f, DeployedLength - Vector3.Distance(hand, pivot));
+            if ((hauling.Value || hangingLength < 1.5f) && feet.y >= floorY - 1.2f && horizontal < 2f)
             {
-                anchorPos = ledgeHit.point;
-            }
-
-            float usedOnPlatform = Vector3.Distance(Anchor(dad, dadHand), anchorPos);
-            float maxHangLength = Mathf.Max(1.2f, Length - usedOnPlatform);
-
-            if (!hauling.Value)
-            {
-                // ─── Hình 1: Đưa con về phương thẳng đứng theo trọng lực vật lý ───
-                // Trọng tâm treo cân bằng là điểm thẳng đứng ngay dưới điểm neo
-                Vector3 plumbLineOffset = new Vector3(anchorPos.x - fallen.transform.position.x, 0, anchorPos.z - fallen.transform.position.z);
-                
-                // Kéo dạt về phương thẳng đứng tự nhiên như con lắc
-                float swingDamping = 6.0f;
-                cc.Move(plumbLineOffset * (swingDamping * Time.deltaTime));
-
-                // Tác dụng trọng lực rơi xuống cho đến khi đạt độ dài tối đa của xích
-                float currentDistFromAnchor = Vector3.Distance(anchorPos, fallen.transform.position);
-                if (currentDistFromAnchor < maxHangLength - 0.05f)
+                // The edge probe sits slightly outside the rock. Land a full metre inward.
+                Vector3 landing = cliffEdge.HasValue ? pivot + inward : anchor.transform.position;
+                if (Physics.Raycast(landing + Vector3.up, Vector3.down, out var top, 2f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                    top.collider is not CharacterController && top.normal.y >= Mathf.Cos(cc.slopeLimit * Mathf.Deg2Rad))
                 {
-                    cc.Move(Vector3.down * (12.0f * Time.deltaTime));
-                }
-                else
-                {
-                    // Khi xích đã căng thẳng đứng: ghìm vị trí chắc chắn
-                    Vector3 radial = (fallen.transform.position - anchorPos).normalized;
-                    Vector3 targetPos = anchorPos + radial * maxHangLength;
-                    cc.Move(targetPos - fallen.transform.position);
-                    fallen.CoreMovement.SetVerticalVelocity(0);
-                }
-            }
-            else
-            {
-                // ─── Đang gồng sức kéo Con lên (Hauling) ───
-                var delta = anchor.transform.position - fallen.transform.position;
-                Vector3 destination = anchor.transform.position + Vector3.up * 0.7f;
-                if (delta.y > -0.25f)
-                {
-                    destination = new Vector3(fallen.transform.position.x, destination.y, fallen.transform.position.z);
-                }
-                cc.Move(Vector3.ClampMagnitude(destination - fallen.transform.position, 6.5f * Time.deltaTime));
-
-                if (delta.magnitude < 1.35f)
-                {
+                    fallen.CoreMovement.SetPosition(top.point + Vector3.up * .08f);
+                    fallen.CoreMovement.ResetMovementForces();
                     FinishRpc();
+                    return;
                 }
             }
+
+            // Leave room for the capsule outside the wall as the free span shortens.
+            Vector3 target = pivot - inward * (cc.radius + cc.skinWidth + .08f)
+                - Vector3.up * hangingLength;
+            if (cliffEdge.HasValue && hangingLength < 1.2f)
+                target.y += (1.2f - hangingLength);
+            // Keep the whole capsule outside the lip. The animated hand can be
+            // closer to the wall than its centre, especially on the tutorial bot.
+            Vector3 correction = target - cc.bounds.center;
+            correction.y = target.y - Anchor(fallen, childHand).y;
+            fallen.CoreMovement.SetVerticalVelocity(0f);
+            cc.Move(Vector3.ClampMagnitude(correction, 12f * Time.deltaTime));
+        }
+
+        bool TryFindCliffEdge(Vector3 dadPos, Vector3 childPos, out Vector3 cliffEdge, out Vector3 cliffNormal)
+        {
+            cliffEdge = Vector3.zero;
+            cliffNormal = Vector3.zero;
+
+            // Xác định cao độ sàn thực tế dưới chân Ba
+            float floorY = dadPos.y;
+            if (Physics.Raycast(dadPos + Vector3.up * 0.5f, Vector3.down, out var floorHit, 1.5f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && floorHit.collider is not CharacterController)
+            {
+                floorY = floorHit.point.y;
+            }
+
+            // Chỉ tìm mép vực khi Con đang ở thấp hơn sàn của Ba
+            if (childPos.y >= floorY - 0.25f) return false;
+
+            Vector3 toChildH = new Vector3(childPos.x - dadPos.x, 0f, childPos.z - dadPos.z);
+            float distH = toChildH.magnitude;
+            if (distH < 0.10f) return false;
+
+            Vector3 dir = toChildH / distH;
+
+            // Cách 1: Bắn tia ngang từ phía Con hướng vào Ba ở cao độ vách đá (floorY - 0.15m)
+            Vector3 probeStart = new Vector3(childPos.x, floorY - 0.15f, childPos.z);
+            if (Physics.Raycast(probeStart, -dir, out var hit, distH + 2.0f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && hit.collider is not CharacterController)
+            {
+                cliffNormal = hit.normal;
+                cliffEdge = new Vector3(hit.point.x, floorY + 0.035f, hit.point.z) + dir * 0.04f;
+                return true;
+            }
+
+            // Cách 2: Quét nhị phân từ vị trí Ba ra phía Con dọc mặt sàn để tìm chính xác mép sàn/gờ đá
+            float low = 0f;
+            float high = Mathf.Max(distH, Length);
+            bool foundHole = false;
+
+            // Tìm điểm ngoài rìa không còn sàn
+            for (float d = Mathf.Min(distH, 1.0f); d <= high; d += 0.5f)
+            {
+                Vector3 checkP = dadPos + dir * d;
+                bool hasGround = Physics.Raycast(checkP + Vector3.up * 0.35f, Vector3.down, out var gHit, 0.7f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                    gHit.collider is not CharacterController &&
+                    Mathf.Abs(gHit.point.y - floorY) < 0.35f;
+
+                if (!hasGround)
+                {
+                    high = d;
+                    low = Mathf.Max(0f, d - 0.5f);
+                    foundHole = true;
+                    break;
+                }
+            }
+
+            if (foundHole)
+            {
+                for (int iter = 0; iter < 6; iter++)
+                {
+                    float mid = (low + high) * 0.5f;
+                    Vector3 midP = dadPos + dir * mid;
+                    bool hasGround = Physics.Raycast(midP + Vector3.up * 0.35f, Vector3.down, out var gHit, 0.7f,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                        gHit.collider is not CharacterController &&
+                        Mathf.Abs(gHit.point.y - floorY) < 0.35f;
+
+                    if (hasGround) low = mid;
+                    else high = mid;
+                }
+
+                Vector3 edgePos = dadPos + dir * low;
+                edgePos.y = floorY + 0.035f;
+                cliffNormal = dir;
+                cliffEdge = edgePos + dir * 0.04f;
+                return true;
+            }
+
+            return false;
         }
 
         static Transform Hand(CorePlayerManager actor, HumanBodyBones bone)
@@ -298,8 +396,11 @@ namespace Blocks.Gameplay.Core
             return null;
         }
 
-        static bool Supported(CorePlayerManager actor) => Physics.Raycast(actor.transform.position + Vector3.up * .15f,
-            Vector3.down, .65f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        static bool Supported(CorePlayerManager actor) => TryFloor(actor, out _);
+
+        static bool TryFloor(CorePlayerManager actor, out RaycastHit hit) =>
+            Physics.Raycast(actor.transform.position + Vector3.up * .15f, Vector3.down, out hit, .65f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && hit.collider is not CharacterController;
 
         static Vector3 Anchor(CorePlayerManager actor, Transform hand) =>
             hand ? hand.position : actor.transform.position + Vector3.up;
@@ -317,7 +418,7 @@ namespace Blocks.Gameplay.Core
             float excess = distance - Length;
             var first = dad.GetComponent<CharacterController>();
             var second = child.GetComponent<CharacterController>();
-            bool moveDad = dad.IsOwner && first.enabled && !IsSuspended;
+            bool moveDad = dad.IsOwner && first.enabled && !IsSuspended && !hauling.Value;
             bool moveChild = child.IsOwner && second.enabled;
 
             // Lực kéo đàn hồi êm dịu, chống giật mạnh đột ngột
@@ -343,28 +444,15 @@ namespace Blocks.Gameplay.Core
         }
 
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
-        void HaulRpc(RpcParams rpc = default)
-        {
-            var anchor = dad;
-            if (anchor && (anchor.OwnerClientId == rpc.Receive.SenderClientId || IsServer))
-            {
-                SetHaulingInternal(true);
-            }
-        }
-
-        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         void FinishRpc(RpcParams rpc = default)
         {
-            var fallen = child;
-            if (hauling.Value && fallen && fallen.OwnerClientId == rpc.Receive.SenderClientId && dad && child &&
-                Vector3.Distance(dad.transform.position, child.transform.position) < 2)
-            {
-                ClearCatch();
-            }
+            if (IsSuspended && child && child.OwnerClientId == rpc.Receive.SenderClientId) ClearCatch();
         }
 
         void ClearCatch()
         {
+            caughtEdge = null;
+            deployedLength.Value = Length;
             suspended.Value = 0;
             hauling.Value = false;
             UpdateDadPullAnimation();

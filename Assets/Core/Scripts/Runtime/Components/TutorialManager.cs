@@ -67,13 +67,13 @@ namespace Blocks.Gameplay.Core
         private void Update()
         {
             if (introCutscene != null && introCutscene.IsPlaying) return;
-            // Phím tắt T để đổi vai, C để bật/tắt xích co-op, B để tới bến thuyền
+            // Phím tắt T để đổi vai, K để bật/tắt xích co-op, B để tới bến thuyền
 #if ENABLE_INPUT_SYSTEM
             if (Keyboard.current != null && Keyboard.current.tKey.wasPressedThisFrame)
             {
                 ToggleRole();
             }
-            if (Keyboard.current != null && Keyboard.current.cKey.wasPressedThisFrame)
+            if (Keyboard.current != null && Keyboard.current.kKey.wasPressedThisFrame)
             {
                 ToggleTether();
             }
@@ -86,7 +86,7 @@ namespace Blocks.Gameplay.Core
             {
                 ToggleRole();
             }
-            if (Input.GetKeyDown(KeyCode.C))
+            if (Input.GetKeyDown(KeyCode.K))
             {
                 ToggleTether();
             }
@@ -545,8 +545,8 @@ namespace Blocks.Gameplay.Core
             if (m_ToggleTetherButton != null)
             {
                 m_ToggleTetherButton.text = m_IsTetherEnabled
-                    ? "⛓️  TẮT DÂY XÍCH CO-OP [C]"
-                    : "⛓️  BẬT DÂY XÍCH CO-OP [C]";
+                    ? "⛓️  TẮT DÂY XÍCH CO-OP [K]"
+                    : "⛓️  BẬT DÂY XÍCH CO-OP [K]";
             }
         }
 
