@@ -1082,7 +1082,8 @@ namespace Blocks.Gameplay.Core
         {
             var voice = VoiceChatManager.EnsureInstance();
             voice.SetMuted(!voice.IsMuted);
-            if (voice.IsMuted && Microphone.devices.Length == 0) ShowToast("Không tìm thấy micro.");
+            if (voice.IsMuted && !string.IsNullOrEmpty(voice.MicError)) ShowToast(voice.MicError);
+            else if (voice.IsMuted && Microphone.devices.Length == 0) ShowToast("Không tìm thấy micro.");
             RefreshVoiceUI();
         }
 
@@ -1114,7 +1115,7 @@ namespace Blocks.Gameplay.Core
             bool blink = Mathf.Sin(Time.unscaledTime * 14f) > -0.2f;
             if (m_VoiceMicButton != null)
             {
-                SetButtonText(m_VoiceMicButton, voice.IsMuted ? "MIC: TẮT" : voice.IsConnected ? speaking ? "MIC: ĐANG NÓI" : "MIC: BẬT" : "MIC: ĐANG KẾT NỐI");
+                SetButtonText(m_VoiceMicButton, voice.IsMuted ? (string.IsNullOrEmpty(voice.MicError) ? "MIC: TẮT" : "MIC: LỖI") : voice.IsConnected ? speaking ? "MIC: ĐANG NÓI" : "MIC: BẬT" : "MIC: ĐANG KẾT NỐI");
             }
             if (m_LocalSpeakingIndicator != null) m_LocalSpeakingIndicator.gameObject.SetActive(speaking && blink);
             if (m_RemoteSpeakingIndicator != null) m_RemoteSpeakingIndicator.gameObject.SetActive(voice.IsRemoteSpeaking && blink);

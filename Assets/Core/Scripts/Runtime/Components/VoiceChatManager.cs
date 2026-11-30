@@ -52,6 +52,15 @@ namespace Blocks.Gameplay.Core
         private readonly VoiceRelayChannel m_Relay = new VoiceRelayChannel();
         private readonly byte[] m_RelayReceive = new byte[FrameBytes];
         private bool m_IsLobbyHost;
+        private float m_NextMicRetry;
+        private int m_MicFailures;
+        private float m_NextDiagLog;
+        private float m_DiagMicLevel;
+        private int m_DiagSent;
+        private int m_DiagReceived;
+
+        /// <summary>Why the microphone is unavailable (null when fine). Shown by the Lobby UI.</summary>
+        public string MicError { get; private set; }
 
         public static VoiceChatManager Instance => s_Instance;
         /// <summary>In-game Netcode session is up and our voice handler is registered on it.</summary>
@@ -148,6 +157,8 @@ namespace Blocks.Gameplay.Core
             if (muted) StopMicrophone();
             else
             {
+                m_MicFailures = 0;
+                MicError = null;
                 StartMicrophone();
                 if (m_MicrophoneClip == null) muted = true;
             }
@@ -211,13 +222,12 @@ namespace Blocks.Gameplay.Core
 
         private void SendFrame(byte[] frame)
         {
+            m_DiagSent++;
+            // Relay voice channel: the only path in the Lobby. In game it doubles as a backup path;
+            // the receiver drops the duplicate by sequence number.
+            m_Relay.Send(frame, FrameBytes);
             var network = NetworkManager.Singleton;
-            if (!NetcodeReady || network != m_RegisteredNetworkManager)
-            {
-                // Lobby (no game session yet): send over the dedicated Relay voice channel.
-                m_Relay.Send(frame, FrameBytes);
-                return;
-            }
+            if (!NetcodeReady || network != m_RegisteredNetworkManager) return;
             using (var writer = new FastBufferWriter(FrameBytes, Allocator.Temp))
             {
                 writer.WriteBytesSafe(frame, FrameBytes);
@@ -240,6 +250,7 @@ namespace Blocks.Gameplay.Core
             if (m_HasReceivedSequence && delta <= 0 && delta > -500) return;
             m_LastReceivedSequence = sequence;
             m_HasReceivedSequence = true;
+            m_DiagReceived++;
             float squareSum = 0f;
             lock (m_JitterLock)
             {
@@ -279,6 +290,8 @@ namespace Blocks.Gameplay.Core
         {
             RefreshNetworkHandler();
             m_Relay.Tick(ReceiveAudioFrame, m_RelayReceive);
+            if (!muted && m_MicrophoneClip == null && Time.unscaledTime >= m_NextMicRetry) RetryMicrophone();
+            LogDiagnostics();
             if (muted || !IsConnected || m_MicrophoneClip == null)
             {
                 m_LocalSpeaking = false;
@@ -287,9 +300,16 @@ namespace Blocks.Gameplay.Core
                     m_LastMicrophonePosition = Mathf.Max(0, Microphone.GetPosition(null));
                 return;
             }
-            if (!Microphone.IsRecording(null)) { StopMicrophone(); return; }
-            int position = Microphone.GetPosition(null);
-            if (position < 0) { StopMicrophone(); return; }
+            int position = Microphone.IsRecording(null) ? Microphone.GetPosition(null) : -1;
+            if (position < 0)
+            {
+                // The device stopped (taken by another app/instance, unplugged, blocked).
+                // Never leave the UI saying "MIC: BẬT" while nothing records: retry, then report.
+                Debug.LogWarning("[VoiceChat] Microphone stopped recording. Restarting...");
+                StopMicrophone();
+                m_NextMicRetry = Time.unscaledTime + 1f;
+                return;
+            }
             int available = (position - m_LastMicrophonePosition + m_MicrophoneClip.samples) % m_MicrophoneClip.samples;
             int processed = 0;
             while (available >= SamplesPerFrame && processed++ < 8)
@@ -299,6 +319,7 @@ namespace Blocks.Gameplay.Core
                 available -= SamplesPerFrame;
                 float squareSum = 0f;
                 for (int i = 0; i < SamplesPerFrame; i++) squareSum += m_Capture[i] * m_Capture[i];
+                m_DiagMicLevel = Mathf.Max(m_DiagMicLevel, Mathf.Sqrt(squareSum / SamplesPerFrame));
                 bool talking = pushToTalk ? IsPushToTalkPressed() : squareSum / SamplesPerFrame >= voiceThreshold * voiceThreshold;
                 m_LocalSpeaking = talking;
                 if (!talking) continue;
@@ -331,11 +352,41 @@ namespace Blocks.Gameplay.Core
         private void StartMicrophone()
         {
             if (m_MicrophoneClip != null) return;
-            if (Microphone.devices.Length == 0) { Debug.LogWarning("[VoiceChat] No microphone found."); return; }
+            if (Microphone.devices.Length == 0) { MicError = "Không tìm thấy micro."; Debug.LogWarning("[VoiceChat] No microphone found."); return; }
             m_MicrophoneClip = Microphone.Start(null, true, 1, SampleRate);
-            if (m_MicrophoneClip == null) { Debug.LogWarning("[VoiceChat] Microphone could not start."); return; }
+            if (m_MicrophoneClip == null) { MicError = "Không mở được micro."; Debug.LogWarning("[VoiceChat] Microphone could not start."); return; }
+            Debug.Log($"[VoiceChat] Microphone started: '{Microphone.devices[0]}'.");
+            MicError = null;
+            m_MicFailures = 0;
             m_LastMicrophonePosition = 0;
             m_Dsp.Reset();
+        }
+
+        private void RetryMicrophone()
+        {
+            StartMicrophone();
+            if (m_MicrophoneClip != null) return;
+            m_NextMicRetry = Time.unscaledTime + 2f;
+            if (++m_MicFailures < 3) return;
+            // Give up and show the real state instead of a fake "MIC: BẬT".
+            muted = true;
+            if (MicError == null) MicError = "Micro bị ứng dụng khác chiếm hoặc bị chặn quyền.";
+            Debug.LogWarning("[VoiceChat] Microphone unavailable after retries: " + MicError);
+        }
+
+        /// <summary>Every 5 s while the mic is on: one log line to tell which leg of the voice path breaks.</summary>
+        private void LogDiagnostics()
+        {
+            if (Time.unscaledTime < m_NextDiagLog) return;
+            m_NextDiagLog = Time.unscaledTime + 5f;
+            if (string.IsNullOrEmpty(m_LobbyId)) return;
+            Debug.Log($"[VoiceChat] host={m_IsLobbyHost} muted={muted} mic={(m_MicrophoneClip != null ? "on" : "off")} " +
+                      $"micLevel={m_DiagMicLevel:F4} ptt={pushToTalk} netcode={NetcodeReady} relayReady={m_Relay.IsReady} " +
+                      $"relayPeer={m_Relay.HasPeer} sent={m_DiagSent} recv={m_DiagReceived}");
+            if (!muted && m_MicrophoneClip != null && m_DiagSent > 0 && m_DiagMicLevel < 0.0005f)
+                Debug.LogWarning("[VoiceChat] Micro chỉ thu được im lặng. Kiểm tra Windows Settings > Privacy > Microphone (cho phép ứng dụng desktop) và thiết bị micro mặc định.");
+            m_DiagMicLevel = 0f;
+            m_DiagSent = m_DiagReceived = 0;
         }
 
         private void StopMicrophone()
