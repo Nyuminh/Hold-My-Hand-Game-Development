@@ -152,3 +152,59 @@ Tất cả endpoint dưới đây yêu cầu role `Admin`. Player và Moderator 
 | GET /api/admin/store/transactions | — | 200, `{"transactions":[{"transactionId":"<id>","accountId":"<id>","type":"ADJUSTMENT","amount":-50,"coins":450,"reason":"Wallet correction","adminId":"<id>","status":"COMPLETED","createdAt":"2026-01-01T00:00:00.000Z"}]}` |
 
 Lịch sử trả tối đa 500 giao dịch mới nhất. Loại TOPUP có packageId và amountVnd, PURCHASE có skinId, ADJUSTMENT có reason và adminId. Giá skin và số dư sau giao dịch nằm trong khoảng 0–2.147.483.647.
+
+### Game Session — kết thúc trận và thời gian hoàn thành màn
+
+Unity client gọi các endpoint sau sau khi `POST /api/game/lobby/{code}/ready` trả `sessionId`. Chỉ 2 người chơi của session được gọi (người khác nhận 403). Session không còn `Active` trả 409.
+
+| Method và endpoint | JSON gửi lên | Kết quả |
+|---|---|---|
+| POST /api/game/sessions/{id}/heartbeat | `{"scene":"PlayScene1"}` (tùy chọn) | `{"sessionId":"<id>","status":"Active","serverTime":"..."}`. Gửi 15–30 giây/lần. Quá 120 giây không có heartbeat thì phòng hiển thị `stale` cho Admin. |
+| POST /api/game/sessions/{id}/chapters/complete | `{"scene":"PlayScene1","durationSec":312.5,"stats":{"deaths":2}}` | `{"chapterId":"<id>","scene":"PlayScene1","durationSec":312.5,"timeSource":"client","alreadyRecorded":false,"pairBestSec":298.1,"isPairRecord":false,...}` |
+| POST /api/game/sessions/{id}/complete | `{"stats":{"revives":5}}` | Chi tiết trận (như `GET /api/game/me/matches/{id}`) với `status:"Completed"`. |
+
+- Gửi `scene` hoặc `chapterId`. `durationSec` là thời gian client tự đo cho màn (đã trừ loading). Giá trị phải lớn hơn 0 và không vượt quá thời gian thực từ lúc hoàn thành màn trước (hoặc từ lúc bắt đầu session) cộng 5 giây. Nếu bỏ trống, server tự tính (`timeSource:"server"`).
+- Ghi màn là idempotent theo (session, màn). Dad và Child đều có thể gọi, server giữ lần ghi đầu tiên.
+- `stats` là object gồm tối đa 30 khóa (chữ, số, `_`), mỗi giá trị là số trong khoảng 0–1e9.
+- Trận được tính **full game** khi đã hoàn thành mọi màn campaign trong cùng một session. `fullRunTimeSec` là tổng `durationSec` của các màn.
+- Sau khi `complete`, lobby chuyển sang `Finished`, nên khi rời phòng trận không bị đánh dấu `Abandoned`. Cùng lobby đó có thể gọi `ready` lại để chơi trận mới.
+
+### Player Stats
+
+| Method và endpoint | Kết quả |
+|---|---|
+| GET /api/game/me/stats | `{"totalMatches":12,"completedMatches":8,"abandonedMatches":3,"abortedMatches":1,"activeMatches":0,"completionRate":0.6667,"totalOnlineSec":18234,"chaptersCleared":3,"totalChapterClears":20,"fullGameClears":2,"bestFullGameTimeSec":1520.4,"bestChapterTimes":[{"chapterId":"<id>","scene":"PlayScene1","name":"Forest Chase","bestTimeSec":298.1,"clears":8}],"firstPlayedAt":"...","lastPlayedAt":"..."}` |
+| GET /api/game/me/matches?status=&page=1&limit=20 | `{"page":1,"limit":20,"total":12,"totalPages":1,"items":[{"sessionId":"<id>","status":"Completed","myRole":"Dad","partner":{"displayName":"..."},"startedAt":"...","endedAt":"...","durationSec":1800,"chaptersCompleted":3,"chapterTimeSec":1520.4,"fullRun":true,"fullRunTimeSec":1520.4}]}` |
+| GET /api/game/me/matches/{id} | Chi tiết: `players`, `chapters[]` (scene, durationSec, completedAt, stats), `totals` (chapterTimeSec, chapterStats cộng dồn, sessionStats), `quests[]`. |
+
+`totalOnlineSec` là tổng thời gian trong trận: `endedAt − startedAt`. Với trận chưa kết thúc, mốc cuối là heartbeat gần nhất.
+
+### Ranking (web portal)
+
+Bảng xếp hạng tính theo **cặp Bố–Con** và phân biệt vai: A làm Dad với B làm Child khác cặp B làm Dad với A làm Child. Mỗi cặp xuất hiện một lần với kỷ lục tốt nhất. Thời gian thấp hơn xếp trên. Nếu bằng thời gian, cặp đạt trước xếp trên. Cặp có tài khoản bị ban hoặc vô hiệu hóa không hiển thị. Các endpoint bảng xếp hạng công khai, trừ `/me`.
+
+| Method và endpoint | Kết quả |
+|---|---|
+| GET /api/ranking/overview?top=3 | `{"fullGame":{"totalPairs":5,"top":[...]},"chapters":[{"chapterId":"<id>","scene":"PlayScene1","name":"Forest Chase","totalPairs":9,"top":[...]}]}` |
+| GET /api/ranking/full-game?page=1&limit=50 | `{"type":"fullGame","page":1,"limit":50,"total":5,"items":[{"rank":1,"pairKey":"<dadProfileId>_<childProfileId>","dad":{"profileId":"<id>","displayName":"...","avatarUrl":null},"child":{...},"bestTimeSec":1520.4,"achievedAt":"...","sessionId":"<id>","clears":2}]}` |
+| GET /api/ranking/chapters/{chapterId hoặc scene}?page=1&limit=50 | Như trên với `"type":"chapter","chapter":{...}`. Scene không tồn tại trả 404. |
+| GET /api/ranking/me (JWT) | `{"fullGame":{"rank":3,"bestTimeSec":1520.4,"role":"Dad","partnerDisplayName":"...","sessionId":"<id>"},"chapters":[{"scene":"PlayScene1","best":{...}|null}]}` |
+
+### Admin — Phòng realtime, giao dịch và doanh thu
+
+`rooms/*`, `sessions/{id}` và `players/*` cho phép Admin và Moderator. Các endpoint còn lại chỉ dành cho Admin.
+
+| Method và endpoint | Kết quả |
+|---|---|
+| GET /api/admin/rooms/live?includeStale=true | `{"generatedAt":"...","staleAfterSec":120,"summary":{"totalRooms":3,"inGame":2,"staleInGame":0,"waiting":1,"playersInRooms":5},"rooms":[{"roomType":"session","state":"InGame","sessionId":"<id>","lobbyCode":"A1B2C3","elapsedSec":640,"idleSec":12,"stale":false,"currentChapter":{"scene":"PlayScene2","name":"River Journey"},"chaptersCompleted":1,"lastChapterCompleted":{...},"players":[{"accountId":"<id>","username":"player1","displayName":"...","role":"Dad","lastPing":"..."}]},{"roomType":"lobby","state":"Waiting","lobbyCode":"...","waitingSec":30,"players":[...]}]}` |
+| GET /api/admin/rooms/live/stream?intervalSec=3 | Server-Sent Events. Server gửi event `rooms` (cùng JSON như trên) mỗi `intervalSec` giây (2–30). Sau 10 phút (50 giây trên Vercel), server gửi `reconnect` rồi đóng kết nối. Client kết nối lại để token được xác thực lại. Phải dùng `fetch` với header `Authorization` (hoặc `@microsoft/fetch-event-source`), vì `EventSource` gốc không gửi được header. |
+| GET /api/admin/sessions/{id} | Chi tiết trận (như phía player, không có `myRole`). |
+| GET /api/admin/transactions?type=&username=&accountId=&skinId=&packageId=&from=&to=&page=&limit= | `{"summary":{"byType":{"TOPUP":{"count":2,"coins":650,"amountVnd":60000,"uniqueAccounts":2},"PURCHASE":{...},"ADJUSTMENT":{...}},"revenueVnd":60000},"page":1,"limit":50,"total":2,"items":[{"transactionId":"<id>","type":"PURCHASE","account":{"accountId":"<id>","username":"player1","displayName":"..."},"amount":-500,"balanceAfter":50,"skinId":"...","skinName":"Flannel Dad","createdAt":"..."}]}` |
+| GET /api/admin/wallets/{accountId} | Số dư, skin đang trang bị, `totals` (topupVnd, coinsSpent...), `ownedSkins[]` (kèm `pricePaid`, `purchasedAt`), 20 giao dịch gần nhất. |
+| GET /api/admin/store/stats?from=&to= | `skins[]` gồm purchases, coinsSpent, uniqueBuyers, ownersAllTime, sắp xếp theo lượt mua. `packages[]` gồm topups, revenueVnd, uniqueBuyers. Kèm `totals`. |
+| GET /api/admin/dashboard/revenue?from=&to=&groupBy=day\|week\|month | `summary` gồm revenueVnd, topupCount, payingUsers, arppuVnd, coinsIssued, coinsSpent, purchaseCount, totalPlayers, newPlayers, payingRate. Kèm `previousPeriod`, `growthPercent`, `timeseries[]` (đã lấp các kỳ trống), `byPackage`, `topSkins` (top 5), `topSpenders` (top 10). |
+| GET /api/admin/players/{accountId}/stats · /matches | Giống `/api/game/me/stats` và `/me/matches` nhưng xem cho một người chơi bất kỳ. |
+
+- **Doanh thu** chỉ tính `amountVnd` của giao dịch TOPUP có trạng thái COMPLETED. PURCHASE (tiêu coin) và ADJUSTMENT (Admin điều chỉnh) được báo cáo riêng.
+- `from`/`to` nhận ISO datetime hoặc `YYYY-MM-DD` theo giờ Việt Nam (UTC+7). Với dạng ngày, `to` tính hết ngày đó. Mặc định là 30 ngày gần nhất. Kỳ trước dùng để so sánh có cùng độ dài, nằm liền trước khoảng đã chọn. Tuần bắt đầu từ thứ Hai.
+- Endpoint cũ `GET /api/admin/store/transactions` (500 giao dịch mới nhất) được giữ nguyên.
