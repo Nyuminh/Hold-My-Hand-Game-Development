@@ -208,3 +208,18 @@ Bảng xếp hạng tính theo **cặp Bố–Con** và phân biệt vai: A làm
 - **Doanh thu** chỉ tính `amountVnd` của giao dịch TOPUP có trạng thái COMPLETED. PURCHASE (tiêu coin) và ADJUSTMENT (Admin điều chỉnh) được báo cáo riêng.
 - `from`/`to` nhận ISO datetime hoặc `YYYY-MM-DD` theo giờ Việt Nam (UTC+7). Với dạng ngày, `to` tính hết ngày đó. Mặc định là 30 ngày gần nhất. Kỳ trước dùng để so sánh có cùng độ dài, nằm liền trước khoảng đã chọn. Tuần bắt đầu từ thứ Hai.
 - Endpoint cũ `GET /api/admin/store/transactions` (500 giao dịch mới nhất) được giữ nguyên.
+
+### Client Logs (log console Unity theo game session)
+
+Unity gửi log console (`Debug.Log`, `LogWarning`, `LogError`, `Exception`) theo lô. Backend tự lưu ID người chơi (accountId, profileId, username) lấy từ JWT. MongoDB TTL index tự xóa log sau **7 ngày** (cấu hình bằng biến môi trường `CLIENT_LOG_RETENTION_DAYS`; giá trị mới chỉ áp dụng cho log ghi sau đó).
+
+| Method và endpoint | JSON gửi lên | Kết quả |
+|---|---|---|
+| POST /api/game/logs (mọi role đã đăng nhập) | `{"sessionId":"<id hoặc null>","platform":"WindowsPlayer","appVersion":"0.9.1","entries":[{"level":"Error","message":"[ApiClient] API Error [403] ...","stackTrace":"UnityEngine.Debug:LogError (object)","scene":"PlayScene1","timestamp":"2026-11-30T15:27:17Z"}]}` | 201, `{"accepted":1,"sessionId":"<id>","retentionDays":7}` |
+| GET /api/mod/sessions/{id}/logs?level=Error,Exception&accountId=&search=&order=asc&page=&limit= (Admin, Moderator) | — | `{"session":{"sessionId":"<id>","status":"Active","players":[{"accountId":"<id>","displayName":"...","sessionRole":"Dad"}]},"retentionDays":7,"levelCounts":{"Log":10,"Warning":2,"Error":1,"Exception":0,"Assert":0},"page":1,"limit":100,"total":13,"items":[{"id":"<id>","sessionId":"<id>","player":{"accountId":"<id>","profileId":"<id>","username":"player1","displayName":"...","accountRole":"Player","sessionRole":"Dad"},"level":"Error","message":"...","stackTrace":"...","scene":"PlayScene1","platform":"WindowsPlayer","appVersion":"0.9.1","loggedAt":"...","receivedAt":"..."}]}` |
+| GET /api/mod/logs?accountId=&username=&sessionId=&level=&search=&from=&to=&page=&limit= (Admin, Moderator) | — | Tìm log của mọi session, mới nhất trước. `sessionId=none` chỉ lấy log ngoài trận (ví dụ ở màn hình đăng nhập). |
+
+- `level` thuộc `Log`, `Warning`, `Error`, `Exception`, `Assert` (mặc định `Log`). Mỗi lô tối đa 100 dòng. `message` dài hơn 4000 ký tự và `stackTrace` dài hơn 8000 ký tự bị cắt bớt.
+- Chỉ người chơi của session mới được gắn `sessionId`. Người khác gắn sẽ nhận 403. Log gửi không kèm `sessionId` vẫn được lưu.
+- `timestamp` là giờ client. Nếu giá trị lệch quá 1 ngày về trước hoặc 1 phút về sau so với server, hoặc không hợp lệ, server dùng giờ của mình. Log trong session được sắp xếp theo thời gian để xem xen kẽ log của Dad và Child.
+- Server tự che token và mật khẩu (`Bearer ...`, chuỗi JWT, `"accessToken"/"refreshToken"/"password":"..."`) trước khi lưu.
