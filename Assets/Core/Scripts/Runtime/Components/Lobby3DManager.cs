@@ -48,9 +48,6 @@ namespace Blocks.Gameplay.Core
         [Tooltip("Khoảng cách giữa các lần poll lobby state (giây)")]
         [SerializeField] private float pollInterval = 3f;
 
-        [Header("Voice Backend")]
-        [SerializeField] private string voiceServerUrl = "wss://hold-my-hand-backend.vercel.app/voice";
-
         // ─── UI Elements ────────────────────────────────────────
         // Top
         private TextMeshProUGUI m_PlayerNameLabel;
@@ -1132,7 +1129,6 @@ namespace Blocks.Gameplay.Core
             try
             {
                 var voice = VoiceChatManager.EnsureInstance();
-                voice.ServerUrl = voiceServerUrl;
                 await voice.JoinLobbyAsync(m_CurrentLobbyId, m_CurrentLobbyCode);
             }
             catch (Exception ex) { Debug.LogWarning($"[Lobby3D] Voice connection unavailable: {ex.Message}"); }
