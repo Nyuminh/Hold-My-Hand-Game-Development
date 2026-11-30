@@ -326,21 +326,26 @@ namespace Blocks.Gameplay.Core
             titleRt.anchorMax = new Vector2(0f, 0.5f);
             titleRt.pivot = new Vector2(0f, 0.5f);
             titleRt.anchoredPosition = new Vector2(28, 0);
+            titleRt.sizeDelta = new Vector2(420, 40);
+            titleText.alignment = TextAlignmentOptions.MidlineLeft;
+            titleText.textWrappingMode = TextWrappingModes.NoWrap;
 
             m_StoreCoinText = CreateText(header.transform, "coin-display", $"Coins: {m_CurrentCoins:N0}", 17, FontStyles.Bold, TextWhite);
             var coinRt = m_StoreCoinText.GetComponent<RectTransform>();
             coinRt.anchorMin = coinRt.anchorMax = new Vector2(1f, 0.5f);
             coinRt.pivot = new Vector2(1f, 0.5f);
-            coinRt.anchoredPosition = new Vector2(-220, 0);
+            coinRt.anchoredPosition = new Vector2(-250, 0);
+            coinRt.sizeDelta = new Vector2(200, 40);
+            m_StoreCoinText.alignment = TextAlignmentOptions.MidlineRight;
 
-            var quickTopupBtn = CreateBorderedButton(header.transform, "quick-topup", "+ NẠP COIN", new Vector2(130, 38), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
+            var quickTopupBtn = CreateBorderedButton(header.transform, "quick-topup", "+ NẠP COIN (WEB)", new Vector2(170, 38), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
             var quickRt = quickTopupBtn.GetComponent<RectTransform>();
             quickRt.anchorMin = quickRt.anchorMax = new Vector2(1f, 0.5f);
             quickRt.pivot = new Vector2(1f, 0.5f);
-            quickRt.anchoredPosition = new Vector2(-75, 0);
+            quickRt.anchoredPosition = new Vector2(-66, 0);
             quickTopupBtn.GetComponent<Button>().onClick.AddListener(OpenTopup);
 
-            var closeBtn = CreateBorderedButton(header.transform, "close-btn", "✕", new Vector2(38, 38), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
+            var closeBtn = CreateBorderedButton(header.transform, "close-btn", "X", new Vector2(38, 38), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
             var closeRt = closeBtn.GetComponent<RectTransform>();
             closeRt.anchorMin = closeRt.anchorMax = new Vector2(1f, 0.5f);
             closeRt.pivot = new Vector2(1f, 0.5f);
@@ -364,7 +369,7 @@ namespace Blocks.Gameplay.Core
             modeSepRt.sizeDelta = new Vector2(0, 1.5f);
 
             // Mode Buttons
-            var modeStoreGo = CreateBorderedButton(modeBar.transform, "mode-store", "🛍️ CỬA HÀNG (MUA)", new Vector2(210, 38), Color.white, BorderWhite, Color.black, 1.5f);
+            var modeStoreGo = CreateBorderedButton(modeBar.transform, "mode-store", "CỬA HÀNG", new Vector2(210, 38), Color.white, BorderWhite, Color.black, 1.5f);
             var msRt = modeStoreGo.GetComponent<RectTransform>();
             msRt.anchorMin = msRt.anchorMax = new Vector2(0f, 0.5f);
             msRt.pivot = new Vector2(0f, 0.5f);
@@ -373,7 +378,7 @@ namespace Blocks.Gameplay.Core
             m_ModeStoreText = modeStoreGo.GetComponentInChildren<TextMeshProUGUI>();
             m_ModeStoreBtn.onClick.AddListener(() => SwitchMode(ViewMode.Store));
 
-            var modeColGo = CreateBorderedButton(modeBar.transform, "mode-col", "👔 BỘ SƯU TẬP (ĐÃ CÓ)", new Vector2(230, 38), ButtonDarkBg, BorderSubtle, TextWhite, 1.5f);
+            var modeColGo = CreateBorderedButton(modeBar.transform, "mode-col", "BỘ SƯU TẬP", new Vector2(230, 38), ButtonDarkBg, BorderSubtle, TextWhite, 1.5f);
             var mcRt = modeColGo.GetComponent<RectTransform>();
             mcRt.anchorMin = mcRt.anchorMax = new Vector2(0f, 0.5f);
             mcRt.pivot = new Vector2(0f, 0.5f);
@@ -472,13 +477,21 @@ namespace Blocks.Gameplay.Core
 
             var rightInner = rightPanel.transform.Find("InnerBg");
 
-            // Preview RawImage (Hiển thị model 3D)
-            var rawImageGo = new GameObject("PreviewRawImage", typeof(RectTransform), typeof(RawImage));
-            rawImageGo.transform.SetParent(rightInner, false);
-            var rawRt = rawImageGo.GetComponent<RectTransform>();
-            rawRt.anchorMin = new Vector2(0.04f, 0.28f);
-            rawRt.anchorMax = new Vector2(0.96f, 0.96f);
-            rawRt.offsetMin = rawRt.offsetMax = Vector2.zero;
+            // Preview RawImage (Hiển thị model 3D): fills the area above the info rows, kept at the
+            // render texture's portrait aspect so the character is never stretched or cropped.
+            var imageArea = new GameObject("PreviewImageArea", typeof(RectTransform));
+            imageArea.transform.SetParent(rightInner, false);
+            var areaRt = imageArea.GetComponent<RectTransform>();
+            areaRt.anchorMin = Vector2.zero;
+            areaRt.anchorMax = Vector2.one;
+            areaRt.offsetMin = new Vector2(12, 170);
+            areaRt.offsetMax = new Vector2(-12, -12);
+
+            var rawImageGo = new GameObject("PreviewRawImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+            rawImageGo.transform.SetParent(imageArea.transform, false);
+            var fitter = rawImageGo.GetComponent<AspectRatioFitter>();
+            fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            fitter.aspectRatio = previewStage != null ? previewStage.Aspect : 0.75f;
 
             m_PreviewRawImage = rawImageGo.GetComponent<RawImage>();
             m_PreviewRawImage.raycastTarget = true;
@@ -492,25 +505,24 @@ namespace Blocks.Gameplay.Core
             dragRotator.stage = previewStage;
             dragRotator.sensitivity = 1.2f;
 
-            var hintText = CreateText(rightInner, "hint", "Kéo chuột trái để xoay 360°", 13, FontStyles.Italic, TextMuted);
-            var hintRt = hintText.GetComponent<RectTransform>();
-            hintRt.anchorMin = hintRt.anchorMax = new Vector2(0.5f, 0.25f);
-            hintRt.anchoredPosition = Vector2.zero;
+            // Info rows, bottom-up, each a full-width strip so texts never overlap.
+            var hintText = CreateText(rightInner, "hint", "Kéo chuột để xoay 360°", 13, FontStyles.Italic, TextMuted);
+            PlaceRow(hintText.rectTransform, 142, 22);
 
-            m_PreviewSkinNameText = CreateText(rightInner, "skin-name", "Chọn trang phục", 18, FontStyles.Bold, TextWhite);
-            var nameRt = m_PreviewSkinNameText.GetComponent<RectTransform>();
-            nameRt.anchorMin = nameRt.anchorMax = new Vector2(0.5f, 0.18f);
-            nameRt.anchoredPosition = Vector2.zero;
+            m_PreviewSkinNameText = CreateText(rightInner, "skin-name", "Chọn trang phục", 19, FontStyles.Bold, TextWhite);
+            PlaceRow(m_PreviewSkinNameText.rectTransform, 110, 30);
+            m_PreviewSkinNameText.textWrappingMode = TextWrappingModes.NoWrap;
+            m_PreviewSkinNameText.overflowMode = TextOverflowModes.Ellipsis;
 
-            m_PreviewSkinPriceText = CreateText(rightInner, "skin-price", "", 15, FontStyles.Normal, TextMuted);
-            var priceRt = m_PreviewSkinPriceText.GetComponent<RectTransform>();
-            priceRt.anchorMin = priceRt.anchorMax = new Vector2(0.5f, 0.12f);
-            priceRt.anchoredPosition = Vector2.zero;
+            m_PreviewSkinPriceText = CreateText(rightInner, "skin-price", "", 14, FontStyles.Normal, TextMuted);
+            PlaceRow(m_PreviewSkinPriceText.rectTransform, 70, 38);
+            m_PreviewSkinPriceText.textWrappingMode = TextWrappingModes.Normal;
 
             var actionBtnGo = CreateBorderedButton(rightInner, "action-btn", "MUA", new Vector2(230, 42), Color.white, BorderWhite, Color.black, 1.5f);
             var actionRt = actionBtnGo.GetComponent<RectTransform>();
-            actionRt.anchorMin = actionRt.anchorMax = new Vector2(0.5f, 0.05f);
-            actionRt.anchoredPosition = Vector2.zero;
+            actionRt.anchorMin = actionRt.anchorMax = new Vector2(0.5f, 0f);
+            actionRt.pivot = new Vector2(0.5f, 0f);
+            actionRt.anchoredPosition = new Vector2(0, 16);
             m_PreviewActionButton = actionBtnGo.GetComponent<Button>();
             m_PreviewActionText = actionBtnGo.GetComponentInChildren<TextMeshProUGUI>();
             m_PreviewActionButton.onClick.AddListener(OnPreviewActionClicked);
@@ -566,7 +578,7 @@ namespace Blocks.Gameplay.Core
             titleRt.pivot = new Vector2(0f, 0.5f);
             titleRt.anchoredPosition = new Vector2(24, 0);
 
-            var closeBtn = CreateBorderedButton(header.transform, "close-btn", "✕", new Vector2(36, 36), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
+            var closeBtn = CreateBorderedButton(header.transform, "close-btn", "X", new Vector2(36, 36), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
             var closeRt = closeBtn.GetComponent<RectTransform>();
             closeRt.anchorMin = closeRt.anchorMax = new Vector2(1f, 0.5f);
             closeRt.pivot = new Vector2(1f, 0.5f);
@@ -716,7 +728,28 @@ namespace Blocks.Gameplay.Core
             Lobby3DManager.Instance?.RefreshEquippedSkinsInLobby();
         }
 
+        /// <summary>Coin top-up now happens on the web portal; the in-game sandbox modal is no longer used.</summary>
+        public const string TopupWebUrl = "https://frontend-hold-my-hand-webportal.vercel.app";
+        private bool m_AwaitingWebTopup;
+
         public void OpenTopup()
+        {
+            UISoundManager.PlayClick();
+            Application.OpenURL(TopupWebUrl);
+            m_AwaitingWebTopup = true;
+            ShowToast("Đã mở trang nạp coin trên trình duyệt. Quay lại game sau khi nạp để cập nhật số coin.");
+        }
+
+        // Back from the browser: refresh the balance so freshly bought coins show up.
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus || !m_AwaitingWebTopup) return;
+            m_AwaitingWebTopup = false;
+            _ = RefreshWalletAndInventoryAsync();
+        }
+
+        /// <summary>Old in-game sandbox top-up dialog (kept for reference, no longer opened).</summary>
+        public void OpenSandboxTopup()
         {
             UISoundManager.PlayClick();
 
@@ -1089,7 +1122,7 @@ namespace Blocks.Gameplay.Core
                 if (isDefault)
                     m_PreviewSkinPriceText.text = "Trang phục nguyên bản của nhân vật";
                 else if (isOwned)
-                    m_PreviewSkinPriceText.text = "✓ Đã trong bộ sưu tập";
+                    m_PreviewSkinPriceText.text = "Đã sở hữu";
                 else
                     m_PreviewSkinPriceText.text = $"Giá bán: {skin.price:N0} Coins";
             }
@@ -1150,8 +1183,8 @@ namespace Blocks.Gameplay.Core
             if (m_CurrentCoins < skin.price)
             {
                 UISoundManager.PlayError();
-                ShowToast("Không đủ Coin! Vui lòng nạp thêm Coin để mua trang phục.");
-                OpenTopup();
+                // Don't throw the player into a browser unasked: point them at the web top-up button.
+                ShowToast("Không đủ Coin! Bấm \"+ NẠP COIN (WEB)\" để nạp thêm trên trang web.");
                 return;
             }
 
@@ -1371,6 +1404,16 @@ namespace Blocks.Gameplay.Core
             textRt.offsetMin = textRt.offsetMax = Vector2.zero;
 
             return borderGo;
+        }
+
+        /// <summary>Full-width text row at a fixed distance from the bottom of its panel.</summary>
+        private static void PlaceRow(RectTransform rt, float bottom, float height)
+        {
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.offsetMin = new Vector2(16f, bottom);
+            rt.offsetMax = new Vector2(-16f, bottom + height);
         }
 
         private TextMeshProUGUI CreateText(Transform parent, string name, string content, float fontSize, FontStyles style, Color color)

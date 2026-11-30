@@ -145,6 +145,7 @@ namespace Blocks.Gameplay.Core
         public static Lobby3DManager Instance { get; private set; }
         public GameObject Player1Preview => player1Preview;
         public GameObject Player2Preview => player2Preview;
+        public AnimationClip[] LobbyIdleClips => lobbyIdleClips;
 
         private void Awake()
         {
