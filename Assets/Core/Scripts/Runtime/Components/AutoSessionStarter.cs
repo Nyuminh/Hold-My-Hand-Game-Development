@@ -30,12 +30,14 @@ public class AutoSessionStarter : MonoBehaviour
         
         // Đợi lâu hơn để cho SDK Lobby hoàn tất cleanup nội bộ trước khi bắt đầu Session mới
         await Task.Delay(1500);
+        if (this == null) return;
 
-        if (Unity.Netcode.NetworkManager.Singleton.IsListening)
+        if (Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsListening)
         {
             Debug.LogWarning("[AutoSessionStarter] NetworkManager was already listening! Shutting down...");
             Unity.Netcode.NetworkManager.Singleton.Shutdown();
             await Task.Delay(1500);
+            if (this == null) return;
         }
 
         if (m_IsHost)
@@ -45,6 +47,14 @@ public class AutoSessionStarter : MonoBehaviour
         else
         {
             await StartClientRoutine();
+        }
+    }
+
+    private void SafeDestroySelf()
+    {
+        if (this != null && gameObject != null)
+        {
+            Destroy(gameObject);
         }
     }
 
@@ -59,6 +69,7 @@ public class AutoSessionStarter : MonoBehaviour
                 Type = "default-session"
             }.WithRelayNetwork();
             var session = await MultiplayerService.Instance.CreateSessionAsync(options);
+            if (this == null) return;
             
             // Đảm bảo RoleBasedSpawner luôn tồn tại trên NetworkManager
             if (Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.GetComponent<RoleBasedSpawner>() == null)
@@ -77,12 +88,12 @@ public class AutoSessionStarter : MonoBehaviour
             await LobbyService.Instance.UpdateLobbyAsync(m_LobbyId, updateOptions);
             
             Debug.Log("[AutoSessionStarter] Host hoàn tất tự động vào game!");
-            Destroy(gameObject);
+            SafeDestroySelf();
         }
         catch (System.Exception e) 
         { 
             Debug.LogError($"[AutoSessionStarter] Host Error: {e}"); 
-            Destroy(gameObject);
+            SafeDestroySelf();
         }
     }
 
@@ -105,7 +116,8 @@ public class AutoSessionStarter : MonoBehaviour
                 try
                 {
                     var lobby = await LobbyService.Instance.GetLobbyAsync(m_LobbyId);
-                    if (lobby.Data.ContainsKey("sessionId") && !string.IsNullOrEmpty(lobby.Data["sessionId"].Value))
+                    if (this == null) return;
+                    if (lobby != null && lobby.Data != null && lobby.Data.ContainsKey("sessionId") && !string.IsNullOrEmpty(lobby.Data["sessionId"].Value))
                     {
                         sessionId = lobby.Data["sessionId"].Value;
                         break;
@@ -116,6 +128,7 @@ public class AutoSessionStarter : MonoBehaviour
                     Debug.LogWarning($"[AutoSessionStarter] Poll Lobby attempt {pollAttempts} failed: {ex.Message}");
                 }
                 await Task.Delay(5000);
+                if (this == null) return;
             }
 
             if (!string.IsNullOrEmpty(sessionId))
@@ -124,6 +137,7 @@ public class AutoSessionStarter : MonoBehaviour
                 
                 // Đợi thêm để SDK nội bộ hoàn tất cleanup Lobby session cũ
                 await Task.Delay(2000);
+                if (this == null) return;
 
                 var joinOptions = new JoinSessionOptions { Type = "default-session" };
                 
@@ -135,15 +149,15 @@ public class AutoSessionStarter : MonoBehaviour
                     {
                         Debug.Log($"[AutoSessionStarter] Join attempt {attempt}/{maxRetries}...");
                         await MultiplayerService.Instance.JoinSessionByIdAsync(sessionId, joinOptions);
+                        if (this == null) return;
                         Debug.Log("[AutoSessionStarter] Client hoàn tất tự động vào game!");
-                        
-                        // Giữ player trong lobby để khi quay về vẫn cùng phòng
                         break;
                     }
                     catch (System.Exception ex) when (attempt < maxRetries)
                     {
                         Debug.LogWarning($"[AutoSessionStarter] Join attempt {attempt} failed: {ex.Message}. Retrying in 4s...");
                         await Task.Delay(4000);
+                        if (this == null) return;
                     }
                 }
             }
@@ -151,12 +165,12 @@ public class AutoSessionStarter : MonoBehaviour
             {
                 Debug.LogError("[AutoSessionStarter] Không tìm thấy sessionId sau 30 lần thử!");
             }
-            Destroy(gameObject);
+            SafeDestroySelf();
         }
         catch (System.Exception e) 
         { 
             Debug.LogError($"[AutoSessionStarter] Client Error: {e}"); 
-            Destroy(gameObject);
+            SafeDestroySelf();
         }
     }
 }
