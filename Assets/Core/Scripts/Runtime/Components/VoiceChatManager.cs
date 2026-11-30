@@ -24,7 +24,14 @@ namespace Blocks.Gameplay.Core
         private const string VoiceMessageName = "HMH_VoiceFrame";
         [SerializeField] private bool muted = true;
         [SerializeField] private bool pushToTalk = true;
-        [Range(0.005f, 0.2f)] [SerializeField] private float voiceThreshold = 0.025f;
+        // Minimum mic loudness (RMS) that counts as speech in auto mode. Normal speech is ~0.01-0.06 RMS,
+        // so the usable range is small and logarithmic: the UI edits it through Sensitivity instead.
+        [Range(MinThreshold, MaxThreshold)] [SerializeField] private float voiceThreshold = 0.012f;
+        [Tooltip("Giữ mic mở thêm bao lâu (giây) sau khi giọng nhỏ xuống, để không cắt cụt giữa các từ.")]
+        [SerializeField] private float voiceHangover = 0.35f;
+        private const float MinThreshold = 0.002f;
+        private const float MaxThreshold = 0.1f;
+        private float m_VoiceHoldUntil;
         [Range(0f, 1f)] [SerializeField] private float playbackVolume = 1f;
 
         private string m_LobbyId;
@@ -34,7 +41,6 @@ namespace Blocks.Gameplay.Core
         private readonly object m_JitterLock = new object();
         private readonly float[] m_Jitter = new float[JitterCapacity];
         private readonly float[] m_Capture = new float[SamplesPerFrame];
-        private VoiceDSPProcessor m_Dsp;
         private AudioClip m_MicrophoneClip;
         private AudioSource m_Playback;
         private int m_LastMicrophonePosition;
@@ -71,7 +77,16 @@ namespace Blocks.Gameplay.Core
         public bool IsConnected => NetcodeReady || (!string.IsNullOrEmpty(m_LobbyId) && m_Relay.IsReady);
         public bool IsMuted => muted;
         public bool PushToTalk { get => pushToTalk; set => pushToTalk = value; }
-        public float VoiceThreshold { get => voiceThreshold; set => voiceThreshold = Mathf.Clamp(value, 0.005f, 0.2f); }
+        public float VoiceThreshold { get => voiceThreshold; set => voiceThreshold = Mathf.Clamp(value, MinThreshold, MaxThreshold); }
+        /// <summary>
+        /// Mic sensitivity 0..1 for the UI: 1 = picks up quiet speech, 0 = only loud speech.
+        /// Mapped logarithmically so every part of the slider changes something audible.
+        /// </summary>
+        public float Sensitivity
+        {
+            get => Mathf.Clamp01(Mathf.Log(voiceThreshold / MaxThreshold) / Mathf.Log(MinThreshold / MaxThreshold));
+            set => VoiceThreshold = MaxThreshold * Mathf.Pow(MinThreshold / MaxThreshold, Mathf.Clamp01(value));
+        }
         public float PlaybackVolume { get => playbackVolume; set { playbackVolume = Mathf.Clamp01(value); if (m_Playback != null) m_Playback.volume = playbackVolume; } }
         public bool IsLocalSpeaking => m_LocalSpeaking;
         public bool IsRemoteSpeaking => Time.unscaledTime < m_RemoteSpeakingUntil;
@@ -89,7 +104,6 @@ namespace Blocks.Gameplay.Core
             if (s_Instance != null && s_Instance != this) { Destroy(gameObject); return; }
             s_Instance = this;
             DontDestroyOnLoad(gameObject);
-            m_Dsp = new VoiceDSPProcessor(SampleRate);
             m_Playback = gameObject.AddComponent<AudioSource>();
             m_Playback.spatialBlend = 0f;
             m_Playback.loop = true;
@@ -320,11 +334,16 @@ namespace Blocks.Gameplay.Core
                 float squareSum = 0f;
                 for (int i = 0; i < SamplesPerFrame; i++) squareSum += m_Capture[i] * m_Capture[i];
                 m_DiagMicLevel = Mathf.Max(m_DiagMicLevel, Mathf.Sqrt(squareSum / SamplesPerFrame));
-                bool talking = pushToTalk ? IsPushToTalkPressed() : squareSum / SamplesPerFrame >= voiceThreshold * voiceThreshold;
+                bool talking;
+                if (pushToTalk) talking = IsPushToTalkPressed();
+                else
+                {
+                    if (squareSum / SamplesPerFrame >= voiceThreshold * voiceThreshold)
+                        m_VoiceHoldUntil = Time.unscaledTime + voiceHangover;
+                    talking = Time.unscaledTime < m_VoiceHoldUntil;
+                }
                 m_LocalSpeaking = talking;
                 if (!talking) continue;
-                m_Dsp.SetRole(Lobby3DManager.AmIDad);
-                m_Dsp.Process(m_Capture, SamplesPerFrame);
                 byte[] frame = ArrayPool<byte>.Shared.Rent(FrameBytes);
                 uint sequence = m_NextSequence++;
                 frame[0] = (byte)sequence; frame[1] = (byte)(sequence >> 8);
@@ -359,7 +378,6 @@ namespace Blocks.Gameplay.Core
             MicError = null;
             m_MicFailures = 0;
             m_LastMicrophonePosition = 0;
-            m_Dsp.Reset();
         }
 
         private void RetryMicrophone()

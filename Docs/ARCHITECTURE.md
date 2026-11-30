@@ -39,10 +39,9 @@ Nằm trong khung viền phân rã độc lập phía bên trái:
 1. **Unity Game Client — Dad Player (Win64 PC)**:
    - Framework: Unity 6 (6000.5.10f1), Universal Render Pipeline (URP).
    - Module: `Blocks.Common`, `Blocks.Gameplay.Core`, `Blocks.Gameplay.Platformer`.
-   - Kết nối: Gửi HTTP REST requests (qua `ApiClient.cs`), truyền/nhận frame âm thanh WSS nhị phân 644 bytes (qua `VoiceChatManager.cs`), lọc âm qua `VoiceDSPProcessor.cs` (hạ $-4$ bán âm).
+   - Kết nối: Gửi HTTP REST requests (qua `ApiClient.cs`), truyền/nhận frame âm thanh PCM 644 bytes qua Relay (lobby) và Netcode (trong game) bằng `VoiceChatManager.cs`; giọng gửi nguyên bản, không biến giọng.
 2. **Unity Game Client — Child Player (Win64 PC)**:
    - Module: `Blocks.Gameplay.Shooter`, `Blocks.Sessions`.
-   - Lọc âm qua `VoiceDSPProcessor.cs` (nâng $+5$ bán âm giọng trẻ em).
 3. **Web Portal & Dashboard (Player & Admin)**:
    - Framework: ReactJS 18, Vite, TailwindCSS, Axios HTTP.
    - Vai trò: Tra cứu bảng xếp hạng, quản lý hồ sơ, giao diện Moderation đóng phòng (`MOD-001`).

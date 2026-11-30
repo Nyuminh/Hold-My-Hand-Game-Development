@@ -415,7 +415,15 @@ namespace Blocks.Gameplay.Core
             if (m_VoiceSettingsButton != null) m_VoiceSettingsButton.onClick.AddListener(OnVoiceSettingsClicked);
             if (m_VoicePttButton != null) m_VoicePttButton.onClick.AddListener(() => SetVoiceMode(true));
             if (m_VoiceAutoButton != null) m_VoiceAutoButton.onClick.AddListener(() => SetVoiceMode(false));
-            if (m_VoiceThresholdSlider != null) m_VoiceThresholdSlider.onValueChanged.AddListener(value => VoiceChatManager.EnsureInstance().VoiceThreshold = value);
+            if (m_VoiceThresholdSlider != null)
+            {
+                // Slider is mic sensitivity (right = picks up quieter speech), not a raw loudness threshold.
+                m_VoiceThresholdSlider.minValue = 0f;
+                m_VoiceThresholdSlider.maxValue = 1f;
+                m_VoiceThresholdSlider.onValueChanged.AddListener(value => VoiceChatManager.EnsureInstance().Sensitivity = value);
+                var label = FindUI<TMP_Text>("voice-threshold-slider-label");
+                if (label != null) label.text = "Độ nhạy mic";
+            }
             if (m_VoiceVolumeSlider != null) m_VoiceVolumeSlider.onValueChanged.AddListener(value => VoiceChatManager.EnsureInstance().PlaybackVolume = value);
             if (m_RefreshSessionsButton != null) m_RefreshSessionsButton.onClick.AddListener(OnRefreshSessionsClicked);
             if (m_CloseSessionsButton != null) m_CloseSessionsButton.onClick.AddListener(OnCloseSessionsClicked);
@@ -635,7 +643,7 @@ namespace Blocks.Gameplay.Core
             if (m_SessionListPanel != null) m_SessionListPanel.SetActive(false);
             if (m_BottomLeftSpacer != null) m_BottomLeftSpacer.SetActive(true);
             var voice = VoiceChatManager.EnsureInstance();
-            if (m_VoiceThresholdSlider != null) m_VoiceThresholdSlider.value = voice.VoiceThreshold;
+            if (m_VoiceThresholdSlider != null) m_VoiceThresholdSlider.SetValueWithoutNotify(voice.Sensitivity);
             if (m_VoiceVolumeSlider != null) m_VoiceVolumeSlider.value = voice.PlaybackVolume;
             if (m_StoreUIController != null) m_StoreUIController.SetStoreInteractable(true);
             RefreshVoiceUI();
