@@ -22,6 +22,7 @@ namespace Blocks.Gameplay.Core
         static readonly Dictionary<string, string> StoryFolders = new Dictionary<string, string>
         {
             { "PlayScene1", "CutScene 1" },
+            { "PlayScene4", "CutScene3" }, // Màn 3 (after winning Level 2)
         };
 
         const int RequiredPlayers = 2;

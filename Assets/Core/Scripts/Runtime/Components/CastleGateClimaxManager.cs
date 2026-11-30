@@ -120,20 +120,36 @@ namespace Blocks.Gameplay.Core
             }
             if (!holding && brace != null) { Destroy(brace); brace = null; }
             if (shownPhase == Phase) return;
+            int previousShown = shownPhase;
             shownPhase = Phase;
             if (ClimaxPhase == GateClimaxPhase.ChainBreak) Impact(chainBreakClip,0.35f);
             if (ClimaxPhase == GateClimaxPhase.BossImpact) Impact(gateSlamClip,0.85f);
             if (Solved)
             {
                 Impact(bossImpactClip,1.1f);
-                if (CastleCourtyardQuestManager.Instance != null)
-                {
-                    CastleCourtyardQuestManager.Instance.StartQuest();
-                }
-                else
-                {
-                    OnCourtyardQuestVictory();
-                }
+                // Story image only when the gate was just won live, not when loading a checkpoint past the castle.
+                bool wonJustNow = previousShown >= 0 && previousShown != (int)GateClimaxPhase.Victory;
+                if (wonJustNow && StoryImagePopup.Show(victoryStoryFolder, victoryStorySeconds, StartCourtyardStage)) return;
+                StartCourtyardStage();
+            }
+        }
+
+        [Header("Victory story image")]
+        [Tooltip("Folder under Assets/Resources shown full-screen right after the gate climax is won.")]
+        public string victoryStoryFolder = "CutScene 2";
+        public float victoryStorySeconds = 7f;
+
+        /// <summary>Runs after the story image closes so its "new quest" dialogue is not hidden behind the image.</summary>
+        private void StartCourtyardStage()
+        {
+            if (this == null || !IsSpawned) return;
+            if (CastleCourtyardQuestManager.Instance != null)
+            {
+                CastleCourtyardQuestManager.Instance.StartQuest();
+            }
+            else
+            {
+                OnCourtyardQuestVictory();
             }
         }
 
