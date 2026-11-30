@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using Unity.Netcode;
 
@@ -9,7 +10,9 @@ namespace Blocks.Gameplay.Core
     /// ACTIVE ONLY IN PHASE 2 (Courtyard Rear Gate Key Quest).
     /// In Phase 1 (forest chase), this component remains completely inactive.
     /// If a player jumps/falls outside the fortress during the key quest, the Boss immediately
-    /// rushes towards them, eliminates the team on contact, and respawns them safely inside Checkpoint 4.
+    /// rushes towards them men theo chân tường ngoài (Exterior Clearance Highway), eliminates the team on contact,
+    /// and respawns them safely inside Checkpoint 4 (Courtyard).
+    /// Synchronized across Host and Clients via Netcode RPCs.
     /// </summary>
     public class CastleWallFallBossTrigger : NetworkBehaviour
     {
@@ -19,13 +22,17 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private Transform fortressTransform;
 
         [Header("Punish Settings")]
-        [SerializeField] private float bossChargeSpeed = 16f;
+        [SerializeField] private float bossChargeSpeed = 24f;
         [SerializeField] private float catchDistance = 2.5f;
 
         private bool isAmbushing;
         private Coroutine ambushRoutine;
         private string activeDeathNotice = "";
         private float noticeTimer = 0f;
+
+        private bool hasSavedOriginalTransform;
+        private Vector3 originalBossPos;
+        private Quaternion originalBossRot;
 
         private bool HasAuthority => NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening || IsServer;
 
@@ -84,7 +91,7 @@ namespace Blocks.Gameplay.Core
                                 bool isOutsideFortress = (Mathf.Abs(localPos.x) > 3.32f || Mathf.Abs(localPos.z) > 3.02f);
                                 if (isOutsideFortress && localPos.y < 0.35f)
                                 {
-                                    ambushRoutine = StartCoroutine(AmbushFallenPlayerRoutine(p));
+                                    TriggerAmbush(p);
                                     break;
                                 }
                             }
@@ -108,30 +115,174 @@ namespace Blocks.Gameplay.Core
             var player = other.GetComponentInParent<CorePlayerManager>();
             if (player == null || !LevelOnePlayer.IsAlive(player)) return;
 
-            ambushRoutine = StartCoroutine(AmbushFallenPlayerRoutine(player));
+            TriggerAmbush(player);
         }
 
-        private IEnumerator AmbushFallenPlayerRoutine(CorePlayerManager victim)
+        private void TriggerAmbush(CorePlayerManager player)
+        {
+            if (isAmbushing || player == null) return;
+
+            Vector3[] waypoints = BuildPerimeterPath(player.transform.position);
+
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                StartWallAmbushRpc(player.NetworkObjectId, waypoints);
+            }
+            else
+            {
+                if (ambushRoutine != null) StopCoroutine(ambushRoutine);
+                ambushRoutine = StartCoroutine(FollowAmbushPathRoutine(player, waypoints));
+            }
+        }
+
+        /// <summary>
+        /// Builds a collision-free path men theo chân tường ngoài của lâu đài Castle_Fortress_v2.
+        /// Tuyệt đối không bao giờ đâm xuyên qua tường thành hay tháp canh.
+        /// </summary>
+        public Vector3[] BuildPerimeterPath(Vector3 targetWorldPos)
+        {
+            EnsureReferences();
+            if (fortressTransform == null)
+            {
+                return new Vector3[] { targetWorldPos };
+            }
+
+            // Local coordinates of target relative to fortress
+            Vector3 localTarget = fortressTransform.InverseTransformPoint(targetWorldPos);
+
+            // Exterior Highway Ring in local fortress space (radius ~4.5 - 4.8)
+            // 0: Front Gate (South in local space: Z = +4.2)
+            // 1: Corner 1 (Front-Right: X = +4.5, Z = +4.5)
+            // 2: Mid-Right (X = +4.8, Z = 0)
+            // 3: Corner 2 (Rear-Right, near Key: X = +4.5, Z = -4.5)
+            // 4: Rear Gate (North in local space: Z = -4.8)
+            // 5: Corner 3 (Rear-Left: X = -4.5, Z = -4.5)
+            // 6: Mid-Left (X = -4.8, Z = 0)
+            // 7: Corner 4 (Front-Left: X = -4.5, Z = +4.5)
+            Vector3[] ringLocal = new Vector3[]
+            {
+                new Vector3(0f, 0.05f, 4.2f),      // 0: Front gate
+                new Vector3(4.5f, 0.05f, 4.5f),    // 1: Corner 1 (Front-Right)
+                new Vector3(4.8f, 0.05f, 0f),      // 2: Mid-Right
+                new Vector3(4.5f, 0.05f, -4.5f),   // 3: Corner 2 (Rear-Right)
+                new Vector3(0f, 0.05f, -4.8f),     // 4: Rear gate
+                new Vector3(-4.5f, 0.05f, -4.5f),  // 5: Corner 3 (Rear-Left)
+                new Vector3(-4.8f, 0.05f, 0f),     // 6: Mid-Left
+                new Vector3(-4.5f, 0.05f, 4.5f)    // 7: Corner 4 (Front-Left)
+            };
+
+            List<Vector3> path = new List<Vector3>();
+
+            // Always start at Front Gate where the boss is standing
+            path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[0])));
+
+            // Determine flank: localTarget.x >= 0 means Right flank (towards Key/East), else Left flank (towards West)
+            bool isRightFlank = localTarget.x >= 0f;
+
+            if (isRightFlank)
+            {
+                // Go around right flank towards target
+                path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[1]))); // Corner 1
+                if (localTarget.z < 2.5f)
+                {
+                    path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[2]))); // Mid-Right
+                }
+                if (localTarget.z < -2.0f)
+                {
+                    path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[3]))); // Corner 2
+                }
+                if (localTarget.z < -4.0f && localTarget.x < 2.5f)
+                {
+                    path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[4]))); // Rear Gate
+                }
+            }
+            else
+            {
+                // Go around left flank towards target
+                path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[7]))); // Corner 4
+                if (localTarget.z < 2.5f)
+                {
+                    path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[6]))); // Mid-Left
+                }
+                if (localTarget.z < -2.0f)
+                {
+                    path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[5]))); // Corner 3
+                }
+                if (localTarget.z < -4.0f && localTarget.x > -2.5f)
+                {
+                    path.Add(SnapToGround(fortressTransform.TransformPoint(ringLocal[4]))); // Rear Gate
+                }
+            }
+
+            // Finally add the player's ground position outside the wall
+            path.Add(SnapToGround(targetWorldPos));
+
+            return path.ToArray();
+        }
+
+        private Vector3 SnapToGround(Vector3 worldPos)
+        {
+            if (Physics.Raycast(worldPos + Vector3.up * 10f, Vector3.down, out RaycastHit hit, 30f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                return hit.point;
+            }
+            return worldPos;
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void StartWallAmbushRpc(ulong victimNetworkObjectId, Vector3[] waypoints)
+        {
+            EnsureReferences();
+            CorePlayerManager victim = null;
+
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.SpawnManager != null)
+            {
+                if (NetworkManager.Singleton.SpawnManager.SpawnedObjects.TryGetValue(victimNetworkObjectId, out var netObj))
+                {
+                    victim = netObj.GetComponent<CorePlayerManager>();
+                }
+            }
+
+            if (victim == null)
+            {
+                var players = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None);
+                foreach (var p in players)
+                {
+                    if (p != null && p.NetworkObjectId == victimNetworkObjectId)
+                    {
+                        victim = p;
+                        break;
+                    }
+                }
+            }
+
+            if (ambushRoutine != null) StopCoroutine(ambushRoutine);
+            ambushRoutine = StartCoroutine(FollowAmbushPathRoutine(victim, waypoints));
+        }
+
+        private IEnumerator FollowAmbushPathRoutine(CorePlayerManager victim, Vector3[] waypoints)
         {
             EnsureReferences();
             if (boss == null || boss.bossVisual == null) yield break;
 
             isAmbushing = true;
             Transform visual = boss.bossVisual;
-            Vector3 originalPos = visual.position;
-            Quaternion originalRot = visual.rotation;
 
-            // Unlock boss visual from route sampling so it can charge freely
+            if (!hasSavedOriginalTransform)
+            {
+                originalBossPos = visual.position;
+                originalBossRot = visual.rotation;
+                hasSavedOriginalTransform = true;
+            }
+
+            // Unlock boss visual from route sampling so it can charge freely on all peers
             boss.SetVisualOverride(true);
 
-            // Teleport boss outside near player (~18m away)
-            Vector3 toPlayer = (victim.transform.position - visual.position).normalized;
-            if (toPlayer.sqrMagnitude < 0.01f) toPlayer = -victim.transform.forward;
-            toPlayer.y = 0;
-
-            Vector3 spawnPos = victim.transform.position - toPlayer.normalized * 18f;
-            spawnPos.y = victim.transform.position.y;
-            visual.position = spawnPos;
+            // Place boss at starting waypoint (front gate exterior)
+            if (waypoints != null && waypoints.Length > 0)
+            {
+                visual.position = waypoints[0];
+            }
 
             // Start Run animation on boss
             if (boss.bossAnimator != null)
@@ -139,15 +290,36 @@ namespace Blocks.Gameplay.Core
                 boss.bossAnimator.SetBool("IsMoving", true);
             }
 
-            ShowDeathNotice("QUÁI VẬT ĐÃ PHÁT HIỆN KẺ RƠI RA NGOÀI THÀNH!", 3.5f);
+            ShowDeathNoticeLocal("QUÁI VẬT ĐÃ PHÁT HIỆN KẺ RƠI RA NGOÀI THÀNH!", 3.5f);
 
-            // Charge towards the player
-            float timeout = 8f;
+            int currentWpIndex = 0;
+            float timeout = 14f;
             bool caught = false;
-            while (timeout > 0f && victim != null && LevelOnePlayer.IsAlive(victim))
+
+            while (timeout > 0f)
             {
                 timeout -= Time.deltaTime;
-                Vector3 targetPos = victim.transform.position;
+
+                // Determine target position: waypoints first, then directly to victim
+                Vector3 targetPos;
+                if (waypoints != null && currentWpIndex < waypoints.Length - 1)
+                {
+                    targetPos = waypoints[currentWpIndex];
+                    Vector3 diff = targetPos - visual.position;
+                    diff.y = 0;
+                    if (diff.magnitude <= 3.0f)
+                    {
+                        currentWpIndex++;
+                        targetPos = waypoints[currentWpIndex];
+                    }
+                }
+                else
+                {
+                    targetPos = victim != null && LevelOnePlayer.IsAlive(victim)
+                        ? victim.transform.position
+                        : (waypoints != null && waypoints.Length > 0 ? waypoints[waypoints.Length - 1] : visual.position);
+                }
+
                 Vector3 dir = targetPos - visual.position;
                 dir.y = 0;
 
@@ -158,7 +330,12 @@ namespace Blocks.Gameplay.Core
 
                 visual.position = Vector3.MoveTowards(visual.position, targetPos, bossChargeSpeed * Time.deltaTime);
 
-                if (Vector3.Distance(visual.position, targetPos) <= catchDistance)
+                // Elimination check (Server authoritatively verifies distance to victim)
+                Vector3 victimPos = victim != null ? victim.transform.position : targetPos;
+                Vector3 distVector = victimPos - visual.position;
+                distVector.y = 0;
+
+                if (distVector.magnitude <= catchDistance)
                 {
                     caught = true;
                     break;
@@ -167,28 +344,68 @@ namespace Blocks.Gameplay.Core
                 yield return null;
             }
 
-            if (caught)
+            if (HasAuthority && caught)
             {
-                ShowDeathNotice("BẠN ĐÃ RƠI RA NGOÀI THÀNH VÀ BỊ QUÁI VẬT TIÊU DIỆT!\nĐang hồi sinh tại Sân Thành...", 3.5f);
-                // Checkpoint 4 is the courtyard checkpoint
+                ShowDeathNoticeRpc("BẠN ĐÃ RƠI RA NGOÀI THÀNH VÀ BỊ QUÁI VẬT TIÊU DIỆT!\nĐang hồi sinh tại Sân Thành...", 3.5f);
                 boss.EliminateAndRespawnTeam(4);
+
+                yield return new WaitForSeconds(3.0f);
+
+                EndAmbush();
             }
+        }
 
-            yield return new WaitForSeconds(3.5f);
-
-            // Restore boss back to front gate standby
-            visual.position = originalPos;
-            visual.rotation = originalRot;
-            if (boss.bossAnimator != null)
+        private void EndAmbush()
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsServer)
             {
-                boss.bossAnimator.SetBool("IsMoving", false);
+                EndWallAmbushRpc();
+            }
+            else
+            {
+                EndAmbushLocal();
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void EndWallAmbushRpc()
+        {
+            EndAmbushLocal();
+        }
+
+        private void EndAmbushLocal()
+        {
+            if (ambushRoutine != null)
+            {
+                StopCoroutine(ambushRoutine);
+                ambushRoutine = null;
             }
 
-            // Re-lock boss visual to route sampling
-            boss.SetVisualOverride(false);
+            EnsureReferences();
+            if (boss != null && boss.bossVisual != null)
+            {
+                if (hasSavedOriginalTransform)
+                {
+                    boss.bossVisual.position = originalBossPos;
+                    boss.bossVisual.rotation = originalBossRot;
+                }
 
+                if (boss.bossAnimator != null)
+                {
+                    boss.bossAnimator.SetBool("IsMoving", false);
+                }
+
+                boss.SetVisualOverride(false);
+            }
+
+            hasSavedOriginalTransform = false;
             isAmbushing = false;
-            ambushRoutine = null;
+        }
+
+        private void ShowDeathNoticeLocal(string message, float duration)
+        {
+            activeDeathNotice = message;
+            noticeTimer = duration;
         }
 
         private void ShowDeathNotice(string message, float duration)

@@ -4386,9 +4386,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.CastleWallFallBossTrigger
   ShowTopMostFoldoutHeaderGroup: 1
-  boss: {fileID: 0}
-  quest: {fileID: 0}
-  fortressTransform: {fileID: 0}
+  boss: {fileID: 414655383}
+  quest: {fileID: 809953779}
+  fortressTransform: {fileID: 2050282795}
   bossChargeSpeed: 16
   catchDistance: 2.5
 --- !u!1001 &214639807
