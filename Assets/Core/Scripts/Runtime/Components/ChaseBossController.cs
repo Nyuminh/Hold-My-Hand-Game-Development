@@ -90,6 +90,12 @@ namespace Blocks.Gameplay.Core
             {
                 bossAnimator = bossVisual.GetComponentInChildren<Animator>();
             }
+            if (bossVisual != null && bossVisual.GetComponentInChildren<BossAnimationEventReceiver>() == null)
+            {
+                var receiverGo = bossAnimator != null ? bossAnimator.gameObject : bossVisual.gameObject;
+                var receiver = receiverGo.GetComponent<BossAnimationEventReceiver>() ?? receiverGo.AddComponent<BossAnimationEventReceiver>();
+                receiver.SetBossController(this);
+            }
 
             // Hunting an outside player who jumped off the castle wall
             if (isHuntingOutside.Value)
@@ -137,12 +143,12 @@ namespace Blocks.Gameplay.Core
             if (IsServer)
             {
                 obstacles.RemoveWhere(item => item == null);
-                if (state.Value == ChaseState.Waiting && HasBothRoles())
+                if (state.Value == ChaseState.Waiting && HasRequiredPlayers())
                 {
                     state.Value = ChaseState.Chasing;
                     moveAfter = Time.time + startGrace;
                 }
-                if (state.Value == ChaseState.Chasing && HasBothRoles())
+                if (state.Value == ChaseState.Chasing && HasRequiredPlayers())
                 {
                     if (Time.time >= moveAfter || finalCharge) distance.Value = Mathf.Min(route.Length, distance.Value + (finalCharge ? Mathf.Max(12f, (route.Length - distance.Value) / 0.6f) : CurrentSpeed) * Time.deltaTime);
                     Vector3 bossPosition = route.Sample(distance.Value, out _);
@@ -166,12 +172,22 @@ namespace Blocks.Gameplay.Core
                 float animSpeed = 0f;
                 if (state.Value == ChaseState.Chasing && (Time.time >= moveAfter || finalCharge))
                 {
-                    animSpeed = finalCharge ? 12f : CurrentSpeed;
+                    if (distance.Value < route.Length - 0.2f)
+                    {
+                        animSpeed = finalCharge ? 12f : CurrentSpeed;
+                    }
                 }
                 bossAnimator.SetFloat("Speed", animSpeed);
             }
 
             UpdateThreatFeedback();
+        }
+
+        private bool HasRequiredPlayers()
+        {
+            if (players.Count == 0) return false;
+            if (players.Count == 1) return true;
+            return HasBothRoles();
         }
 
         private bool HasBothRoles()
@@ -241,10 +257,34 @@ namespace Blocks.Gameplay.Core
             checkpoint.Value = index;
         }
 
+        public void TriggerAnimationFootstep()
+        {
+            if (state.Value != ChaseState.Chasing && !isHuntingOutside.Value) return;
+            float nearestLocal = float.PositiveInfinity;
+            foreach (var player in players)
+            {
+                if (player != null && player.IsOwner && LevelOnePlayer.IsAlive(player))
+                {
+                    nearestLocal = Mathf.Min(nearestLocal, Vector3.Distance(player.transform.position, bossVisual != null ? bossVisual.position : transform.position));
+                }
+            }
+            if (nearestLocal >= dangerRadius) return;
+            float intensity = Mathf.Clamp01(1f - nearestLocal / dangerRadius);
+            if (footsteps != null && footsteps.clip != null)
+            {
+                footsteps.PlayOneShot(footsteps.clip, Mathf.Lerp(0.25f, 1f, intensity));
+            }
+            if (CoreDirector.Instance != null)
+            {
+                CoreDirector.RequestCameraShake().WithDuration(0.18f).WithVelocity(0.08f + intensity * 0.5f).Execute();
+            }
+        }
+
         public void CatchTeam()
         {
-            if (!IsServer || state.Value != ChaseState.Chasing || checkpoints.Length == 0) return;
+            if (!IsServer || (state.Value != ChaseState.Chasing && !isHuntingOutside.Value) || checkpoints.Length == 0) return;
             state.Value = ChaseState.Caught;
+            isHuntingOutside.Value = false;
             BeginTeamRespawnRpc(checkpoint.Value);
             StartCoroutine(ResumeChase());
         }
@@ -273,8 +313,11 @@ namespace Blocks.Gameplay.Core
             foreach (var player in players)
             {
                 LevelOnePlayer.Respawn(player, LevelOnePlayer.IsDad(player) ? checkpoints[index].dad : checkpoints[index].child);
-                if (player.IsOwner && index < checkpoints.Length - 1)
-                { player.CoreInput.enabled = true; player.SetMovementInputEnabled(true); }
+                if (player.IsOwner)
+                {
+                    player.CoreInput.enabled = true;
+                    player.SetMovementInputEnabled(true);
+                }
             }
             respawnRoutine = null;
         }
