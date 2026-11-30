@@ -27,9 +27,11 @@ namespace Blocks.Gameplay.Core
         private float nextInputTime;
 
         // Dialogue sequence state
-        private bool isConversing;
+        private readonly NetworkVariable<bool> isConversingNet = new NetworkVariable<bool>(false);
         private string[] activeLines;
         private int lineIndex;
+
+        public bool IsConversing => isConversingNet.Value;
 
         private void Start()
         {
@@ -50,14 +52,18 @@ namespace Blocks.Gameplay.Core
             if (localPlayerTransform == null)
             {
                 isPlayerNearby = false;
-                if (isConversing) CancelConversation();
+                if (IsServer && isConversingNet.Value && !IsAnyPlayerNearby(interactionDistance + 3f))
+                {
+                    CancelConversation();
+                }
                 return;
             }
 
             float dist = Vector3.Distance(transform.position, localPlayerTransform.position);
             isPlayerNearby = dist <= interactionDistance;
 
-            if (isConversing && dist > interactionDistance + 2f)
+            // Only cancel if NO player is nearby the NPC anymore
+            if (IsServer && isConversingNet.Value && !IsAnyPlayerNearby(interactionDistance + 3f))
             {
                 CancelConversation();
             }
@@ -75,9 +81,26 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        private bool IsAnyPlayerNearby(float distance)
+        {
+            var players = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None);
+            foreach (var p in players)
+            {
+                if (p != null && p.gameObject.activeInHierarchy && LevelOnePlayer.IsAlive(p))
+                {
+                    if (Vector3.Distance(transform.position, p.transform.position) <= distance)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private void FindLocalPlayer()
         {
-            if (localPlayerTransform != null) return;
+            if (localPlayerTransform != null && localPlayerTransform.gameObject.activeInHierarchy) return;
+            localPlayerTransform = null;
 
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClient?.PlayerObject != null)
             {
@@ -88,7 +111,7 @@ namespace Blocks.Gameplay.Core
             var players = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None);
             foreach (var p in players)
             {
-                if (p != null && p.IsOwner)
+                if (p != null && p.IsOwner && p.gameObject.activeInHierarchy)
                 {
                     localPlayerTransform = p.transform;
                     break;
@@ -98,7 +121,7 @@ namespace Blocks.Gameplay.Core
 
         private void CancelConversation()
         {
-            isConversing = false;
+            if (IsServer) isConversingNet.Value = false;
             activeLines = null;
             lineIndex = 0;
             var quest = CastleCourtyardQuestManager.Instance;
@@ -109,18 +132,25 @@ namespace Blocks.Gameplay.Core
         }
 
         [Rpc(SendTo.Server, RequireOwnership = false)]
-        private void InteractServerRpc()
+        private void InteractServerRpc(RpcParams rpcParams = default)
         {
             var quest = CastleCourtyardQuestManager.Instance;
             if (quest == null) return;
 
-            if (!isConversing)
+            // Validate that sender client or any player is within interaction range
+            ulong senderClientId = rpcParams.Receive.SenderClientId;
+            if (!IsClientNearby(senderClientId) && !IsAnyPlayerNearby(interactionDistance + 1f))
+            {
+                return;
+            }
+
+            if (!isConversingNet.Value)
             {
                 // Begin new dialogue sequence based on current role and quest step
                 activeLines = GetDialogueLinesForCurrentState(quest);
                 if (activeLines == null || activeLines.Length == 0) return;
 
-                isConversing = true;
+                isConversingNet.Value = true;
                 lineIndex = 0;
                 quest.ShowDialoguePagedRpc(npcTitle, activeLines[lineIndex], lineIndex + 1, activeLines.Length, 25f);
             }
@@ -138,6 +168,18 @@ namespace Blocks.Gameplay.Core
                     FinishConversation(quest);
                 }
             }
+        }
+
+        private bool IsClientNearby(ulong clientId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out var client))
+            {
+                if (client.PlayerObject != null)
+                {
+                    return Vector3.Distance(transform.position, client.PlayerObject.transform.position) <= interactionDistance + 2f;
+                }
+            }
+            return false;
         }
 
         private string[] GetDialogueLinesForCurrentState(CastleCourtyardQuestManager quest)
@@ -209,7 +251,7 @@ namespace Blocks.Gameplay.Core
         private void FinishConversation(CastleCourtyardQuestManager quest)
         {
             var step = quest.CurrentStep;
-            isConversing = false;
+            if (IsServer) isConversingNet.Value = false;
             activeLines = null;
             lineIndex = 0;
             quest.CloseDialogueRpc();
@@ -258,7 +300,7 @@ namespace Blocks.Gameplay.Core
                 normal = { textColor = new Color(1f, 0.85f, 0.3f) }
             };
 
-            string promptText = isConversing ? "[E] Tiếp tục hội thoại" : $"[E] Nói chuyện với {npcTitle}";
+            string promptText = isConversingNet.Value ? "[E] Tiếp tục hội thoại" : $"[E] Nói chuyện với {npcTitle}";
             GUI.Label(rect, promptText, style);
         }
     }

@@ -21,11 +21,13 @@ namespace Blocks.Gameplay.Core
 
         public ChaseWaypointRoute route;
         public Transform bossVisual;
+        public Animator bossAnimator;
         public Checkpoint[] checkpoints = Array.Empty<Checkpoint>();
         public float baseSpeed = 4.5f;
         public float slowdownSpeed = 1.8f;
         public float dangerRadius = 8f;
         public float catchDistance = 2.2f;
+        public float huntSpeed = 9f;
         public float respawnDelay = 3f;
         public float startGrace = 5f;
         public AudioSource footsteps;
@@ -36,11 +38,14 @@ namespace Blocks.Gameplay.Core
         private readonly NetworkVariable<float> distance = new NetworkVariable<float>();
         private readonly NetworkVariable<int> checkpoint = new NetworkVariable<int>();
         private readonly NetworkVariable<ChaseState> state = new NetworkVariable<ChaseState>(ChaseState.Waiting);
+        private readonly NetworkVariable<bool> isHuntingOutside = new NetworkVariable<bool>(false);
+        private readonly NetworkVariable<Vector3> huntBossPosition = new NetworkVariable<Vector3>();
         private readonly HashSet<UnityEngine.Object> obstacles = new HashSet<UnityEngine.Object>();
         private readonly List<CorePlayerManager> players = new List<CorePlayerManager>();
         private float refreshAt, moveAfter, nextFootstep, displayDistance;
         private Coroutine respawnRoutine;
         private bool finalCharge;
+        private CorePlayerManager huntTarget;
         public IReadOnlyList<CorePlayerManager> Players => players;
         public ChaseState State => state.Value;
         public int CheckpointIndex => checkpoint.Value;
@@ -80,6 +85,55 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned || route == null || bossVisual == null) return;
             if (Time.unscaledTime >= refreshAt) RefreshPlayers();
+
+            if (bossAnimator == null)
+            {
+                bossAnimator = bossVisual.GetComponentInChildren<Animator>();
+            }
+
+            // Hunting an outside player who jumped off the castle wall
+            if (isHuntingOutside.Value)
+            {
+                if (IsServer)
+                {
+                    if (huntTarget != null && LevelOnePlayer.IsAlive(huntTarget))
+                    {
+                        Vector3 targetPos = huntTarget.transform.position;
+                        Vector3 currentPos = huntBossPosition.Value;
+                        Vector3 moveDir = targetPos - currentPos;
+                        moveDir.y = 0f;
+                        float step = huntSpeed * Time.deltaTime;
+                        if (moveDir.magnitude <= step || moveDir.magnitude < catchDistance)
+                        {
+                            huntBossPosition.Value = targetPos;
+                            isHuntingOutside.Value = false;
+                            CatchTeam();
+                        }
+                        else
+                        {
+                            huntBossPosition.Value = currentPos + moveDir.normalized * step;
+                        }
+                    }
+                    else
+                    {
+                        isHuntingOutside.Value = false;
+                    }
+                }
+
+                bossVisual.position = huntBossPosition.Value;
+                if (huntTarget != null)
+                {
+                    Vector3 toTarget = huntTarget.transform.position - bossVisual.position;
+                    toTarget.y = 0f;
+                    if (toTarget.sqrMagnitude > 0.01f)
+                        bossVisual.rotation = Quaternion.Slerp(bossVisual.rotation, Quaternion.LookRotation(toTarget), Time.deltaTime * 10f);
+                }
+
+                if (bossAnimator != null) bossAnimator.SetFloat("Speed", huntSpeed);
+                UpdateThreatFeedback();
+                return;
+            }
+
             if (IsServer)
             {
                 obstacles.RemoveWhere(item => item == null);
@@ -106,6 +160,17 @@ namespace Blocks.Gameplay.Core
             bossVisual.position = route.Sample(displayDistance, out var forward);
             forward.y = 0;
             if (forward.sqrMagnitude > 0.001f) bossVisual.rotation = Quaternion.Slerp(bossVisual.rotation, Quaternion.LookRotation(forward), Time.deltaTime * 8f);
+
+            if (bossAnimator != null)
+            {
+                float animSpeed = 0f;
+                if (state.Value == ChaseState.Chasing && (Time.time >= moveAfter || finalCharge))
+                {
+                    animSpeed = finalCharge ? 12f : CurrentSpeed;
+                }
+                bossAnimator.SetFloat("Speed", animSpeed);
+            }
+
             UpdateThreatFeedback();
         }
 
@@ -217,10 +282,29 @@ namespace Blocks.Gameplay.Core
         private IEnumerator ResumeChase()
         {
             yield return new WaitForSeconds(respawnDelay + 0.5f);
-            distance.Value = checkpoints[checkpoint.Value].bossDistance;
+            isHuntingOutside.Value = false;
+            huntTarget = null;
             obstacles.Clear();
-            moveAfter = Time.time + startGrace;
-            state.Value = ChaseState.Chasing;
+            if (checkpoint.Value >= checkpoints.Length - 1)
+            {
+                distance.Value = checkpoints[checkpoint.Value].bossDistance;
+                state.Value = ChaseState.Stopped;
+            }
+            else
+            {
+                distance.Value = checkpoints[checkpoint.Value].bossDistance;
+                moveAfter = Time.time + startGrace;
+                state.Value = ChaseState.Chasing;
+            }
+        }
+
+        public void TriggerOutsideWallKill(CorePlayerManager targetPlayer)
+        {
+            if (!IsServer || isHuntingOutside.Value || state.Value == ChaseState.Caught || targetPlayer == null) return;
+            huntTarget = targetPlayer;
+            huntBossPosition.Value = bossVisual.position;
+            isHuntingOutside.Value = true;
+            onPlayerCaught.Invoke();
         }
 
         public void StopAtGate()

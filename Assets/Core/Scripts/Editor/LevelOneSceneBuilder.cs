@@ -11,7 +11,7 @@ namespace Blocks.Gameplay.Core.LevelOneAuthoring
     /// <summary>Repeatable authoring of LVL1 objects only. Existing environment assets remain intact.</summary>
     public static class LevelOneSceneBuilder
     {
-        public const string ScenePath = "Assets/Core/Scenes/PlayScene3.unity";
+        public const string ScenePath = "Assets/Core/Scenes/PlayScene1.unity";
         public static GameObject Root;
         public static ChaseBossController Boss;
         public static Terrain Ground;

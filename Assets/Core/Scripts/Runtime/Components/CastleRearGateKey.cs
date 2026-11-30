@@ -82,7 +82,8 @@ namespace Blocks.Gameplay.Core
 
         private void FindLocalPlayer()
         {
-            if (localPlayerTransform != null) return;
+            if (localPlayerTransform != null && localPlayerTransform.gameObject.activeInHierarchy) return;
+            localPlayerTransform = null;
 
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClient?.PlayerObject != null)
             {
@@ -93,7 +94,7 @@ namespace Blocks.Gameplay.Core
             var players = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None);
             foreach (var p in players)
             {
-                if (p != null && p.IsOwner)
+                if (p != null && p.IsOwner && p.gameObject.activeInHierarchy)
                 {
                     localPlayerTransform = p.transform;
                     break;
