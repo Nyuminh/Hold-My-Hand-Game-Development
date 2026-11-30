@@ -455,6 +455,13 @@ namespace Blocks.Gameplay.Core
             // Countdown loop: update UI every second
             while (timer > 0)
             {
+                // Someone else already revived this player (e.g. the campaign's crew-wide checkpoint
+                // restart). Don't teleport them again to a random spawn point afterwards.
+                if (playerState == null || playerState.IsActive)
+                {
+                    onRespawnStatus?.Raise(new RespawnStatusPayload { playerId = localId, message = "", subtext = "", showSubtext = false });
+                    yield break;
+                }
                 if (onRespawnStatus != null)
                 {
                     onRespawnStatus.Raise(new RespawnStatusPayload { playerId = localId, message = "RESPAWNING IN", subtext = Mathf.CeilToInt(timer).ToString(), showSubtext = true });
@@ -470,6 +477,7 @@ namespace Blocks.Gameplay.Core
             {
                 onRespawnStatus.Raise(new RespawnStatusPayload { playerId = localId, message = "", subtext = "", showSubtext = false });
             }
+            if (playerState == null || playerState.IsActive) yield break; // revived by the campaign meanwhile
 
             // Respawn at random spawn point (different from initial spawn which uses client ID modulo)
             var coreMovement = playerState.GetComponent<CoreMovement>();
