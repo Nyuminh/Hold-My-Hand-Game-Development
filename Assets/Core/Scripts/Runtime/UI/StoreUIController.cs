@@ -249,7 +249,7 @@ namespace Blocks.Gameplay.Core
             var existingTopBtn = lobbyCanvas.transform.Find("store-button-top");
             if (existingTopBtn == null)
             {
-                var btnGo = CreateBorderedButton(lobbyCanvas.transform, "store-button-top", "🛒 CỬA HÀNG", new Vector2(165, 42), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
+                var btnGo = CreateBorderedButton(lobbyCanvas.transform, "store-button-top", "CỬA HÀNG", new Vector2(165, 42), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
                 var rt = btnGo.GetComponent<RectTransform>();
                 rt.anchorMin = rt.anchorMax = new Vector2(1f, 1f);
                 rt.pivot = new Vector2(1f, 1f);

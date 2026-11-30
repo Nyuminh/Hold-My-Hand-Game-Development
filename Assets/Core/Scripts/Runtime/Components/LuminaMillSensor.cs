@@ -43,7 +43,9 @@ namespace Blocks.Gameplay.Core
 
         public void NotifySensorActivated(bool active)
         {
-            if (!IsServer) return;
+            // Not spawned (session shutting down / exiting Play mode): RPCs would throw
+            // "Rpc methods can only be invoked after starting the NetworkManager!".
+            if (!IsServer || !IsSpawned) return;
             if (active)
             {
                 hitDuration += Time.deltaTime;

@@ -54,7 +54,8 @@ namespace Blocks.Gameplay.Core
             if (impactFlare != null) impactFlare.gameObject.SetActive(false);
             if (!emitting)
             {
-                if (IsServer && beamKind == BeamKind.Refracted && millSensor != null) millSensor.NotifySensorActivated(false);
+                // Only while the session is live: during shutdown/despawn the sensor's RPC would throw.
+                if (IsSpawned && IsServer && beamKind == BeamKind.Refracted && millSensor != null) millSensor.NotifySensorActivated(false);
                 return;
             }
 

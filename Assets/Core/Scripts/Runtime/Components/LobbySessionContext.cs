@@ -96,9 +96,17 @@ namespace Blocks.Gameplay.Core
             Debug.Log($"[LobbySessionContext] Bắt đầu Host Heartbeat cho Lobby: {lobbyId}");
             while (!ct.IsCancellationRequested)
             {
+                int nextDelayMs = 15000;
                 try
                 {
                     await LobbyService.Instance.SendHeartbeatPingAsync(lobbyId);
+                }
+                catch (LobbyServiceException ex) when (ex.Reason == LobbyExceptionReason.RateLimited)
+                {
+                    // In game the Multiplayer session heartbeats its own lobby too and shares the limit.
+                    // Retry soon instead of waiting 15 s: two missed pings could let UGS delete the room (30 s).
+                    nextDelayMs = 4000;
+                    Debug.Log("[LobbySessionContext] Heartbeat bị giới hạn tần suất, thử lại sau 4s.");
                 }
                 catch (Exception ex)
                 {
@@ -109,7 +117,7 @@ namespace Blocks.Gameplay.Core
                 {
                     // UGS Lobby tự động xóa phòng nếu không nhận ping trong 30s.
                     // Theo chuẩn Unity, ping phải gửi mỗi 15s để giữ phòng luôn tồn tại.
-                    await Task.Delay(15000, ct);
+                    await Task.Delay(nextDelayMs, ct);
                 }
                 catch
                 {
