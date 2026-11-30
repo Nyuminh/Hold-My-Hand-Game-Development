@@ -35,9 +35,9 @@ namespace Blocks.Gameplay.Core
         [Tooltip("Players further than this (metres, horizontal) from the red chase route are off the trail.")]
         public float routeHalfWidth = 8f;
         [Tooltip("Seconds a player may stay off the trail before losing health (covers co-op throws and short detours).")]
-        public float offRouteGrace = 2f;
-        [Tooltip("Health lost per second while off the trail. Health 100 → about 6–7 s until death.")]
-        public float offRouteDamagePerSecond = 15f;
+        public float offRouteGrace = 1.5f;
+        [Tooltip("Health lost per second while off the trail. Health 100 → about 3.3 s (≈5 s including the grace) until death.")]
+        public float offRouteDamagePerSecond = 30f;
         [Tooltip("Extra areas where leaving the route is allowed (shortcuts, side paths). Use Box/Sphere/Capsule colliders; triggers are fine. Obstacle pace zones are included automatically.")]
         public Collider[] offRouteSafeZones = Array.Empty<Collider>();
         private const float OffRouteTick = 0.25f;

@@ -254,10 +254,11 @@ namespace Blocks.Gameplay.Core
             var slide = slides[index];
             var previous = GUI.color;
             GUI.color = new Color(1, 1, 1, Mathf.Clamp01((Time.unscaledTime - slideShownAt) / FadeSeconds));
-            GUI.DrawTexture(screen, slide, ScaleMode.ScaleToFit);
+            // Fill the whole screen; 16:9 art on a 16:9 screen loses nothing, other ratios crop the edges evenly.
+            GUI.DrawTexture(screen, slide, ScaleMode.ScaleAndCrop);
             GUI.color = previous;
 
-            float h = Mathf.Max(44, Screen.height * 0.065f), w = h * 4f, margin = h * 0.5f;
+            float h = Mathf.Max(30, Screen.height * 0.042f), w = h * 3.2f, margin = h * 0.6f;
             bool last = index == slides.Length - 1;
             GUI.Label(new Rect(margin, Screen.height - h - margin, w, h), $"{index + 1} / {slides.Length}", textStyle);
             if (GUI.Button(new Rect(Screen.width - w - margin, Screen.height - h - margin, w, h), last ? "Bắt đầu  »" : "Tiếp tục  »", buttonStyle)) Next();
@@ -282,8 +283,8 @@ namespace Blocks.Gameplay.Core
             if (titleStyle != null && titleStyle.fontSize == size) return;
             titleStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = size, wordWrap = true };
             titleStyle.normal.textColor = Color.white;
-            textStyle = new GUIStyle(titleStyle) { alignment = TextAnchor.MiddleLeft, fontSize = Mathf.RoundToInt(size * 0.8f) };
-            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(size * 0.8f), fontStyle = FontStyle.Bold };
+            textStyle = new GUIStyle(titleStyle) { alignment = TextAnchor.MiddleLeft, fontSize = Mathf.RoundToInt(size * 0.6f) };
+            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(size * 0.55f), fontStyle = FontStyle.Bold };
         }
     }
 }
