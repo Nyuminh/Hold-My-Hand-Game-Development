@@ -221,7 +221,7 @@ namespace Blocks.Gameplay.Core
 
                 try
                 {
-                    lobby = await LobbyService.Instance.GetLobbyAsync(LobbySessionContext.CurrentLobbyId);
+                    lobby = await LobbySessionContext.GetLobbyThrottledAsync(LobbySessionContext.CurrentLobbyId);
                 }
                 catch (System.Exception ex)
                 {
@@ -867,7 +867,7 @@ namespace Blocks.Gameplay.Core
 
             try
             {
-                var lobby = await LobbyService.Instance.GetLobbyAsync(m_CurrentLobbyId);
+                var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
                 var currentDad = lobby.Data.ContainsKey("dadUserId") ? lobby.Data["dadUserId"].Value : "";
                 var currentChild = lobby.Data.ContainsKey("childUserId") ? lobby.Data["childUserId"].Value : "";
 
@@ -1007,7 +1007,7 @@ namespace Blocks.Gameplay.Core
 
             try
             {
-                var lobby = await LobbyService.Instance.GetLobbyAsync(m_CurrentLobbyId);
+                var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
                 if (lobby.HostId != AuthenticationService.Instance.PlayerId || lobby.Players.Count < 2)
                     throw new InvalidOperationException("Chỉ chủ phòng đủ hai người mới bắt đầu được.");
                 string dadId = lobby.Data.ContainsKey("dadUserId") ? lobby.Data["dadUserId"].Value : "";
@@ -1374,7 +1374,7 @@ namespace Blocks.Gameplay.Core
 
                 try
                 {
-                    var lobby = await LobbyService.Instance.GetLobbyAsync(m_CurrentLobbyId);
+                    var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
                     UpdateLobbyUI(MapToFakeResponse(lobby));
                     ReceiveChatMessages(lobby);
                     ReadCampaignSelection(lobby);
