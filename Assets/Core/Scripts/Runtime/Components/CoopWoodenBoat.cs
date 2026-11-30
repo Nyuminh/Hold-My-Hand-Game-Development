@@ -130,6 +130,8 @@ namespace Blocks.Gameplay.Core
         private Vector3 m_ExternalDrift;
         [Tooltip("Bán kính (m) quanh thuyền để tìm bờ khô khi xuống thuyền.")]
         [SerializeField] private float shoreLandingRadius = 7f;
+        [Tooltip("Chỗ đặt chân khi xuống thuyền không được cao hơn mặt nước quá số mét này.")]
+        [SerializeField] private float maxShoreHeight = 3f;
         private float m_DismountBlockedUntil = -10f;
         private float m_LastStrokeAt = -10f;
         private float m_LastImpactAt = -10f;
@@ -700,13 +702,13 @@ namespace Blocks.Gameplay.Core
         public bool CanDismountHere(bool isDad)
         {
             if (!riverPhysicsEnabled) return true;
-            return LevelTwoDock.TryLanding(transform.position, isDad, out _) || TryFindShoreLanding(out _);
+            return LevelTwoDock.TryLanding(transform.position, isDad, out _) || TryFindShoreLanding(isDad ? m_DadPlayer : m_ChildPlayer, out _);
         }
 
         /// <summary>
         /// Tìm điểm đất khô (cao hơn mặt nước, đủ phẳng, không vướng vật cản) gần thuyền nhất.
         /// </summary>
-        private bool TryFindShoreLanding(out Vector3 landing)
+        private bool TryFindShoreLanding(GameObject self, out Vector3 landing)
         {
             landing = default;
             const int directions = 24;
@@ -718,7 +720,7 @@ namespace Blocks.Gameplay.Core
                 {
                     float angle = i * Mathf.PI * 2f / directions;
                     Vector3 probe = center + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
-                    if (!TryGetDryGround(probe, out var point)) continue;
+                    if (!TryGetDryGround(probe, self, out var point)) continue;
                     float d = (point - center).sqrMagnitude;
                     if (d < best) { best = d; landing = point; }
                 }
@@ -727,7 +729,7 @@ namespace Blocks.Gameplay.Core
             return false;
         }
 
-        private bool TryGetDryGround(Vector3 probe, out Vector3 point)
+        private bool TryGetDryGround(Vector3 probe, GameObject self, out Vector3 point)
         {
             point = default;
             Vector3 origin = new Vector3(probe.x, waterSurfaceY + 12f, probe.z);
@@ -744,13 +746,17 @@ namespace Blocks.Gameplay.Core
             if (topY == float.MinValue) return false;
             // Phải là đất khô, đi lại được, và không phải đá/chướng ngại giữa dòng.
             if (top.point.y < waterSurfaceY + 0.15f || top.normal.y < 0.65f) return false;
+            // Bờ thật nằm sát mặt nước; không đặt người lên nóc tháp hải đăng, mái nhà hay đỉnh vách đá.
+            if (top.point.y > waterSurfaceY + maxShoreHeight) return false;
             if (top.collider.GetComponentInParent<RiverRockHazard>() != null) return false;
 
             Vector3 feet = top.point + Vector3.up * 0.1f;
             foreach (var blocker in Physics.OverlapCapsule(feet + Vector3.up * 0.45f, feet + Vector3.up * 1.6f, 0.35f, ~0, QueryTriggerInteraction.Ignore))
             {
                 if (blocker == m_BoatCollider || blocker.transform.IsChildOf(transform)) continue;
-                if (blocker is CharacterController || blocker.GetComponentInParent<CorePlayerManager>() != null) continue;
+                // Chỉ bỏ qua chính người đang xuống. Người chơi khác (ví dụ người đã xuống trước, đang đứng
+                // trên bờ) là vật cản: đặt chồng 2 CharacterController làm nhân vật bị bật văng/lọt đất.
+                if (self != null && blocker.transform.IsChildOf(self.transform)) continue;
                 return false;
             }
             point = feet;
@@ -777,7 +783,7 @@ namespace Blocks.Gameplay.Core
             if (atDock) safePos = dockPosition;
 
             // Sông màn 2 sâu: nếu thuyền gần bờ thì đặt người chơi thẳng lên bờ khô gần nhất.
-            bool onShore = !atDock && riverPhysicsEnabled && TryFindShoreLanding(out safePos);
+            bool onShore = !atDock && riverPhysicsEnabled && TryFindShoreLanding(player, out safePos);
             if (!atDock && !onShore) safePos = transform.position + boatRight * 2.0f + Vector3.up * 0.5f;
 
             // Kiểm tra raycast xuống sàn cầu tàu hoặc đất liền

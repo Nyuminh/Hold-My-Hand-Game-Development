@@ -72,21 +72,22 @@ namespace Blocks.Gameplay.Core
                 m_MessageUntil = Time.time + 3f;
             }
 
-            Swim(actor.CoreMovement, pos, surfaceFeetY);
+            Swim(actor, pos, surfaceFeetY);
             DrainHealth(actor);
         }
 
-        private void Swim(CoreMovement movement, Vector3 pos, float surfaceFeetY)
+        private void Swim(CorePlayerManager actor, Vector3 pos, float surfaceFeetY)
         {
+            var movement = actor.CoreMovement;
             bool atSurface = pos.y >= surfaceFeetY - 0.3f;
             if (!atSurface) m_CanClimbOut = false;
             else if (Time.time >= m_NextBankProbe)
             {
                 m_NextBankProbe = Time.time + 0.2f;
-                m_CanClimbOut = TryFindBank(pos, out _);
+                m_CanClimbOut = TryFindBank(pos, actor.transform, out _);
             }
 
-            if (atSurface && SpacePressedThisFrame() && TryFindBank(pos, out var bank))
+            if (atSurface && SpacePressedThisFrame() && TryFindBank(pos, actor.transform, out var bank))
             {
                 // Next to a bank: climb straight out onto dry ground.
                 movement.ResetMovementForces();
@@ -118,7 +119,7 @@ namespace Blocks.Gameplay.Core
         }
 
         /// <summary>Nearest dry, walkable, unobstructed ground within climbOutRadius of the swimmer.</summary>
-        private bool TryFindBank(Vector3 pos, out Vector3 landing)
+        private bool TryFindBank(Vector3 pos, Transform self, out Vector3 landing)
         {
             landing = default;
             const int directions = 16;
@@ -129,7 +130,7 @@ namespace Blocks.Gameplay.Core
                 {
                     float angle = i * Mathf.PI * 2f / directions;
                     Vector3 probe = pos + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
-                    if (!TryGetDryGround(probe, out var point)) continue;
+                    if (!TryGetDryGround(probe, self, out var point)) continue;
                     float d = (point - pos).sqrMagnitude;
                     if (d < best) { best = d; landing = point; }
                 }
@@ -138,7 +139,7 @@ namespace Blocks.Gameplay.Core
             return false;
         }
 
-        private static bool TryGetDryGround(Vector3 probe, out Vector3 point)
+        private static bool TryGetDryGround(Vector3 probe, Transform self, out Vector3 point)
         {
             point = default;
             float water = LevelTwoRiverCarver.WaterSurfaceY;
@@ -150,12 +151,14 @@ namespace Blocks.Gameplay.Core
                 if (IsIgnored(hit.collider)) continue;
                 if (!found || hit.point.y > top.point.y) { top = hit; found = true; }
             }
-            if (!found || top.point.y < water + 0.15f || top.normal.y < 0.65f) return false;
+            if (!found || top.point.y < water + 0.15f || top.point.y > water + 3f || top.normal.y < 0.65f) return false;
             if (top.collider.GetComponentInParent<RiverRockHazard>() != null) return false;
 
             Vector3 feet = top.point + Vector3.up * 0.1f;
             foreach (var blocker in Physics.OverlapCapsule(feet + Vector3.up * 0.45f, feet + Vector3.up * 1.6f, 0.35f, ~0, QueryTriggerInteraction.Ignore))
-                if (!IsIgnored(blocker)) return false;
+                // Other players are obstacles: never stack two CharacterControllers (they pop/fall through).
+                if (!blocker.transform.IsChildOf(self) && (blocker is CharacterController ||
+                    blocker.GetComponentInParent<CorePlayerManager>() != null || !IsIgnored(blocker))) return false;
             point = feet;
             return true;
         }

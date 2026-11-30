@@ -3132,7 +3132,6 @@ MonoBehaviour:
   - {fileID: 7400000, guid: aa634cad1bdf54b41bf3ff57dd763a83, type: 3}
   gameSceneName: PlayScene3
   pollInterval: 15
-  voiceServerUrl: wss://hold-my-hand-backend.vercel.app/voice
 --- !u!4 &376393077
 Transform:
   m_ObjectHideFlags: 0

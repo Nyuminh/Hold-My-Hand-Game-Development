@@ -20,7 +20,10 @@ namespace Blocks.Gameplay.Core
         private LineRenderer line;
         private Transform impactFlare;
         public bool IsEmitting => sourceBeacon != null && sourceBeacon.RequiredItemSocketed &&
-            (beamKind == BeamKind.Primary || (prismSocket != null && prismSocket.IsIlluminated));
+            (beamKind == BeamKind.Primary || (prismSocket != null && prismSocket.IsIlluminated) ||
+             // Clients only (visual): server-confirmed completion keeps the refracted beam visible even if
+             // the local raycast is a frame off. The server still decides from its own raycast.
+             (!IsServer && sourceBeacon.Lit));
 
         private void Awake()
         {
@@ -71,14 +74,16 @@ namespace Blocks.Gameplay.Core
                 impactFlare.position = end;
                 impactFlare.gameObject.SetActive(true);
             }
-            if (!IsServer) return;
-
+            // Prism illumination is a local visual state: every peer runs the same raycast from the
+            // synced wheel angle. It used to be server-only, so clients never saw the refracted beam.
             if (beamKind == BeamKind.Primary)
             {
                 var socket = hitCollider != null ? hitCollider.GetComponentInParent<LighthousePrismSocket>() : null;
                 if (prismSocket != null) prismSocket.NotifyBeamHit(socket == prismSocket);
             }
-            else if (millSensor != null)
+            if (!IsServer) return;
+
+            if (beamKind == BeamKind.Refracted && millSensor != null)
             {
                 var sensor = hitCollider != null ? hitCollider.GetComponentInParent<LuminaMillSensor>() : null;
                 millSensor.NotifySensorActivated(sensor == millSensor);
