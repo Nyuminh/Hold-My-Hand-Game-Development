@@ -34,7 +34,18 @@ namespace Blocks.Gameplay.Core
         {
             for (int i = m_Listeners.Count - 1; i >= 0; i--)
             {
-                m_Listeners[i].Invoke();
+                // A listener may unregister several others while it runs.
+                if (i >= m_Listeners.Count) continue;
+                var listener = m_Listeners[i];
+
+                // Drop listeners whose owning component was destroyed without unregistering
+                // (this asset outlives scenes and, with domain reload disabled, play sessions).
+                if (listener.Target is UnityEngine.Object owner && owner == null)
+                {
+                    m_Listeners.RemoveAt(i);
+                    continue;
+                }
+                listener.Invoke();
             }
         }
 

@@ -127,12 +127,15 @@ Các endpoint sau yêu cầu Bearer JWT và phiên đăng nhập còn hiệu l�
 
 | Method và endpoint | JSON gửi lên | JSON trả về khi thành công (200) |
 |---|---|---|
-| GET /api/wallet/balance | — | `{"coins":0,"packages":[{"packageId":"vnd_50000","amountVnd":50000,"coins":550}],"sandboxEnabled":true}` (ví dụ rút gọn danh sách gói) |
+| GET /api/wallet/packages (công khai, không cần JWT) | — | `{"packages":[{"packageId":"vnd_50000","name":"Gói 50.000đ","amountVnd":50000,"coins":550,"isActive":true,"sortOrder":2}],"sandboxEnabled":true}` |
+| GET /api/wallet/balance | — | `{"coins":0,"packages":[...cùng schema như trên...],"sandboxEnabled":true}` |
 | POST /api/wallet/topup | `{"packageId":"vnd_50000","requestId":"<uuid>"}` | `{"coins":550,"transactionId":"<id>"}` |
 | GET /api/store/catalog | — | `{"skins":[{"skinId":"dad_skin_flannel_01","name":"Flannel Dad","role":"Dad","price":500,"isActive":true}]}` |
 | POST /api/store/buy | `{"skinId":"dad_skin_flannel_01"}` | `{"coins":50,"transactionId":"<id>"}` |
 | GET /api/store/inventory | — | `{"skins":[],"equippedDadSkinId":null,"equippedChildSkinId":null}`. Mỗi skin có cùng schema như catalog, bao gồm cả skin đã mua và sau đó ngừng bán. |
 | POST /api/store/equip | `{"skinId":"dad_skin_flannel_01"}` | `{"equippedDadSkinId":"dad_skin_flannel_01","equippedChildSkinId":null}` |
+
+Gói nạp lưu trong collection `coin_packages`, do Admin chỉnh (xem mục Admin — Gói nạp). Backend luôn tính coin và VND theo giá gói đang lưu tại thời điểm nạp. Frontend chỉ gửi `packageId`, không gửi số tiền hay số coin. Gói bị ẩn không còn trong danh sách, và nạp vào gói đó trả 400 `Unknown coin package.`.
 
 Sandbox cần `STORE_SANDBOX_ENABLED=true` trên backend development/test. Production trả 403. Backend định giá từng gói và trả danh sách gói qua balance. Mỗi lần nạp mới dùng một requestId mới (8–80 ký tự chữ, số, gạch ngang/gạch dưới). Khi retry phải gửi lại cùng ID và gói. Ví và lệnh mua sử dụng MongoDB replica set hoặc sharded cluster hỗ trợ transaction. Số dư và ledger được commit trong cùng giao dịch.
 
@@ -152,6 +155,42 @@ Tất cả endpoint dưới đây yêu cầu role `Admin`. Player và Moderator 
 | GET /api/admin/store/transactions | — | 200, `{"transactions":[{"transactionId":"<id>","accountId":"<id>","type":"ADJUSTMENT","amount":-50,"coins":450,"reason":"Wallet correction","adminId":"<id>","status":"COMPLETED","createdAt":"2026-01-01T00:00:00.000Z"}]}` |
 
 Lịch sử trả tối đa 500 giao dịch mới nhất. Loại TOPUP có packageId và amountVnd, PURCHASE có skinId, ADJUSTMENT có reason và adminId. Giá skin và số dư sau giao dịch nằm trong khoảng 0–2.147.483.647.
+
+### Admin — Gói nạp coin
+
+Chỉ role `Admin` được dùng (Player và Moderator nhận 403). Mọi thay đổi đều ghi audit log (`targetType: "coinPackage"`) trong cùng transaction.
+
+| Method và endpoint | JSON gửi lên | Kết quả |
+|---|---|---|
+| GET /api/admin/coin-packages | — | 200, `{"packages":[...]}` gồm cả gói đã ẩn. |
+| POST /api/admin/coin-packages | `{"packageId":"vnd_100000","name":"Gói 100.000đ","amountVnd":100000,"coins":1200,"sortOrder":3,"isActive":true}` | 201, object gói. Trùng `packageId` trả 409. |
+| PUT /api/admin/coin-packages/{packageId} | `{"amountVnd":45000,"coins":600}` | 200, object gói sau khi sửa. Chỉ gửi các trường muốn đổi: `name`, `amountVnd`, `coins`, `isActive`, `sortOrder`. |
+| DELETE /api/admin/coin-packages/{packageId} | — | 204, ẩn gói (ngừng bán). Muốn bán lại thì gửi PUT `{"isActive":true}`. |
+
+- `packageId` gồm chữ thường, số, `_` hoặc `-`, tối đa 41 ký tự, và không đổi được sau khi tạo vì giao dịch cũ tham chiếu tới nó.
+- `amountVnd` là số nguyên từ 1.000 đến 100.000.000. `coins` là số nguyên dương. Danh sách sắp xếp theo `sortOrder`, sau đó theo `amountVnd`.
+- Đổi giá không làm thay đổi giao dịch đã ghi. Nếu client retry một lần nạp cũ với cùng `requestId` sau khi giá đổi, server vẫn trả kết quả ban đầu.
+- Hai gói mặc định (`vnd_10000`, `vnd_50000`) chỉ được tạo khi database chưa có. Seed lại không ghi đè giá Admin đã chỉnh.
+
+### Hướng dẫn frontend: luồng nạp coin
+
+1. Hiển thị danh sách gói: gọi `GET /api/wallet/packages` (không cần đăng nhập). Hiển thị `name`, `amountVnd` (định dạng VND) và `coins`.
+2. Hiển thị số dư khi đã đăng nhập: gọi `GET /api/wallet/balance` với header `Authorization: Bearer <accessToken>`. Response trả `coins`, kèm danh sách gói.
+3. Khi người dùng bấm mua gói:
+   - Tạo một `requestId` mới, ví dụ `crypto.randomUUID()` (8–80 ký tự gồm chữ, số, `-`, `_`), rồi gọi `POST /api/wallet/topup` với body `{"packageId":"vnd_50000","requestId":"<uuid>"}`.
+   - Thành công trả 200 `{"coins":<số dư mới>,"transactionId":"<id>"}`.
+4. Nếu mạng lỗi hoặc timeout, gửi lại **cùng** `requestId` và `packageId`. Server không cộng coin lần hai mà trả lại kết quả cũ. Chỉ tạo `requestId` mới cho lần mua mới.
+5. Xử lý lỗi theo bảng sau. Body lỗi có dạng `{"statusCode":...,"message":"..."}`.
+
+| Mã | Nguyên nhân | Frontend nên làm |
+|---|---|---|
+| 400 `Unknown coin package.` | Gói không tồn tại hoặc vừa bị ẩn | Tải lại danh sách gói |
+| 400 `Invalid requestId.` | requestId sai định dạng | Lỗi code: tạo UUID mới |
+| 401 | Token hết hạn | Gọi `POST /api/auth/refresh` rồi thử lại với cùng requestId |
+| 403 `Sandbox payments are disabled.` | Môi trường không bật nạp thử | Ẩn nút nạp khi `sandboxEnabled` là `false` |
+| 409 | requestId đã dùng cho gói khác | Lỗi code: tạo requestId mới cho lần mua mới |
+
+> Hiện tại đây là nạp **sandbox**, chưa có cổng thanh toán thật: gọi topup là coin được cộng ngay. Khi tích hợp cổng thanh toán (VNPay, MoMo...), luồng sẽ đổi thành tạo đơn rồi chờ callback, và frontend không gọi `/api/wallet/topup` trực tiếp nữa.
 
 ### Game Session — kết thúc trận và thời gian hoàn thành màn
 

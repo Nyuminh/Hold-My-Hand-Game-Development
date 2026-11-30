@@ -80,6 +80,14 @@ namespace Blocks.Gameplay.Core
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
+            // StatDepletedEvent is a ScriptableObject that outlives this scene (and, with domain reload
+            // disabled, the play session). A destroyed GameManager left registered throws
+            // MissingReferenceException in StartCoroutine the next time a player's health hits 0.
+            if (onStatDepleted != null)
+            {
+                onStatDepleted.UnregisterListener(HandleStatDepleted);
+            }
+
             // Cleanup NetworkManager callbacks
             if (NetworkManager.Singleton != null)
             {
