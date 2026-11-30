@@ -18,11 +18,36 @@ namespace Blocks.Gameplay.Core
     /// 3. Giai đoạn 3 (Kích hoạt 2 Bệ Cổ Ngữ Thái Dương & Nguyệt Quang):
     ///    - Ba đứng lên Bệ Thái Dương (Vàng), Con đứng lên Bệ Nguyệt Quang (Lam).
     ///    - Khi cả 2 bệ được kích hoạt sau khi đã mở xích ban công: Cổng Sập Hoàng Gia mở toang dẫn ra Vực Mây Zephyr!
+    /// Hỗ trợ Netcode for GameObjects đồng bộ hoàn toàn giữa Host và Client.
     /// </summary>
     public class CastleCourtyardCoopController : NetworkBehaviour
     {
         private static CastleCourtyardCoopController instance;
         public static CastleCourtyardCoopController Instance => instance;
+
+        private readonly NetworkVariable<bool> netIsBalconyUnlocked = new(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        private readonly NetworkVariable<bool> netIsFatherOnPlate = new(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        private readonly NetworkVariable<bool> netIsChildOnPlate = new(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        private readonly NetworkVariable<bool> netIsGateUnlocked = new(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
 
         [Header("Balcony Mechanism (High-Low Co-op)")]
         [Tooltip("Cần gạt mở khóa cùm xích trên ban công")]
@@ -47,10 +72,10 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private float openSpeed = 2.0f;
 
         [Header("Puzzle State")]
-        [SerializeField] private bool isBalconyUnlocked = false;
-        [SerializeField] private bool isFatherOnPlate = false;
-        [SerializeField] private bool isChildOnPlate = false;
-        [SerializeField] private bool isGateUnlocked = false;
+        [SerializeField] private bool isLocalBalconyUnlocked = false;
+        [SerializeField] private bool isLocalFatherOnPlate = false;
+        [SerializeField] private bool isLocalChildOnPlate = false;
+        [SerializeField] private bool isLocalGateUnlocked = false;
 
         private Vector3 gateInitialPos;
         private Vector3 gateTargetPos;
@@ -62,8 +87,10 @@ namespace Blocks.Gameplay.Core
         private Color promptColor = Color.yellow;
         private float promptTimer = 0f;
 
-        public bool IsBalconyUnlocked => isBalconyUnlocked;
-        public bool IsGateUnlocked => isGateUnlocked;
+        public bool IsBalconyUnlocked => (IsSpawned ? netIsBalconyUnlocked.Value : isLocalBalconyUnlocked);
+        public bool IsGateUnlocked => (IsSpawned ? netIsGateUnlocked.Value : isLocalGateUnlocked);
+        public bool IsFatherOnPlate => (IsSpawned ? netIsFatherOnPlate.Value : isLocalFatherOnPlate);
+        public bool IsChildOnPlate => (IsSpawned ? netIsChildOnPlate.Value : isLocalChildOnPlate);
 
         private void Awake()
         {
@@ -84,15 +111,54 @@ namespace Blocks.Gameplay.Core
             if (fatherLight != null) fatherLight.intensity = 0f;
             if (childLight != null) childLight.intensity = 0f;
             if (daisAuraLight != null) daisAuraLight.intensity = 0f;
-            if (balconyRuneLight != null) balconyRuneLight.intensity = isBalconyUnlocked ? 3.0f : 1.2f;
+            if (balconyRuneLight != null) balconyRuneLight.intensity = IsBalconyUnlocked ? 3.0f : 1.2f;
 
             if (balconyLeverHandle != null)
             {
                 leverHandleInitialRot = balconyLeverHandle.localRotation;
-                if (isBalconyUnlocked)
+                if (IsBalconyUnlocked)
                 {
                     balconyLeverHandle.localRotation = leverHandleInitialRot * Quaternion.Euler(55f, 0f, 0f);
                 }
+            }
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            base.OnNetworkSpawn();
+            netIsBalconyUnlocked.OnValueChanged += OnNetBalconyUnlockedChanged;
+            netIsGateUnlocked.OnValueChanged += OnNetGateUnlockedChanged;
+
+            if (netIsBalconyUnlocked.Value)
+            {
+                ApplyBalconyUnlockedVisuals();
+            }
+            if (netIsGateUnlocked.Value)
+            {
+                ApplyGateInstantlyOpen();
+            }
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            netIsBalconyUnlocked.OnValueChanged -= OnNetBalconyUnlockedChanged;
+            netIsGateUnlocked.OnValueChanged -= OnNetGateUnlockedChanged;
+            base.OnNetworkDespawn();
+        }
+
+        private void OnNetBalconyUnlockedChanged(bool previousValue, bool newValue)
+        {
+            if (newValue && !isLocalBalconyUnlocked)
+            {
+                StartCoroutine(PullBalconyLeverRoutine());
+            }
+        }
+
+        private void OnNetGateUnlockedChanged(bool previousValue, bool newValue)
+        {
+            if (newValue && !isLocalGateUnlocked)
+            {
+                ExecuteUnlockGateVisuals();
             }
         }
 
@@ -227,14 +293,17 @@ namespace Blocks.Gameplay.Core
                 if (promptTimer <= 0f) currentPrompt = "";
             }
 
-            if (!isGateUnlocked)
+            if (!IsGateUnlocked)
             {
                 UpdateBalconyLeverInteraction();
                 CheckPlateTriggers();
 
-                if (isBalconyUnlocked && isFatherOnPlate && isChildOnPlate)
+                if (IsServer || !IsSpawned)
                 {
-                    UnlockGate();
+                    if (IsBalconyUnlocked && IsFatherOnPlate && IsChildOnPlate)
+                    {
+                        UnlockGate();
+                    }
                 }
             }
             else
@@ -249,7 +318,7 @@ namespace Blocks.Gameplay.Core
 
         private void UpdateBalconyLeverInteraction()
         {
-            if (isBalconyUnlocked || isLeverAnimating) return;
+            if (IsBalconyUnlocked || isLeverAnimating) return;
 
             Vector3 checkPos = balconyLever != null ? balconyLever.position : balconyLeverPos;
             var cols = Physics.OverlapSphere(checkPos, 2.5f);
@@ -278,8 +347,37 @@ namespace Blocks.Gameplay.Core
 
                 if (IsInteractPressed())
                 {
-                    StartCoroutine(PullBalconyLeverRoutine());
+                    RequestPullBalconyLever();
                 }
+            }
+        }
+
+        private void RequestPullBalconyLever()
+        {
+            if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                PullBalconyLeverServerRpc();
+            }
+            else
+            {
+                StartCoroutine(PullBalconyLeverRoutine());
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void PullBalconyLeverServerRpc()
+        {
+            if (netIsBalconyUnlocked.Value) return;
+            netIsBalconyUnlocked.Value = true;
+            PullBalconyLeverClientRpc();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void PullBalconyLeverClientRpc()
+        {
+            if (!isLocalBalconyUnlocked && !isLeverAnimating)
+            {
+                StartCoroutine(PullBalconyLeverRoutine());
             }
         }
 
@@ -302,7 +400,7 @@ namespace Blocks.Gameplay.Core
                 }
             }
 
-            isBalconyUnlocked = true;
+            isLocalBalconyUnlocked = true;
             isLeverAnimating = false;
 
             // Retract / hide chain
@@ -329,40 +427,67 @@ namespace Blocks.Gameplay.Core
             Debug.Log("<color=green>[CastleCourtyard] Cần gạt ban công đã mở xích! Năng lượng kích hoạt 2 bệ đá!</color>");
         }
 
+        private void ApplyBalconyUnlockedVisuals()
+        {
+            isLocalBalconyUnlocked = true;
+            if (balconyLeverHandle != null)
+            {
+                balconyLeverHandle.localRotation = leverHandleInitialRot * Quaternion.Euler(55f, 0f, 0f);
+            }
+            if (balconyChain != null) balconyChain.gameObject.SetActive(false);
+            if (balconyRuneLight != null)
+            {
+                balconyRuneLight.color = new Color(0.3f, 1f, 0.5f);
+                balconyRuneLight.intensity = 4.0f;
+            }
+        }
+
         private void CheckPlateTriggers()
         {
             float checkRadius = 1.3f;
 
+            bool localDad = false;
+            bool localChild = false;
+
             if (fatherPlate != null)
             {
-                isFatherOnPlate = CheckPlayerNear(fatherPlate.position, checkRadius, true);
+                localDad = CheckPlayerNear(fatherPlate.position, checkRadius, true);
                 if (fatherLight != null)
                 {
-                    float targetInt = isFatherOnPlate ? (isBalconyUnlocked ? 2.5f : 0.8f) : 0f;
+                    float targetInt = localDad ? (IsBalconyUnlocked ? 2.5f : 0.8f) : 0f;
                     fatherLight.intensity = Mathf.MoveTowards(fatherLight.intensity, targetInt, Time.deltaTime * 3f);
-                    fatherLight.color = isBalconyUnlocked ? new Color(1f, 0.85f, 0.2f) : new Color(0.8f, 0.4f, 0.4f);
+                    fatherLight.color = IsBalconyUnlocked ? new Color(1f, 0.85f, 0.2f) : new Color(0.8f, 0.4f, 0.4f);
                 }
             }
 
             if (childPlate != null)
             {
-                isChildOnPlate = CheckPlayerNear(childPlate.position, checkRadius, false);
+                localChild = CheckPlayerNear(childPlate.position, checkRadius, false);
                 if (childLight != null)
                 {
-                    float targetInt = isChildOnPlate ? (isBalconyUnlocked ? 2.5f : 0.8f) : 0f;
+                    float targetInt = localChild ? (IsBalconyUnlocked ? 2.5f : 0.8f) : 0f;
                     childLight.intensity = Mathf.MoveTowards(childLight.intensity, targetInt, Time.deltaTime * 3f);
-                    childLight.color = isBalconyUnlocked ? new Color(0.3f, 0.85f, 1f) : new Color(0.8f, 0.4f, 0.4f);
+                    childLight.color = IsBalconyUnlocked ? new Color(0.3f, 0.85f, 1f) : new Color(0.8f, 0.4f, 0.4f);
                 }
             }
 
+            isLocalFatherOnPlate = localDad;
+            isLocalChildOnPlate = localChild;
+
+            if (IsServer && IsSpawned)
+            {
+                netIsFatherOnPlate.Value = localDad;
+                netIsChildOnPlate.Value = localChild;
+            }
+
             // Nếu người chơi bước lên đĩa mà chưa mở xích ban công -> hiện prompt cảnh báo mách nước
-            if (!isBalconyUnlocked && (isFatherOnPlate || isChildOnPlate))
+            if (!IsBalconyUnlocked && (IsFatherOnPlate || IsChildOnPlate))
             {
                 ShowPrompt("⚠️ Cổng sau đang bị cùm xích trên ban công khóa chặt!\nCần Ba phóng Con lên ban công gạt cần mở xích!", new Color(1f, 0.4f, 0.4f), 0.25f);
             }
-            else if (isBalconyUnlocked && (isFatherOnPlate ^ isChildOnPlate))
+            else if (IsBalconyUnlocked && (IsFatherOnPlate ^ IsChildOnPlate))
             {
-                string waitRole = isFatherOnPlate ? "Con (Bệ Nguyệt Quang - Lam)" : "Ba (Bệ Thái Dương - Vàng)";
+                string waitRole = IsFatherOnPlate ? "Con (Bệ Nguyệt Quang - Lam)" : "Ba (Bệ Thái Dương - Vàng)";
                 ShowPrompt($"Đang chờ {waitRole} bước lên đĩa cùng lúc...", new Color(1f, 0.88f, 0.35f), 0.25f);
             }
         }
@@ -402,8 +527,38 @@ namespace Blocks.Gameplay.Core
 
         private void UnlockGate()
         {
-            isGateUnlocked = true;
-            Debug.Log("<color=cyan>[CastleCourtyard] ✨ CẢ HAI CHA CON ĐÃ KÍCH HOẠT ĐỒNG THỜI 2 BIA ĐÁ HOÀNG GIA! CỔNG SẬP ĐANG MỞ!</color>");
+            if (IsGateUnlocked) return;
+
+            if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                UnlockGateServerRpc();
+            }
+            else
+            {
+                ExecuteUnlockGateVisuals();
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void UnlockGateServerRpc()
+        {
+            if (netIsGateUnlocked.Value) return;
+            netIsGateUnlocked.Value = true;
+            UnlockGateClientRpc();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void UnlockGateClientRpc()
+        {
+            ExecuteUnlockGateVisuals();
+        }
+
+        private void ExecuteUnlockGateVisuals()
+        {
+            if (isLocalGateUnlocked) return;
+            isLocalGateUnlocked = true;
+
+            Debug.Log("<color=cyan>[CastleCourtyard] ✨ CẢ HAI CHA CON ĐÃ KÍCH HOẠT ĐỒNG THỜI 2 BIA ĐÁ HOÀNG GIA! CỔNG SẬP ĐANG MỞ (SYNCHRONIZED)!</color>");
 
             UISoundManager.PlaySuccess();
             ShowPrompt("🎉 CỔNG HOÀNG GIA ĐÃ MỞ! TIẾN LÊN KHINH KHÍ CẦU ZEPHYR!", new Color(0.4f, 1f, 0.6f), 5.0f);
@@ -417,6 +572,15 @@ namespace Blocks.Gameplay.Core
             if (PlayScene3ObjectiveDirector.Instance != null)
             {
                 PlayScene3ObjectiveDirector.Instance.SetCastleCourtyardCompleted();
+            }
+        }
+
+        private void ApplyGateInstantlyOpen()
+        {
+            isLocalGateUnlocked = true;
+            if (portcullisGate != null)
+            {
+                portcullisGate.position = gateTargetPos;
             }
         }
 

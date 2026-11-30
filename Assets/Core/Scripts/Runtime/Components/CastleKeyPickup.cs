@@ -7,11 +7,22 @@ namespace Blocks.Gameplay.Core
     /// <summary>
     /// Chìa Khóa Cổ Thành (Castle Gate Key) đặt dưới xác thuyền (Shipwreck Boat).
     /// Người chơi nhặt chìa khóa này để đem lên mở cổng Lâu Đài.
+    /// Hỗ trợ Netcode for GameObjects đồng bộ hoàn toàn giữa Host và Client.
     /// </summary>
     public class CastleKeyPickup : NetworkBehaviour
     {
         public static CastleKeyPickup Instance { get; private set; }
-        public static bool HasKey { get; set; } = false;
+
+        private readonly NetworkVariable<bool> netIsPickedUp = new(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        public static bool HasKey =>
+            (Instance != null && (Instance.netIsPickedUp.Value || Instance.isLocalPickedUp)) || s_OfflineHasKey;
+
+        private static bool s_OfflineHasKey = false;
 
         [Header("Visual & Light")]
         [SerializeField] private Light keyLight;
@@ -20,13 +31,13 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private float rotateSpeed = 65.0f;
 
         private Vector3 startPos;
-        private bool isPickedUp = false;
+        private bool isLocalPickedUp = false;
         private float bannerTimer = 0f;
 
         private void Awake()
         {
             Instance = this;
-            HasKey = false;
+            s_OfflineHasKey = false;
         }
 
         private void Start()
@@ -35,12 +46,38 @@ namespace Blocks.Gameplay.Core
             if (keyLight == null) keyLight = GetComponentInChildren<Light>();
         }
 
+        public override void OnNetworkSpawn()
+        {
+            base.OnNetworkSpawn();
+            netIsPickedUp.OnValueChanged += OnNetPickedUpChanged;
+            if (netIsPickedUp.Value)
+            {
+                ApplyPickedUpVisuals();
+            }
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            netIsPickedUp.OnValueChanged -= OnNetPickedUpChanged;
+            base.OnNetworkDespawn();
+        }
+
+        private void OnNetPickedUpChanged(bool previousValue, bool newValue)
+        {
+            if (newValue && !isLocalPickedUp)
+            {
+                ExecuteKeyPickupVisuals();
+            }
+        }
+
         private void Update()
         {
-            if (!isPickedUp)
+            bool picked = (IsSpawned ? netIsPickedUp.Value : isLocalPickedUp);
+            if (!picked)
             {
                 // The castle key is available only after the shipwreck chest opens.
                 if (ShipwreckCoopController.Instance != null && !ShipwreckCoopController.Instance.IsChestOpened) return;
+
                 // Hover and rotate
                 float newY = startPos.y + Mathf.Sin(Time.time * bobSpeed) * bobHeight;
                 transform.position = new Vector3(startPos.x, newY, startPos.z);
@@ -85,12 +122,46 @@ namespace Blocks.Gameplay.Core
 
         public void CollectKey()
         {
-            if (isPickedUp) return;
-            isPickedUp = true;
-            HasKey = true;
+            if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                if (!netIsPickedUp.Value)
+                {
+                    CollectKeyServerRpc();
+                }
+            }
+            else
+            {
+                if (!isLocalPickedUp)
+                {
+                    s_OfflineHasKey = true;
+                    ExecuteKeyPickupVisuals();
+                }
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void CollectKeyServerRpc()
+        {
+            if (netIsPickedUp.Value) return;
+            netIsPickedUp.Value = true;
+            s_OfflineHasKey = true;
+            CollectKeyClientRpc();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void CollectKeyClientRpc()
+        {
+            ExecuteKeyPickupVisuals();
+        }
+
+        private void ExecuteKeyPickupVisuals()
+        {
+            if (isLocalPickedUp) return;
+            isLocalPickedUp = true;
+            s_OfflineHasKey = true;
             bannerTimer = 6.0f;
 
-            Debug.Log("<color=gold>🔑 [CastleKeyPickup] ĐÃ THU THẬP CHÌA KHÓA CỔ THÀNH TỪ DƯỚI THUYỀN!</color>");
+            Debug.Log("<color=gold>🔑 [CastleKeyPickup] ĐÃ THU THẬP CHÌA KHÓA CỔ THÀNH TỪ DƯỚI THUYỀN (SYNCHRONIZED)!</color>");
 
             if (keyLight != null)
             {
@@ -99,15 +170,19 @@ namespace Blocks.Gameplay.Core
             }
             StartCoroutine(LiftCollector());
 
-            // Hide mesh
-            var r = GetComponent<Renderer>() ?? GetComponentInChildren<Renderer>();
-            if (r != null) r.enabled = false;
-
-            // Notify objective director
             if (PlayScene3ObjectiveDirector.Instance != null)
             {
                 Debug.Log("<color=green>[ObjectiveDirector] Đã có chìa khóa lâu đài!</color>");
             }
+        }
+
+        private void ApplyPickedUpVisuals()
+        {
+            isLocalPickedUp = true;
+            s_OfflineHasKey = true;
+            var r = GetComponent<Renderer>() ?? GetComponentInChildren<Renderer>();
+            if (r != null) r.enabled = false;
+            if (keyLight != null) keyLight.enabled = false;
         }
 
         private System.Collections.IEnumerator LiftCollector()

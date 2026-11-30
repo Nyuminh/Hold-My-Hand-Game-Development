@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Netcode;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -23,7 +24,7 @@ namespace Blocks.Gameplay.Core
     ///    - Cầu ván từ đuôi tàu hạ phẳng nối thẳng sang thềm đá Tháp Canh, dãy đuốc vách đá thắp sáng chỉ đường.
     /// </summary>
     [SelectionBase]
-    public class ShipwreckCoopController : MonoBehaviour
+    public class ShipwreckCoopController : NetworkBehaviour
     {
         private static ShipwreckCoopController instance;
         public static ShipwreckCoopController Instance => instance;
@@ -70,7 +71,9 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private Transform exitGangplank;
 
         [Header("Quest State Progress")]
+#pragma warning disable CS0414
         [SerializeField] private bool isMastUnlocked = false;
+#pragma warning restore CS0414
         [SerializeField] private bool isBridgeLowered = false;
         [SerializeField] private bool hasSolarLens = false;
         [SerializeField] private bool isLensInstalled = false;
@@ -81,22 +84,31 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private bool isChestOpened = false;
         [SerializeField] private bool isGangplankLowered = false;
 
+        private readonly NetworkVariable<bool> netIsBridgeLowered = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<bool> netHasSolarLens = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<bool> netIsLensInstalled = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<float> netWheelTurnProgress = new(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<bool> netIsWheelCompleted = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<bool> netIsBeaconAligned = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<bool> netIsChestOpened = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<bool> netIsGangplankLowered = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
         /// <summary>Cầu nối 2 sàn tàu đã hạ phẳng.</summary>
-        public bool IsBridgeLowered => isBridgeLowered;
+        public bool IsBridgeLowered => (IsSpawned ? netIsBridgeLowered.Value : isBridgeLowered);
         /// <summary>Con đã nhặt Thấu Kính Mặt Trời trên đài quan sát.</summary>
-        public bool HasSolarLens => hasSolarLens;
+        public bool HasSolarLens => (IsSpawned ? netHasSolarLens.Value : hasSolarLens);
         /// <summary>Thấu kính đã được lắp vào bệ gương trên sàn sau.</summary>
-        public bool IsLensInstalled => isLensInstalled;
+        public bool IsLensInstalled => (IsSpawned ? netIsLensInstalled.Value : isLensInstalled);
         /// <summary>Tiến độ xoay bánh lái 0..1.</summary>
-        public float WheelTurnProgress => wheelTurnProgress;
+        public float WheelTurnProgress => (IsSpawned ? netWheelTurnProgress.Value : wheelTurnProgress);
         /// <summary>Cha đã xoay bánh lái đủ 100%.</summary>
-        public bool IsWheelCompleted => isWheelCompleted;
+        public bool IsWheelCompleted => (IsSpawned ? netIsWheelCompleted.Value : isWheelCompleted);
         /// <summary>Tia sáng mặt trời đã kích hoạt phong ấn Tháp Canh.</summary>
-        public bool IsBeaconAligned => isBeaconAligned;
+        public bool IsBeaconAligned => (IsSpawned ? netIsBeaconAligned.Value : isBeaconAligned);
         /// <summary>Rương kho báu thuyền trưởng đã mở → đã có Chìa khóa vàng.</summary>
-        public bool IsChestOpened => isChestOpened;
+        public bool IsChestOpened => (IsSpawned ? netIsChestOpened.Value : isChestOpened);
         /// <summary>Cầu tàu (gangplank) đã hạ xuống bến cảng chưa.</summary>
-        public bool IsGangplankLowered => isGangplankLowered;
+        public bool IsGangplankLowered => (IsSpawned ? netIsGangplankLowered.Value : isGangplankLowered);
         /// <summary>Đã nhận chìa khóa vàng của thuyền trưởng.</summary>
         public bool HasCaptainKey => hasKey;
 
@@ -116,11 +128,13 @@ namespace Blocks.Gameplay.Core
         private Vector3 pedestalPos = new Vector3(49.84f, 7.82f, -55.80f);
         private Vector3 wheelPos = new Vector3(50.12f, 8.25f, -55.20f);
         private Vector3 chestPos = new Vector3(50.40f, 7.10f, -53.30f);
-        private Vector3 cliffRunePos = new Vector3(25.60f, 10.50f, -73.40f);
+        private Vector3 cliffRunePos = new Vector3(19.30f, 11.45f, -73.40f);
 
         private bool isClimbing = false;
         private Vector3 hiddenStaircaseRaisedPos;
+#pragma warning disable CS0414
         private bool hasRecordedStairsPos = false;
+#pragma warning restore CS0414
         private Quaternion m_WheelInitialRot;
         private bool m_WheelInitRecorded;
         private float m_WheelTurnedTotal;
@@ -160,6 +174,179 @@ namespace Blocks.Gameplay.Core
             instance = this;
 
             AutoSetupShipwreckProps();
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            base.OnNetworkSpawn();
+            netIsBridgeLowered.OnValueChanged += (prev, curr) => { if (curr && !isBridgeLowered) ApplyBridgeLoweredImmediate(); };
+            netIsLensInstalled.OnValueChanged += (prev, curr) => { if (curr && !isLensInstalled) ApplyLensInstalledImmediate(); };
+            netWheelTurnProgress.OnValueChanged += (prev, curr) => { wheelTurnProgress = curr; };
+            netIsBeaconAligned.OnValueChanged += (prev, curr) => { if (curr && !isBeaconAligned) TriggerSolarBeaconClimaxVisuals(); };
+
+            if (netIsBridgeLowered.Value) ApplyBridgeLoweredImmediate();
+            if (netIsLensInstalled.Value) ApplyLensInstalledImmediate();
+            if (netIsBeaconAligned.Value) TriggerSolarBeaconClimaxVisuals();
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            base.OnNetworkDespawn();
+        }
+
+        private void RequestCollectSolarLens()
+        {
+            if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                CollectSolarLensServerRpc();
+            }
+            else
+            {
+                CollectSolarLensAndLowerBridge();
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void CollectSolarLensServerRpc()
+        {
+            netHasSolarLens.Value = true;
+            netIsBridgeLowered.Value = true;
+            CollectSolarLensClientRpc();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void CollectSolarLensClientRpc()
+        {
+            CollectSolarLensAndLowerBridge();
+        }
+
+        private void RequestInstallSolarLens()
+        {
+            if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                InstallSolarLensServerRpc();
+            }
+            else
+            {
+                InstallSolarLens();
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void InstallSolarLensServerRpc()
+        {
+            netIsLensInstalled.Value = true;
+            InstallSolarLensClientRpc();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void InstallSolarLensClientRpc()
+        {
+            InstallSolarLens();
+        }
+
+        private void RequestWheelTurn()
+        {
+            float step = 110f * Time.deltaTime;
+            if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                TurnWheelServerRpc(step);
+            }
+            else
+            {
+                PerformWheelTurning();
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void TurnWheelServerRpc(float step)
+        {
+            if (netIsBeaconAligned.Value) return;
+            m_WheelTurnedTotal += step;
+            float prog = Mathf.Clamp01(m_WheelTurnedTotal / 360f);
+            netWheelTurnProgress.Value = prog;
+            SyncWheelVisualClientRpc(step, prog);
+
+            if (m_WheelTurnedTotal >= 360f && prog >= 1f)
+            {
+                netWheelTurnProgress.Value = 1f;
+                netIsWheelCompleted.Value = true;
+                netIsBeaconAligned.Value = true;
+                netIsChestOpened.Value = true;
+                netIsGangplankLowered.Value = true;
+                TriggerSolarBeaconClimaxClientRpc();
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void SyncWheelVisualClientRpc(float step, float progress)
+        {
+            wheelTurnProgress = progress;
+            if (steeringWheel != null)
+            {
+                steeringWheel.localRotation = steeringWheel.localRotation * Quaternion.Euler(0f, 0f, step);
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void TriggerSolarBeaconClimaxClientRpc()
+        {
+            isWheelCompleted = true;
+            isBeaconAligned = true;
+            TriggerSolarBeaconClimax();
+        }
+
+        private void ApplyBridgeLoweredImmediate()
+        {
+            isBridgeLowered = true;
+            hasSolarLens = true;
+            if (deckBridge != null)
+            {
+                deckBridge.position = new Vector3(43.70f, 5.85f, -55.00f);
+                deckBridge.rotation = Quaternion.Euler(0f, 0f, 0f);
+            }
+            if (m_SolarLensPickupGo != null)
+            {
+                Destroy(m_SolarLensPickupGo);
+                m_SolarLensPickupGo = null;
+            }
+        }
+
+        private void ApplyLensInstalledImmediate()
+        {
+            isLensInstalled = true;
+            if (m_SolarPedestalGo != null)
+            {
+                var socket = m_SolarPedestalGo.transform.Find("Mounted_Lens");
+                if (socket == null)
+                {
+                    var dish = m_SolarPedestalGo.transform.Find("Reflector_Dish");
+                    if (dish != null) socket = dish.Find("Mounted_Lens");
+                }
+                if (socket != null) socket.gameObject.SetActive(true);
+                if (m_SolarBeamLine != null) m_SolarBeamLine.enabled = true;
+                if (m_SolarBeamLight != null)
+                {
+                    m_SolarBeamLight.enabled = true;
+                    m_SolarBeamLight.intensity = 5.0f;
+                }
+            }
+        }
+
+        private void TriggerSolarBeaconClimaxVisuals()
+        {
+            isWheelCompleted = true;
+            isBeaconAligned = true;
+            isChestOpened = true;
+            isGangplankLowered = true;
+            if (m_CliffRuneLight != null)
+            {
+                m_CliffRuneLight.color = new Color(1f, 0.9f, 0.35f);
+                m_CliffRuneLight.range = 25f;
+                m_CliffRuneLight.intensity = 8.0f;
+            }
+            if (chestLid != null) chestLid.localRotation = Quaternion.Euler(-75f, 0f, 0f);
+            if (exitGangplank != null) exitGangplank.rotation = Quaternion.Euler(14f, 40f, 0f);
         }
 
         private void Start()
@@ -274,36 +461,44 @@ namespace Blocks.Gameplay.Core
             // 1. Điểm đứng ghì đối trọng chân cột buồm (Mast Counterweight Stand)
             if (m_CounterweightPlateGo == null)
             {
-                m_CounterweightPlateGo = new GameObject("Mast_Counterweight_Plate");
-                m_CounterweightPlateGo.transform.position = ladderBottomPos;
+                m_CounterweightPlateGo = GameObject.Find("Mast_Counterweight_Plate");
+                if (m_CounterweightPlateGo == null)
+                {
+                    m_CounterweightPlateGo = new GameObject("Mast_Counterweight_Plate");
+                    m_CounterweightPlateGo.transform.position = ladderBottomPos;
 
-                var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                ring.name = "Center_Gold_Rune";
-                ring.transform.SetParent(m_CounterweightPlateGo.transform, false);
-                ring.transform.localPosition = new Vector3(0f, 0.02f, 0f);
-                ring.transform.localScale = new Vector3(1.2f, 0.02f, 1.2f);
-                ring.GetComponent<MeshRenderer>().sharedMaterial = matGold;
-                DestroyImmediate(ring.GetComponent<Collider>());
+                    var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    ring.name = "Center_Gold_Rune";
+                    ring.transform.SetParent(m_CounterweightPlateGo.transform, false);
+                    ring.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+                    ring.transform.localScale = new Vector3(1.2f, 0.02f, 1.2f);
+                    ring.GetComponent<MeshRenderer>().sharedMaterial = matGold;
+                    DestroyImmediate(ring.GetComponent<Collider>());
+                }
             }
 
             // 2. Thấu Kính Mặt Trời trên đài quan sát (Solar Lens Pickup)
             if (m_SolarLensPickupGo == null && !hasSolarLens)
             {
-                m_SolarLensPickupGo = new GameObject("Ship_Solar_Lens_Pickup");
-                m_SolarLensPickupGo.transform.position = crowsNestInteractPos + Vector3.up * 0.4f;
+                m_SolarLensPickupGo = GameObject.Find("Ship_Solar_Lens_Pickup");
+                if (m_SolarLensPickupGo == null)
+                {
+                    m_SolarLensPickupGo = new GameObject("Ship_Solar_Lens_Pickup");
+                    m_SolarLensPickupGo.transform.position = crowsNestInteractPos + Vector3.up * 0.4f;
 
-                var crystal = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                crystal.name = "Lens_Crystal";
-                crystal.transform.SetParent(m_SolarLensPickupGo.transform, false);
-                crystal.transform.localScale = new Vector3(0.55f, 0.85f, 0.55f);
-                crystal.GetComponent<MeshRenderer>().sharedMaterial = matGold;
-                DestroyImmediate(crystal.GetComponent<Collider>());
+                    var crystal = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    crystal.name = "Lens_Crystal";
+                    crystal.transform.SetParent(m_SolarLensPickupGo.transform, false);
+                    crystal.transform.localScale = new Vector3(0.55f, 0.85f, 0.55f);
+                    crystal.GetComponent<MeshRenderer>().sharedMaterial = matGold;
+                    DestroyImmediate(crystal.GetComponent<Collider>());
 
-                var l = m_SolarLensPickupGo.AddComponent<Light>();
-                l.type = LightType.Point;
-                l.color = new Color(1f, 0.85f, 0.3f);
-                l.range = 6.0f;
-                l.intensity = 3.0f;
+                    var l = m_SolarLensPickupGo.AddComponent<Light>();
+                    l.type = LightType.Point;
+                    l.color = new Color(1f, 0.85f, 0.3f);
+                    l.range = 6.0f;
+                    l.intensity = 3.0f;
+                }
             }
 
             // 3. Khớp gắn Thấu Kính Mặt Trời trên Bánh Lái Tàu (Ship Helm Binnacle)
@@ -359,23 +554,27 @@ namespace Blocks.Gameplay.Core
             // 4. Viên Ngọc Mặt Trời Phong Ấn Trên Vách Núi Tháp Canh (Cliff Rune)
             if (m_CliffRuneGo == null)
             {
-                m_CliffRuneGo = new GameObject("Watchtower_Cliff_Sun_Rune");
-                m_CliffRuneGo.transform.position = cliffRunePos;
+                m_CliffRuneGo = GameObject.Find("Watchtower_Cliff_Sun_Rune");
+                if (m_CliffRuneGo == null)
+                {
+                    m_CliffRuneGo = new GameObject("Watchtower_Cliff_Sun_Rune");
+                    m_CliffRuneGo.transform.position = cliffRunePos;
 
-                var runeDisc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                runeDisc.name = "Rune_Disc";
-                runeDisc.transform.SetParent(m_CliffRuneGo.transform, false);
-                runeDisc.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                runeDisc.transform.localScale = new Vector3(2.4f, 0.25f, 2.4f);
-                runeDisc.GetComponent<MeshRenderer>().sharedMaterial = matIron;
+                    var runeDisc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    runeDisc.name = "Rune_Disc";
+                    runeDisc.transform.SetParent(m_CliffRuneGo.transform, false);
+                    runeDisc.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                    runeDisc.transform.localScale = new Vector3(2.4f, 0.25f, 2.4f);
+                    runeDisc.GetComponent<MeshRenderer>().sharedMaterial = matIron;
 
-                var runeCore = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                runeCore.name = "Rune_Core_Gem";
-                runeCore.transform.SetParent(m_CliffRuneGo.transform, false);
-                runeCore.transform.localScale = new Vector3(1.2f, 1.2f, 1.2f);
-                runeCore.GetComponent<MeshRenderer>().sharedMaterial = isBeaconAligned ? matGold : matCyan;
-
-                m_CliffRuneLight = m_CliffRuneGo.AddComponent<Light>();
+                    var runeCore = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    runeCore.name = "Rune_Core_Gem";
+                    runeCore.transform.SetParent(m_CliffRuneGo.transform, false);
+                    runeCore.transform.localScale = new Vector3(1.2f, 1.2f, 1.2f);
+                    runeCore.GetComponent<MeshRenderer>().sharedMaterial = isBeaconAligned ? matGold : matCyan;
+                }
+                m_CliffRuneLight = m_CliffRuneGo.GetComponent<Light>();
+                if (m_CliffRuneLight == null) m_CliffRuneLight = m_CliffRuneGo.AddComponent<Light>();
                 m_CliffRuneLight.type = LightType.Point;
                 m_CliffRuneLight.color = isBeaconAligned ? new Color(1f, 0.85f, 0.3f) : new Color(0.2f, 0.85f, 1f);
                 m_CliffRuneLight.range = isBeaconAligned ? 18f : 8f;
@@ -445,9 +644,9 @@ namespace Blocks.Gameplay.Core
         private void CachePlayers()
         {
 #if UNITY_2023_1_OR_NEWER
-            cachedControllers = Object.FindObjectsByType<CharacterController>(FindObjectsSortMode.None);
+            cachedControllers = Object.FindObjectsByType<CharacterController>();
 #else
-            cachedControllers = Object.FindObjectsOfType<CharacterController>();
+            cachedControllers = Object.FindObjectsByType<CharacterController>();
 #endif
         }
 
@@ -522,7 +721,7 @@ namespace Blocks.Gameplay.Core
                         ShowPrompt("👶 [E] Nhặt Thấu Kính Mặt Trời & Tháo Dây Neo Hạ Cầu | [F] Tuột Thang Xuống", Color.cyan);
                         if (IsInteractPressed())
                         {
-                            CollectSolarLensAndLowerBridge();
+                            RequestCollectSolarLens();
                         }
                         else if (IsFPressed())
                         {
@@ -568,7 +767,7 @@ namespace Blocks.Gameplay.Core
                             ShowPrompt("👶 [E] Lắp Thấu Kính Pha Lê Mặt Trời vào Bệ Gương Quang Học!", Color.yellow);
                             if (IsInteractPressed())
                             {
-                                InstallSolarLens();
+                                RequestInstallSolarLens();
                             }
                         }
                         else
@@ -605,7 +804,7 @@ namespace Blocks.Gameplay.Core
                         ShowPrompt($"👨 [Giữ SPACE / E] Xoay Bánh Lái Tàu điều chỉnh Tia Sáng Mặt Trời ({Mathf.RoundToInt(wheelTurnProgress * 100)}%)", Color.green);
                         if (IsInteractHeld())
                         {
-                            PerformWheelTurning();
+                            RequestWheelTurn();
                         }
                     }
                     else
@@ -649,6 +848,12 @@ namespace Blocks.Gameplay.Core
         private void CollectSolarLensAndLowerBridge()
         {
             hasSolarLens = true;
+            if (IsServer)
+            {
+                netHasSolarLens.Value = true;
+                netIsBridgeLowered.Value = true;
+            }
+
             if (m_SolarLensPickupGo != null)
             {
                 Destroy(m_SolarLensPickupGo);
@@ -687,6 +892,10 @@ namespace Blocks.Gameplay.Core
             }
 
             isBridgeLowered = true;
+            if (IsServer)
+            {
+                netIsBridgeLowered.Value = true;
+            }
             UISoundManager.PlaySuccess();
             ShowPrompt("⚓ CẦU NỐI ĐÃ HẠ HOÀN TẤT! Con mau tuột thang xuống đem Thấu Kính sang bệ gương buồng lái!", Color.green, 5.0f);
             Debug.Log("[ShipwreckCoop] Cầu gỗ nối hai sàn tàu đã hạ thành công!");
@@ -695,17 +904,22 @@ namespace Blocks.Gameplay.Core
         private void InstallSolarLens()
         {
             isLensInstalled = true;
+            if (IsServer)
+            {
+                netIsLensInstalled.Value = true;
+            }
             UISoundManager.PlayConfirm();
 
             // Hiển thị thấu kính trên bệ đài gương
             if (m_SolarPedestalGo != null)
             {
-                var dish = m_SolarPedestalGo.transform.Find("Reflector_Dish");
-                if (dish != null)
+                var socket = m_SolarPedestalGo.transform.Find("Mounted_Lens");
+                if (socket == null)
                 {
-                    var socket = dish.Find("Mounted_Lens");
-                    if (socket != null) socket.gameObject.SetActive(true);
+                    var dish = m_SolarPedestalGo.transform.Find("Reflector_Dish");
+                    if (dish != null) socket = dish.Find("Mounted_Lens");
                 }
+                if (socket != null) socket.gameObject.SetActive(true);
 
                 if (m_SolarBeamLine != null) m_SolarBeamLine.enabled = true;
                 if (m_SolarBeamLight != null)
@@ -744,6 +958,14 @@ namespace Blocks.Gameplay.Core
 
         private void TriggerSolarBeaconClimax()
         {
+            if (IsServer)
+            {
+                netIsWheelCompleted.Value = true;
+                netIsBeaconAligned.Value = true;
+                netIsChestOpened.Value = true;
+                netIsGangplankLowered.Value = true;
+            }
+
             UISoundManager.PlaySuccess();
 
             // 1. Kích hoạt Viên Ngọc Phong Ấn trên vách đá Tháp Canh
@@ -812,6 +1034,10 @@ namespace Blocks.Gameplay.Core
             }
             exitGangplank.rotation = endRot;
             isGangplankLowered = true;
+            if (IsServer)
+            {
+                netIsGangplankLowered.Value = true;
+            }
 
             // Thắp sáng dàn đuốc trên vách đá Tháp Canh
             LightUpCliffTorches();
@@ -886,6 +1112,10 @@ namespace Blocks.Gameplay.Core
             }
 
             isChestOpened = true;
+            if (IsServer)
+            {
+                netIsChestOpened.Value = true;
+            }
             ActivateCaptainGoldKey();
             UISoundManager.PlaySuccess();
             Debug.Log("[ShipwreckCoop] Rương thuyền trưởng đã mở, kho báu phát sáng!");

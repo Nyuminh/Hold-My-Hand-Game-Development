@@ -2,6 +2,9 @@ using System;
 using System.Collections;
 using UnityEngine;
 using Unity.Netcode;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 namespace Blocks.Gameplay.Core
 {
@@ -9,10 +12,17 @@ namespace Blocks.Gameplay.Core
     /// Cơ Chế Khóa Cửa Lâu Đài Bằng Chìa Khóa Cổ Thành (Castle Gate Key Unlocker).
     /// Yêu cầu người chơi phải lấy được Chìa Khóa Cổ Thành từ dưới xác thuyền (CastleKeyPickup)
     /// thì mới có thể mở cánh cổng đôi bằng gỗ sồi kiên cố để tiến vào Sân Lâu Đài Hoàng Gia.
+    /// Hỗ trợ Netcode for GameObjects đồng bộ hoàn toàn giữa Host và Client.
     /// </summary>
     public class CastleGateKeyUnlocker : NetworkBehaviour
     {
         public static CastleGateKeyUnlocker Instance { get; private set; }
+
+        private readonly NetworkVariable<bool> netIsUnlocked = new(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
 
         [Header("Door References")]
         [SerializeField] private Transform doorLeft;
@@ -28,7 +38,7 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private AudioSource unlockAudio;
         [SerializeField] private ParticleSystem unlockParticles;
 
-        private bool isUnlocked = false;
+        private bool isLocalUnlocked = false;
         private bool isSwinging = false;
         private bool showPrompt = false;
         private string promptText = "";
@@ -39,7 +49,7 @@ namespace Blocks.Gameplay.Core
         private Quaternion doorLeftOpenRot;
         private Quaternion doorRightOpenRot;
 
-        public bool IsUnlocked => isUnlocked;
+        public bool IsUnlocked => (IsSpawned ? netIsUnlocked.Value : isLocalUnlocked);
 
         private void Awake()
         {
@@ -50,6 +60,30 @@ namespace Blocks.Gameplay.Core
         {
             FindReferencesIfNull();
             InitDoorRotations();
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            base.OnNetworkSpawn();
+            netIsUnlocked.OnValueChanged += OnNetUnlockedChanged;
+            if (netIsUnlocked.Value)
+            {
+                ApplyDoorsInstantlyOpen();
+            }
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            netIsUnlocked.OnValueChanged -= OnNetUnlockedChanged;
+            base.OnNetworkDespawn();
+        }
+
+        private void OnNetUnlockedChanged(bool previousValue, bool newValue)
+        {
+            if (newValue && !isLocalUnlocked)
+            {
+                ExecuteUnlockGateVisuals();
+            }
         }
 
         private void FindReferencesIfNull()
@@ -87,7 +121,7 @@ namespace Blocks.Gameplay.Core
 
         private void Update()
         {
-            if (!isUnlocked)
+            if (!IsUnlocked)
             {
                 CheckPlayerDistance();
             }
@@ -134,7 +168,7 @@ namespace Blocks.Gameplay.Core
                     promptText = "🔑 [E] Tra Chìa Khóa Cổ Thành để Mở Cửa Lâu Đài";
                     promptColor = new Color(1f, 0.85f, 0.2f);
 
-                    if (Input.GetKeyDown(KeyCode.E))
+                    if (IsInteractPressed())
                     {
                         UnlockCastleGate();
                     }
@@ -151,15 +185,55 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        private bool IsInteractPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            if (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame) return true;
+            if (Gamepad.current != null && (Gamepad.current.buttonSouth.wasPressedThisFrame || Gamepad.current.buttonWest.wasPressedThisFrame)) return true;
+            return false;
+#else
+            return Input.GetKeyDown(KeyCode.E);
+#endif
+        }
+
         public void UnlockCastleGate()
         {
-            if (isUnlocked) return;
-            isUnlocked = true;
+            if (IsUnlocked) return;
+
+            if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                UnlockCastleGateServerRpc();
+            }
+            else
+            {
+                ExecuteUnlockGateVisuals();
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void UnlockCastleGateServerRpc()
+        {
+            if (netIsUnlocked.Value) return;
+            netIsUnlocked.Value = true;
+            UnlockCastleGateClientRpc();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void UnlockCastleGateClientRpc()
+        {
+            ExecuteUnlockGateVisuals();
+        }
+
+        private void ExecuteUnlockGateVisuals()
+        {
+            if (isLocalUnlocked) return;
+            isLocalUnlocked = true;
             isSwinging = true;
+
             var gateLight = GameObject.Find("CastleGate_KeyLight")?.GetComponent<Light>();
             if (gateLight != null) gateLight.enabled = true;
 
-            Debug.Log("<color=green>🔓 [CastleGateKeyUnlocker] CỔNG LÂU ĐÀI ĐÃ ĐƯỢC MỞ KHÓA THÀNH CÔNG!</color>");
+            Debug.Log("<color=green>🔓 [CastleGateKeyUnlocker] CỔNG LÂU ĐÀI ĐÃ ĐƯỢC MỞ KHÓA THÀNH CÔNG (SYNCHRONIZED)!</color>");
 
             if (unlockAudio != null) unlockAudio.Play();
             if (unlockParticles != null) unlockParticles.Play();
@@ -169,6 +243,15 @@ namespace Blocks.Gameplay.Core
             {
                 lockObject.gameObject.SetActive(false);
             }
+        }
+
+        private void ApplyDoorsInstantlyOpen()
+        {
+            isLocalUnlocked = true;
+            isSwinging = false;
+            if (doorLeft != null) doorLeft.rotation = doorLeftOpenRot;
+            if (doorRight != null) doorRight.rotation = doorRightOpenRot;
+            if (lockObject != null) lockObject.gameObject.SetActive(false);
         }
 
         private void UpdateDoorSwing()
@@ -196,7 +279,7 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
-            if (showPrompt && !isUnlocked)
+            if (showPrompt && !IsUnlocked)
             {
                 GUIStyle promptStyle = new GUIStyle(GUI.skin.box);
                 promptStyle.fontSize = 17;
@@ -209,6 +292,7 @@ namespace Blocks.Gameplay.Core
                 float x = (Screen.width - w) * 0.5f;
                 float y = Screen.height - 180f;
 
+                GUI.backgroundColor = new Color(0.08f, 0.10f, 0.14f, 0.92f);
                 GUI.Box(new Rect(x, y, w, h), promptText, promptStyle);
             }
         }
