@@ -6,15 +6,17 @@ namespace Blocks.Gameplay.Core
 {
     /// <summary>
     /// Trigger component placed on exterior drop-off areas beneath the castle walls.
-    /// During the rear gate key quest, if a player jumps/falls outside the fortress,
-    /// the Boss immediately rushes towards them and eliminates the team on contact,
-    /// respawning them safely inside the castle courtyard at Checkpoint 4.
+    /// ACTIVE ONLY IN PHASE 2 (Courtyard Rear Gate Key Quest).
+    /// In Phase 1 (forest chase), this component remains completely inactive.
+    /// If a player jumps/falls outside the fortress during the key quest, the Boss immediately
+    /// rushes towards them, eliminates the team on contact, and respawns them safely inside Checkpoint 4.
     /// </summary>
     public class CastleWallFallBossTrigger : NetworkBehaviour
     {
         [Header("References")]
         [SerializeField] private ChaseBossController boss;
         [SerializeField] private CastleCourtyardQuestManager quest;
+        [SerializeField] private Transform fortressTransform;
 
         [Header("Punish Settings")]
         [SerializeField] private float bossChargeSpeed = 16f;
@@ -25,8 +27,16 @@ namespace Blocks.Gameplay.Core
         private string activeDeathNotice = "";
         private float noticeTimer = 0f;
 
+        private bool HasAuthority => NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening || IsServer;
+
         private void Awake()
         {
+            EnsureReferences();
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            base.OnNetworkSpawn();
             EnsureReferences();
         }
 
@@ -34,6 +44,11 @@ namespace Blocks.Gameplay.Core
         {
             if (boss == null) boss = Object.FindFirstObjectByType<ChaseBossController>();
             if (quest == null) quest = Object.FindFirstObjectByType<CastleCourtyardQuestManager>();
+            if (fortressTransform == null)
+            {
+                var f = GameObject.Find("Castle_Fortress_v2");
+                if (f != null) fortressTransform = f.transform;
+            }
         }
 
         private void Update()
@@ -47,25 +62,31 @@ namespace Blocks.Gameplay.Core
                 }
             }
 
-            // Server-side fail-safe perimeter check for any player landing on ground outside the castle walls
-            if (IsServer && !isAmbushing)
+            // Fail-safe perimeter check for any alive player landing outside the castle walls during Phase 2
+            if (HasAuthority && !isAmbushing)
             {
                 EnsureReferences();
                 var q = quest != null ? quest : CastleCourtyardQuestManager.Instance;
-                if (q != null && q.CurrentStep >= CourtyardQuestStep.TalkToRearGuard && q.CurrentStep <= CourtyardQuestStep.ReturnKeyToRearGuard)
+                
+                // PHASE ISOLATION: Only active in Phase 2 during courtyard quest
+                if (q != null && q.CurrentStep >= CourtyardQuestStep.TalkToFrontGuard && q.CurrentStep < CourtyardQuestStep.RearGateUnlocked)
                 {
-                    var players = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None);
-                    foreach (var p in players)
+                    if (fortressTransform != null)
                     {
-                        if (p != null && LevelOnePlayer.IsAlive(p))
+                        var players = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None);
+                        foreach (var p in players)
                         {
-                            Vector3 pos = p.transform.position;
-                            // Cobblestone courtyard: X:[275, 450], Z:[285, 460]. Wall planks: Y = 10.57f.
-                            bool isOutsidePerimeter = (pos.z > 458f || pos.x < 282f || pos.x > 445f || pos.z < 285f);
-                            if (isOutsidePerimeter && pos.y < 5.5f)
+                            if (p != null && LevelOnePlayer.IsAlive(p))
                             {
-                                ambushRoutine = StartCoroutine(AmbushFallenPlayerRoutine(p));
-                                break;
+                                Vector3 localPos = fortressTransform.InverseTransformPoint(p.transform.position);
+                                // Sân thành: local X: [-3.32, 3.32], local Z: [-3.02, 3.02].
+                                // Sàn đi bộ trên tường: local Y >= 0.40f. Mặt đất bên ngoài: local Y < 0.35f.
+                                bool isOutsideFortress = (Mathf.Abs(localPos.x) > 3.32f || Mathf.Abs(localPos.z) > 3.02f);
+                                if (isOutsideFortress && localPos.y < 0.35f)
+                                {
+                                    ambushRoutine = StartCoroutine(AmbushFallenPlayerRoutine(p));
+                                    break;
+                                }
                             }
                         }
                     }
@@ -75,15 +96,13 @@ namespace Blocks.Gameplay.Core
 
         private void OnTriggerEnter(Collider other)
         {
-            if (!IsServer) return;
-            if (isAmbushing) return;
+            if (!HasAuthority || isAmbushing) return;
 
             EnsureReferences();
             var q = quest != null ? quest : CastleCourtyardQuestManager.Instance;
-            if (q == null) return;
 
-            // Only active during key quest (from talking to rear guard until gate is unlocked)
-            if (q.CurrentStep < CourtyardQuestStep.TalkToRearGuard || q.CurrentStep >= CourtyardQuestStep.RearGateUnlocked)
+            // PHASE ISOLATION: In Phase 1 (forest chase, CurrentStep == NotStarted), ignore completely!
+            if (q == null || q.CurrentStep < CourtyardQuestStep.TalkToFrontGuard || q.CurrentStep >= CourtyardQuestStep.RearGateUnlocked)
                 return;
 
             var player = other.GetComponentInParent<CorePlayerManager>();
@@ -102,22 +121,25 @@ namespace Blocks.Gameplay.Core
             Vector3 originalPos = visual.position;
             Quaternion originalRot = visual.rotation;
 
-            // Teleport boss outside near player (~22m away) so the charge is visible and terrifying
+            // Unlock boss visual from route sampling so it can charge freely
+            boss.SetVisualOverride(true);
+
+            // Teleport boss outside near player (~18m away)
             Vector3 toPlayer = (victim.transform.position - visual.position).normalized;
             if (toPlayer.sqrMagnitude < 0.01f) toPlayer = -victim.transform.forward;
             toPlayer.y = 0;
 
-            Vector3 spawnPos = victim.transform.position - toPlayer.normalized * 20f;
+            Vector3 spawnPos = victim.transform.position - toPlayer.normalized * 18f;
             spawnPos.y = victim.transform.position.y;
             visual.position = spawnPos;
 
-            // Enable Run animation on boss
+            // Start Run animation on boss
             if (boss.bossAnimator != null)
             {
                 boss.bossAnimator.SetBool("IsMoving", true);
             }
 
-            ShowDeathNoticeRpc("QUÁI VẬT ĐÃ PHÁT HIỆN KẺ RƠI RA NGOÀI THÀNH!", 3.5f);
+            ShowDeathNotice("QUÁI VẬT ĐÃ PHÁT HIỆN KẺ RƠI RA NGOÀI THÀNH!", 3.5f);
 
             // Charge towards the player
             float timeout = 8f;
@@ -147,7 +169,7 @@ namespace Blocks.Gameplay.Core
 
             if (caught)
             {
-                ShowDeathNoticeRpc("BẠN ĐÃ RƠI RA NGOÀI THÀNH VÀ BỊ QUÁI VẬT TIÊU DIỆT!\nĐang hồi sinh tại Sân Thành...", 3.5f);
+                ShowDeathNotice("BẠN ĐÃ RƠI RA NGOÀI THÀNH VÀ BỊ QUÁI VẬT TIÊU DIỆT!\nĐang hồi sinh tại Sân Thành...", 3.5f);
                 // Checkpoint 4 is the courtyard checkpoint
                 boss.EliminateAndRespawnTeam(4);
             }
@@ -162,8 +184,21 @@ namespace Blocks.Gameplay.Core
                 boss.bossAnimator.SetBool("IsMoving", false);
             }
 
+            // Re-lock boss visual to route sampling
+            boss.SetVisualOverride(false);
+
             isAmbushing = false;
             ambushRoutine = null;
+        }
+
+        private void ShowDeathNotice(string message, float duration)
+        {
+            activeDeathNotice = message;
+            noticeTimer = duration;
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsServer)
+            {
+                ShowDeathNoticeRpc(message, duration);
+            }
         }
 
         [Rpc(SendTo.Everyone)]
@@ -177,18 +212,18 @@ namespace Blocks.Gameplay.Core
         {
             if (string.IsNullOrEmpty(activeDeathNotice)) return;
 
-            float boxWidth = 500f;
+            float boxWidth = 520f;
             float boxHeight = 75f;
             Rect rect = new Rect((Screen.width - boxWidth) / 2f, Screen.height * 0.28f, boxWidth, boxHeight);
 
-            GUI.color = new Color(0.6f, 0f, 0f, 0.85f);
+            GUI.color = new Color(0.6f, 0f, 0f, 0.88f);
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
             GUI.color = Color.white;
 
             var style = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = 17,
+                fontSize = 16,
                 fontStyle = FontStyle.Bold,
                 normal = { textColor = new Color(1f, 0.95f, 0.4f) }
             };

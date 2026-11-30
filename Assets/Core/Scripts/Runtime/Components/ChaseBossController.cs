@@ -42,6 +42,14 @@ namespace Blocks.Gameplay.Core
         private float refreshAt, moveAfter, nextFootstep, displayDistance;
         private Coroutine respawnRoutine;
         private bool finalCharge;
+        private bool overrideVisualTracking;
+
+        public void SetVisualOverride(bool overrideTracking)
+        {
+            overrideVisualTracking = overrideTracking;
+        }
+
+        public bool IsVisualOverridden => overrideVisualTracking;
         public IReadOnlyList<CorePlayerManager> Players => players;
         public ChaseState State => state.Value;
         public int CheckpointIndex => checkpoint.Value;
@@ -102,18 +110,22 @@ namespace Blocks.Gameplay.Core
                     }
                 }
             }
-            // Server decides progress; remote views interpolate only the presentation.
-            displayDistance = IsServer || Mathf.Abs(displayDistance - distance.Value) > 10f
-                ? distance.Value : Mathf.Lerp(displayDistance, distance.Value, 1f - Mathf.Exp(-18f * Time.deltaTime));
-            bossVisual.position = route.Sample(displayDistance, out var forward);
-            forward.y = 0;
-            if (forward.sqrMagnitude > 0.001f) bossVisual.rotation = Quaternion.Slerp(bossVisual.rotation, Quaternion.LookRotation(forward), Time.deltaTime * 8f);
-            UpdateThreatFeedback();
-            UpdateBossAnimation();
+            if (!overrideVisualTracking)
+            {
+                // Server decides progress; remote views interpolate only the presentation.
+                displayDistance = IsServer || Mathf.Abs(displayDistance - distance.Value) > 10f
+                    ? distance.Value : Mathf.Lerp(displayDistance, distance.Value, 1f - Mathf.Exp(-18f * Time.deltaTime));
+                bossVisual.position = route.Sample(displayDistance, out var forward);
+                forward.y = 0;
+                if (forward.sqrMagnitude > 0.001f) bossVisual.rotation = Quaternion.Slerp(bossVisual.rotation, Quaternion.LookRotation(forward), Time.deltaTime * 8f);
+                UpdateThreatFeedback();
+                UpdateBossAnimation();
+            }
         }
 
         private void UpdateBossAnimation()
         {
+            if (overrideVisualTracking) return;
             if (bossAnimator == null && bossVisual != null)
                 bossAnimator = bossVisual.GetComponentInChildren<Animator>();
             if (bossAnimator != null)
@@ -192,10 +204,19 @@ namespace Blocks.Gameplay.Core
 
         public void EliminateAndRespawnTeam(int index)
         {
-            if (!IsServer || checkpoints.Length == 0) return;
+            if (checkpoints.Length == 0) return;
             index = Mathf.Clamp(index, 0, checkpoints.Length - 1);
-            checkpoint.Value = index;
-            BeginTeamRespawnRpc(index);
+            if (IsServer)
+            {
+                checkpoint.Value = index;
+                BeginTeamRespawnRpc(index);
+            }
+            else if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening)
+            {
+                InGameEscapeMenuManager.Instance?.CloseMenu();
+                if (respawnRoutine != null) StopCoroutine(respawnRoutine);
+                respawnRoutine = StartCoroutine(RespawnOwners(index));
+            }
         }
 
         public void CatchTeam()
