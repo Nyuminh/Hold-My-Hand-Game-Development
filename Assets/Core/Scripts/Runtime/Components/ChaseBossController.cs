@@ -108,7 +108,8 @@ namespace Blocks.Gameplay.Core
             if (IsServer)
             {
                 obstacles.RemoveWhere(item => item == null);
-                if (state.Value == ChaseState.Waiting && HasBothRoles())
+                // The chase starts only once both players have finished (or skipped) the story slideshow.
+                if (state.Value == ChaseState.Waiting && HasBothRoles() && !CampaignStoryCutscene.BlocksGameplay)
                 {
                     state.Value = ChaseState.Chasing;
                     moveAfter = Time.time + startGrace;
