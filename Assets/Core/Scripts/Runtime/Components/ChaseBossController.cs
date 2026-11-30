@@ -30,6 +30,20 @@ namespace Blocks.Gameplay.Core
         public float startGrace = 5f;
         public AudioSource footsteps;
         public Animator bossAnimator;
+
+        [Header("Off-route penalty")]
+        [Tooltip("Players further than this (metres, horizontal) from the red chase route are off the trail.")]
+        public float routeHalfWidth = 8f;
+        [Tooltip("Seconds a player may stay off the trail before losing health (covers co-op throws and short detours).")]
+        public float offRouteGrace = 2f;
+        [Tooltip("Health lost per second while off the trail. Health 100 → about 6–7 s until death.")]
+        public float offRouteDamagePerSecond = 15f;
+        [Tooltip("Extra areas where leaving the route is allowed (shortcuts, side paths). Use Box/Sphere/Capsule colliders; triggers are fine. Obstacle pace zones are included automatically.")]
+        public Collider[] offRouteSafeZones = Array.Empty<Collider>();
+        private const float OffRouteTick = 0.25f;
+        private readonly Dictionary<CorePlayerManager, float> offRouteSince = new Dictionary<CorePlayerManager, float>();
+        private float nextOffRouteTick;
+        private float localOffRouteSince = -1f;
         public UnityEvent onPlayerCaught = new UnityEvent();
         public UnityEvent onBossStopped = new UnityEvent();
         public event Action<int> CheckpointReset;
@@ -59,6 +73,7 @@ namespace Blocks.Gameplay.Core
         public override void OnNetworkSpawn()
         {
             displayDistance = distance.Value;
+            obstacleZones = null; // re-collected lazily once obstacles exist
             state.OnValueChanged += StateChanged;
             RefreshPlayers();
         }
@@ -110,6 +125,7 @@ namespace Blocks.Gameplay.Core
                     }
                 }
             }
+            UpdateOffRoutePenalty();
             if (!overrideVisualTracking)
             {
                 // Server decides progress; remote views interpolate only the presentation.
@@ -122,6 +138,63 @@ namespace Blocks.Gameplay.Core
                 UpdateBossAnimation();
             }
         }
+
+        /// <summary>
+        /// Health is owner-authoritative (CoreStatsHandler.ModifyStat only runs on the owner), so each client
+        /// drains its own player. At 0 health CorePlayerManager marks the player Eliminated, which the server
+        /// sees through LevelOnePlayer.IsAlive and resolves with the existing CatchTeam checkpoint reset.
+        /// </summary>
+        private void UpdateOffRoutePenalty()
+        {
+            bool active = state.Value == ChaseState.Chasing && !overrideVisualTracking && offRouteDamagePerSecond > 0f;
+            localOffRouteSince = -1f;
+            if (!active) { offRouteSince.Clear(); return; }
+
+            bool tick = Time.time >= nextOffRouteTick;
+            if (tick) nextOffRouteTick = Time.time + OffRouteTick;
+            foreach (var player in players)
+            {
+                if (player == null || !player.IsOwner) continue;
+                // Cutscenes and respawns disable input; do not punish players who cannot move.
+                bool canPlay = LevelOnePlayer.IsAlive(player) && player.CoreInput != null && player.CoreInput.enabled;
+                if (!canPlay || IsOnRoute(player.transform.position)) { offRouteSince.Remove(player); continue; }
+
+                if (!offRouteSince.TryGetValue(player, out float since)) offRouteSince[player] = since = Time.time;
+                localOffRouteSince = since;
+                if (!tick || Time.time - since < offRouteGrace || player.CoreStats == null) continue;
+                player.CoreStats.ModifyStat(StatKeys.Health, -offRouteDamagePerSecond * OffRouteTick,
+                    player.OwnerClientId, ModificationSource.Environmental);
+                if (CoreDirector.Instance != null)
+                    CoreDirector.RequestCameraShake().WithDuration(0.15f).WithVelocity(0.12f).Execute();
+            }
+        }
+
+        private bool IsOnRoute(Vector3 position)
+        {
+            if (route.HorizontalDistance(position) <= routeHalfWidth) return true;
+            foreach (var zone in offRouteSafeZones)
+                if (InsideZone(zone, position)) return true;
+            // Puzzle areas (fallen tree, chasm, mudslide, castle climax) are always playable space.
+            if (obstacleZones == null) obstacleZones = FindObstacleZones();
+            foreach (var zone in obstacleZones)
+                if (InsideZone(zone, position)) return true;
+            return false;
+        }
+
+        private Collider[] obstacleZones;
+
+        private Collider[] FindObstacleZones()
+        {
+            var zones = new List<Collider>();
+            foreach (var obstacle in FindObjectsByType<LevelOneObstacle>(FindObjectsInactive.Include))
+                if (obstacle.boss == this && obstacle.paceZone != null) zones.Add(obstacle.paceZone);
+            return zones.ToArray();
+        }
+
+        // Collider.ClosestPoint returns the point itself when it is inside (Box/Sphere/Capsule/convex Mesh only).
+        private static bool InsideZone(Collider zone, Vector3 position) =>
+            zone != null && zone.enabled && zone.gameObject.activeInHierarchy &&
+            (zone.ClosestPoint(position) - position).sqrMagnitude < 0.0001f;
 
         private void UpdateBossAnimation()
         {
@@ -280,9 +353,35 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
-            if (!IsSpawned || state.Value != ChaseState.Caught) return;
-            GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.3f, 460, 65),
-                "BOSS ĐÃ BẮT ĐƯỢC!\nBa và Con đang trở về checkpoint...");
+            if (!IsSpawned) return;
+            if (state.Value == ChaseState.Caught)
+            {
+                GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.3f, 460, 65),
+                    "BOSS ĐÃ BẮT ĐƯỢC!\nBa và Con đang trở về checkpoint...");
+                return;
+            }
+            if (localOffRouteSince < 0f) return;
+            float left = offRouteGrace - (Time.time - localOffRouteSince);
+            GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.22f, 460, 65), left > 0f
+                ? $"BẠN ĐANG RA KHỎI ĐƯỜNG CHẠY!\nQuay lại ngay ({left:0.0}s)"
+                : "BẠN ĐANG MẤT MÁU!\nQuay lại đường chạy trước khi kiệt sức!");
+        }
+
+        private void OnDrawGizmosSelected()
+        {
+            // Allowed corridor around the red route (ChaseWaypointRoute draws the centre line).
+            if (route == null || route.waypoints == null || routeHalfWidth <= 0f) return;
+            Gizmos.color = new Color(1f, 0.6f, 0f);
+            for (int i = 1; i < route.waypoints.Length; i++)
+            {
+                if (!route.waypoints[i - 1] || !route.waypoints[i]) continue;
+                Vector3 a = route.waypoints[i - 1].position, b = route.waypoints[i].position;
+                Vector3 side = Vector3.Cross(Vector3.up, b - a); side.y = 0;
+                if (side.sqrMagnitude < 0.0001f) continue;
+                side = side.normalized * routeHalfWidth;
+                Gizmos.DrawLine(a + side, b + side);
+                Gizmos.DrawLine(a - side, b - side);
+            }
         }
     }
 }
