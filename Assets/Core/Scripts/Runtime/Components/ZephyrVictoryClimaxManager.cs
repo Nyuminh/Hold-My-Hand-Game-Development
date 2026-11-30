@@ -46,6 +46,9 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private float maxPropellerSpeed = 720.0f;
 
         private Transform airshipFlightRoot;
+        private List<Transform> zephyrParts = new List<Transform>();
+        private List<Vector3> zephyrPartInitialLocalPositions = new List<Vector3>();
+        private List<Quaternion> zephyrPartInitialLocalRotations = new List<Quaternion>();
         private List<Transform> propellerBlades = new List<Transform>();
         private Light balloonBurnerLight;
         private Vector3 initialAirshipPos;
@@ -123,42 +126,45 @@ namespace Blocks.Gameplay.Core
                 var rootGo = new GameObject("Zephyr_Airship_Flight_Root");
                 rootGo.transform.position = transform.position;
                 airshipFlightRoot = rootGo.transform;
-
-                // Gom tất cả các bộ phận của khinh khí cầu Zephyr dưới rootGo để bay đồng bộ
-                var allTransforms = FindObjectsByType<Transform>();
-                foreach (var t in allTransforms)
-                {
-                    if (t != null && t != airshipFlightRoot && t.name.StartsWith("Zephyr_"))
-                    {
-                        if (t.parent == null || !t.parent.name.StartsWith("Zephyr_"))
-                        {
-                            t.SetParent(airshipFlightRoot, true);
-                        }
-                    }
-                }
-                transform.SetParent(airshipFlightRoot, true);
             }
 
             initialAirshipPos = airshipFlightRoot.position;
             initialAirshipRot = airshipFlightRoot.rotation;
+
+            // Tìm và ghi nhớ tất cả các bộ phận của khinh khí cầu Zephyr mà KHÔNG dùng SetParent
+            // (tránh vi phạm Netcode re-parenting khi NetworkManager chưa listening hoặc trên client)
+            zephyrParts.Clear();
+            zephyrPartInitialLocalPositions.Clear();
+            zephyrPartInitialLocalRotations.Clear();
+
+            var allTransforms = FindObjectsByType<Transform>();
+            foreach (var t in allTransforms)
+            {
+                if (t != null && t != airshipFlightRoot && t != transform && t.name.StartsWith("Zephyr_"))
+                {
+                    zephyrParts.Add(t);
+                    zephyrPartInitialLocalPositions.Add(airshipFlightRoot.InverseTransformPoint(t.position));
+                    zephyrPartInitialLocalRotations.Add(Quaternion.Inverse(airshipFlightRoot.rotation) * t.rotation);
+                }
+            }
         }
 
         private void FindAirshipPropellersAndLights()
         {
             propellerBlades.Clear();
-            if (airshipFlightRoot != null)
+
+            // Tìm trong danh sách các bộ phận Zephyr đã thu thập
+            foreach (var t in zephyrParts)
             {
-                foreach (Transform child in airshipFlightRoot.GetComponentsInChildren<Transform>(true))
+                if (t == null) continue;
+                string n = t.name.ToLower();
+                if (n.Contains("blade") || n.Contains("propeller") || n.Contains("tailrudder"))
                 {
-                    string n = child.name.ToLower();
-                    if (n.Contains("blade") || n.Contains("propeller") || n.Contains("tailrudder"))
-                    {
-                        propellerBlades.Add(child);
-                    }
-                    if (balloonBurnerLight == null && (n.Contains("light") || n.Contains("warmlight") || n.Contains("burner")))
-                    {
-                        balloonBurnerLight = child.GetComponent<Light>();
-                    }
+                    propellerBlades.Add(t);
+                }
+                if (balloonBurnerLight == null && (n.Contains("light") || n.Contains("warmlight") || n.Contains("burner")))
+                {
+                    balloonBurnerLight = t.GetComponent<Light>();
                 }
             }
 
@@ -341,6 +347,17 @@ namespace Blocks.Gameplay.Core
                     Vector3 targetPos = initialAirshipPos + new Vector3(0f, currentLift + bobbing, currentForward);
                     airshipFlightRoot.position = targetPos;
                     airshipFlightRoot.rotation = initialAirshipRot * Quaternion.Euler(0f, 0f, gentleRoll);
+
+                    // Đồng bộ vị trí và góc quay của toàn bộ các bộ phận Zephyr theo airshipFlightRoot
+                    for (int p = 0; p < zephyrParts.Count; p++)
+                    {
+                        var part = zephyrParts[p];
+                        if (part != null && p < zephyrPartInitialLocalPositions.Count && p < zephyrPartInitialLocalRotations.Count)
+                        {
+                            part.position = airshipFlightRoot.TransformPoint(zephyrPartInitialLocalPositions[p]);
+                            part.rotation = airshipFlightRoot.rotation * zephyrPartInitialLocalRotations[p];
+                        }
+                    }
                 }
 
                 // Cánh quạt quay tăng tốc
