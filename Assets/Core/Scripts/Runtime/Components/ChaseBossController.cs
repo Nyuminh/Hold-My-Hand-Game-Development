@@ -44,6 +44,13 @@ namespace Blocks.Gameplay.Core
         private readonly Dictionary<CorePlayerManager, float> offRouteSince = new Dictionary<CorePlayerManager, float>();
         private float nextOffRouteTick;
         private float localOffRouteSince = -1f;
+
+        [Header("Story cutscene")]
+        [Tooltip("The boss waits for every player to finish the story slideshow, but never longer than this (seconds).")]
+        public float storyWaitTimeout = 60f;
+        private readonly HashSet<ulong> storyFinishedClients = new HashSet<ulong>();
+        private bool storyReported;
+        private float storyWaitStartedAt = -1f;
         public UnityEvent onPlayerCaught = new UnityEvent();
         public UnityEvent onBossStopped = new UnityEvent();
         public event Action<int> CheckpointReset;
@@ -105,11 +112,16 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned || route == null || bossVisual == null) return;
             if (Time.unscaledTime >= refreshAt) RefreshPlayers();
+            if (!storyReported && !CampaignStoryCutscene.BlocksGameplay)
+            {
+                storyReported = true;
+                StoryFinishedRpc();
+            }
             if (IsServer)
             {
                 obstacles.RemoveWhere(item => item == null);
                 // The chase starts only once both players have finished (or skipped) the story slideshow.
-                if (state.Value == ChaseState.Waiting && HasBothRoles() && !CampaignStoryCutscene.BlocksGameplay)
+                if (state.Value == ChaseState.Waiting && HasBothRoles() && EveryoneFinishedStory())
                 {
                     state.Value = ChaseState.Chasing;
                     moveAfter = Time.time + startGrace;
@@ -207,6 +219,19 @@ namespace Blocks.Gameplay.Core
                 bool isMoving = state.Value == ChaseState.Chasing && (Time.time >= moveAfter || finalCharge);
                 bossAnimator.SetBool("IsMoving", isMoving);
             }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void StoryFinishedRpc(RpcParams rpcParams = default) => storyFinishedClients.Add(rpcParams.Receive.SenderClientId);
+
+        /// <summary>Server: every connected client finished the story, or the safety timeout elapsed.</summary>
+        private bool EveryoneFinishedStory()
+        {
+            if (storyWaitStartedAt < 0f) storyWaitStartedAt = Time.unscaledTime;
+            if (Time.unscaledTime - storyWaitStartedAt >= storyWaitTimeout) return true;
+            foreach (var id in NetworkManager.ConnectedClientsIds)
+                if (!storyFinishedClients.Contains(id)) return false;
+            return true;
         }
 
         private bool HasBothRoles()

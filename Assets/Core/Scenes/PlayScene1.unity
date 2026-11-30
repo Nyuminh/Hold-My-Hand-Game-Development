@@ -9552,6 +9552,11 @@ MonoBehaviour:
   startGrace: 5
   footsteps: {fileID: 756882838}
   bossAnimator: {fileID: 0}
+  routeHalfWidth: 8
+  offRouteGrace: 1.5
+  offRouteDamagePerSecond: 30
+  offRouteSafeZones: []
+  storyWaitTimeout: 60
   onPlayerCaught:
     m_PersistentCalls:
       m_Calls: []
@@ -19783,7 +19788,7 @@ Transform:
   m_GameObject: {fileID: 766123918}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 1.2, y: 0.03, z: -3}
+  m_LocalPosition: {x: 1.72, y: -0.534, z: 8.1}
   m_LocalScale: {x: 1.2, y: 0.06, z: 1.2}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -51120,7 +51125,7 @@ Transform:
   m_GameObject: {fileID: 2014614198}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0.03, z: -1.2}
+  m_LocalPosition: {x: 0, y: -0.534, z: 8.01}
   m_LocalScale: {x: 2, y: 0.06, z: 1.5}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -51894,7 +51899,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -3758834337914637932, guid: 8b464dc7df135ff4fb7db0af6d79284b, type: 3}
       propertyPath: m_LocalPosition.y
-      value: -0.122
+      value: -0.133
       objectReference: {fileID: 0}
     - target: {fileID: -3649874339404513603, guid: 8b464dc7df135ff4fb7db0af6d79284b, type: 3}
       propertyPath: 'm_Materials.Array.data[0]'

@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -12,10 +11,10 @@ namespace Blocks.Gameplay.Core
     /// Story slideshow shown before a campaign level starts.
     ///  1. Waiting screen until both players are spawned (the host usually arrives first).
     ///  2. Each player reads the images (Resources/&lt;folder&gt;, ordered by the number in the file name)
-    ///     at their own pace: Continue = next image, Skip = finish.
-    ///  3. Gameplay starts only after both players finished; until then <see cref="BlocksGameplay"/> holds the
-    ///     boss chase and the level intro panorama.
-    /// Sync uses Netcode named messages, so the scene needs no extra NetworkObject.
+    ///     at their own pace: Continue = next image, Skip = finish. Finishing starts play for that player at
+    ///     once; there is no waiting for the partner.
+    /// <see cref="BlocksGameplay"/> is local: it holds the intro panorama and tells ChaseBossController (via its
+    /// own RPC) that this player is still reading, so the boss does not chase a frozen player.
     /// </summary>
     public sealed class CampaignStoryCutscene : MonoBehaviour
     {
@@ -26,24 +25,18 @@ namespace Blocks.Gameplay.Core
         };
 
         const int RequiredPlayers = 2;
-        const string MsgDone = "HMH_StoryDone";   // client → server: this client finished the story
-        const string MsgStart = "HMH_StoryStart"; // server → clients: everyone finished, start playing
         const float FadeSeconds = 0.35f;
-        const float ResendSeconds = 2f;
 
-        /// <summary>True while the story (or the wait before it) must keep gameplay on hold.</summary>
+        /// <summary>True while this machine is still on the waiting screen or reading the story.</summary>
         public static bool BlocksGameplay { get; private set; }
 
-        enum Phase { WaitingForPlayers, Story, WaitingForPartner, Finished }
+        enum Phase { WaitingForPlayers, Story, Finished }
 
         Texture2D[] slides;
         Phase phase = Phase.WaitingForPlayers;
         int index;
         float slideShownAt;
-        float nextResend;
-        bool handlersRegistered;
         CorePlayerManager lockedPlayer;
-        readonly HashSet<ulong> doneClients = new HashSet<ulong>();
         GUIStyle titleStyle, textStyle, buttonStyle;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -86,18 +79,8 @@ namespace Blocks.Gameplay.Core
 
         void Update()
         {
-            RegisterHandlers();
             HoldLocalPlayer(phase != Phase.Finished);
-
-            switch (phase)
-            {
-                case Phase.WaitingForPlayers:
-                    if (!Networked || SpawnedPlayerCount() >= RequiredPlayers) BeginStory();
-                    break;
-                case Phase.WaitingForPartner:
-                    if (Time.unscaledTime >= nextResend) ReportDone(); // tolerate lost/early messages
-                    break;
-            }
+            if (phase == Phase.WaitingForPlayers && (!Networked || SpawnedPlayerCount() >= RequiredPlayers)) BeginStory();
         }
 
         static int SpawnedPlayerCount() => FindObjectsByType<CorePlayerManager>()
@@ -121,69 +104,14 @@ namespace Blocks.Gameplay.Core
 
         void FinishLocal()
         {
-            phase = Phase.WaitingForPartner;
-            if (!Networked) { StartGameplay(); return; }
-            ReportDone();
-        }
-
-        void ReportDone()
-        {
-            nextResend = Time.unscaledTime + ResendSeconds;
-            if (Net.IsServer) { MarkDone(Net.LocalClientId); return; }
-            using var writer = new FastBufferWriter(1, Allocator.Temp);
-            Net.CustomMessagingManager?.SendNamedMessage(MsgDone, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
-        }
-
-        // ── Server ────────────────────────────────────────────────
-        void OnDoneReceived(ulong sender, FastBufferReader _)
-        {
-            if (!Net.IsServer) return;
-            if (phase == Phase.Finished) { SendStart(sender); return; } // late resend: just answer that client
-            MarkDone(sender);
-        }
-
-        void MarkDone(ulong clientId)
-        {
-            doneClients.Add(clientId);
-            var connected = Net.ConnectedClientsIds;
-            if (connected.Count == 0 || !connected.All(doneClients.Contains)) return;
-            foreach (var id in connected)
-                if (id != NetworkManager.ServerClientId) SendStart(id);
-            StartGameplay();
-        }
-
-        void SendStart(ulong clientId)
-        {
-            using var writer = new FastBufferWriter(1, Allocator.Temp);
-            Net.CustomMessagingManager?.SendNamedMessage(MsgStart, clientId, writer, NetworkDelivery.Reliable);
-        }
-
-        // ── Client ────────────────────────────────────────────────
-        void OnStartReceived(ulong sender, FastBufferReader _) => StartGameplay();
-
-        void StartGameplay()
-        {
             if (phase == Phase.Finished) return;
             phase = Phase.Finished;
             BlocksGameplay = false;
             HoldLocalPlayer(false);
         }
 
-        void RegisterHandlers()
-        {
-            if (handlersRegistered || !Networked || Net.CustomMessagingManager == null) return;
-            Net.CustomMessagingManager.RegisterNamedMessageHandler(MsgDone, OnDoneReceived);
-            Net.CustomMessagingManager.RegisterNamedMessageHandler(MsgStart, OnStartReceived);
-            handlersRegistered = true;
-        }
-
         void OnDestroy()
         {
-            if (handlersRegistered && Net != null && Net.CustomMessagingManager != null)
-            {
-                Net.CustomMessagingManager.UnregisterNamedMessageHandler(MsgDone);
-                Net.CustomMessagingManager.UnregisterNamedMessageHandler(MsgStart);
-            }
             if (phase != Phase.Finished) { BlocksGameplay = false; HoldLocalPlayer(false); }
         }
 
@@ -239,9 +167,6 @@ namespace Blocks.Gameplay.Core
 #if UNITY_EDITOR
                     if (GUI.Button(new Rect(Screen.width - 230, Screen.height - 70, 200, 44), "Bỏ chờ (Editor)", buttonStyle)) BeginStory();
 #endif
-                    break;
-                case Phase.WaitingForPartner:
-                    Centered($"Đang chờ bạn đồng hành xem xong cốt truyện{Dots()}");
                     break;
                 case Phase.Story:
                     DrawSlide(screen);
