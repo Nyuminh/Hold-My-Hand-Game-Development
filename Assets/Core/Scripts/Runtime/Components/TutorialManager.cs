@@ -1,5 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UIElements;
@@ -28,12 +30,21 @@ namespace Blocks.Gameplay.Core
         [Header("Spawn Reference")]
         [Tooltip("Điểm xuất phát ban đầu")]
         [SerializeField] private Transform spawnPoint;
+        [SerializeField] private TutorialIntroCutscene introCutscene;
+
+        [Header("Coop Tether Chain")]
+        [Tooltip("Tham chiếu CoopTetherChain để luyện tập kéo xích")]
+        [SerializeField] private CoopTetherChain tetherChain;
+        [SerializeField] private GameObject chainModel;
+        [SerializeField] private AudioClip chainClink;
 
         private Label m_RoleBadgeLabel;
         private Button m_SwitchRoleButton;
         private Button m_ReturnLobbyButton;
         private Button m_TeleportBoatButton;
+        private Button m_ToggleTetherButton;
 
+        private bool m_IsTetherEnabled = true;
         private bool m_IsSwitching = false;
         private RoleBasedSpawner m_Spawner;
 
@@ -55,11 +66,16 @@ namespace Blocks.Gameplay.Core
 
         private void Update()
         {
-            // Phím tắt T để đổi vai
+            if (introCutscene != null && introCutscene.IsPlaying) return;
+            // Phím tắt T để đổi vai, K để bật/tắt xích co-op, B để tới bến thuyền
 #if ENABLE_INPUT_SYSTEM
             if (Keyboard.current != null && Keyboard.current.tKey.wasPressedThisFrame)
             {
                 ToggleRole();
+            }
+            if (Keyboard.current != null && Keyboard.current.kKey.wasPressedThisFrame)
+            {
+                ToggleTether();
             }
             if (Keyboard.current != null && Keyboard.current.bKey.wasPressedThisFrame)
             {
@@ -69,6 +85,10 @@ namespace Blocks.Gameplay.Core
             if (Input.GetKeyDown(KeyCode.T))
             {
                 ToggleRole();
+            }
+            if (Input.GetKeyDown(KeyCode.K))
+            {
+                ToggleTether();
             }
             if (Input.GetKeyDown(KeyCode.B))
             {
@@ -93,6 +113,7 @@ namespace Blocks.Gameplay.Core
             m_SwitchRoleButton = root.Q<Button>("switch-role-btn");
             m_ReturnLobbyButton = root.Q<Button>("return-lobby-btn");
             m_TeleportBoatButton = root.Q<Button>("teleport-boat-btn");
+            m_ToggleTetherButton = root.Q<Button>("toggle-tether-btn");
 
             if (m_SwitchRoleButton != null)
                 m_SwitchRoleButton.clicked += ToggleRole;
@@ -103,7 +124,11 @@ namespace Blocks.Gameplay.Core
             if (m_TeleportBoatButton != null)
                 m_TeleportBoatButton.clicked += TeleportToBoat;
 
+            if (m_ToggleTetherButton != null)
+                m_ToggleTetherButton.clicked += ToggleTether;
+
             UpdateRoleBadge();
+            UpdateTetherButtonUI();
             UISoundManager.BindButtons(root);
         }
 
@@ -116,6 +141,7 @@ namespace Blocks.Gameplay.Core
                 NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
             }
             CleanupCompanion();
+            if (Instance == this) Instance = null;
         }
 
         private IEnumerator InitTutorialRoutine()
@@ -124,7 +150,8 @@ namespace Blocks.Gameplay.Core
 
             // Kiểm tra xem có phải đang kết nối Multiplayer từ Lobby qua AutoSessionStarter hay không
             bool isMultiplayerSession = FindAnyObjectByType<AutoSessionStarter>() != null || 
-                                         (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && NetworkManager.Singleton.ConnectedClients.Count > 1);
+                                         (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening &&
+                                          (!NetworkManager.Singleton.IsServer || NetworkManager.Singleton.ConnectedClients.Count > 1));
 
             if (!isMultiplayerSession)
             {
@@ -137,18 +164,22 @@ namespace Blocks.Gameplay.Core
                     if (NetworkManager.Singleton.IsListening)
                     {
                         NetworkManager.Singleton.Shutdown();
-                        yield return new WaitForSecondsRealtime(0.2f);
                     }
+                    while (NetworkManager.Singleton.ShutdownInProgress) yield return null;
 
                     bool hostStarted = false;
                     var utp = NetworkManager.Singleton.NetworkConfig.NetworkTransport as Unity.Netcode.Transports.UTP.UnityTransport;
 
-                    // Thử khởi động Host với ServerListenAddress 0.0.0.0 và fallback port 7777 -> 7785 nếu port bị chiếm
-                    for (ushort port = 7777; port <= 7785; port++)
+                    // Solo has no external clients: request a free local port from the OS.
+                    // Starting Netcode on occupied fixed ports logs transport errors and can
+                    // trigger Editor Error Pause before a fallback gets a chance to run.
+                    for (int attempt = 0; attempt < 2; attempt++)
                     {
+                        ushort port = 0;
                         if (utp != null)
                         {
-                            utp.SetConnectionData("127.0.0.1", port, "0.0.0.0");
+                            if (!TryGetSoloPort(out port)) yield break;
+                            utp.SetConnectionData("127.0.0.1", port, "127.0.0.1");
                         }
 
                         if (NetworkManager.Singleton.StartHost())
@@ -163,12 +194,14 @@ namespace Blocks.Gameplay.Core
                         {
                             NetworkManager.Singleton.Shutdown();
                         }
-                        yield return new WaitForSecondsRealtime(0.15f);
+                        while (NetworkManager.Singleton.ShutdownInProgress) yield return null;
+                        yield return null;
                     }
 
                     if (!hostStarted)
                     {
                         Debug.LogError("[TutorialManager] Không thể khởi động Host cục bộ trên bất kỳ port nào!");
+                        yield break;
                     }
                 }
             }
@@ -186,8 +219,8 @@ namespace Blocks.Gameplay.Core
             // Đợi NetworkManager và Spawner sẵn sàng
             yield return new WaitForSecondsRealtime(0.3f);
 
-            m_Spawner = FindAnyObjectByType<RoleBasedSpawner>();
-            if (m_Spawner != null && NetworkManager.Singleton != null)
+            m_Spawner = RoleBasedSpawner.Instance != null ? RoleBasedSpawner.Instance : FindAnyObjectByType<RoleBasedSpawner>();
+            if (m_Spawner != null && NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer)
             {
                 // Đảm bảo client 0 có PlayerObject
                 var localClient = NetworkManager.Singleton.LocalClient;
@@ -197,19 +230,53 @@ namespace Blocks.Gameplay.Core
                 }
             }
 
-            yield return new WaitForSecondsRealtime(0.2f);
+            float spawnDeadline = Time.realtimeSinceStartup + 20f;
+            while (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClient?.PlayerObject == null && Time.realtimeSinceStartup < spawnDeadline)
+                yield return null;
+
+            var localPlayer = NetworkManager.Singleton?.LocalClient?.PlayerObject;
+            if (localPlayer == null)
+            {
+                Debug.LogWarning("[TutorialManager] Local player not ready; intro was not started.");
+                yield break;
+            }
 
             // Mở khóa chuột và di chuyển ngay lập tức
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
 
             // Nếu chỉ có 1 người chơi (Solo Test): Tự động tạo Bạn Đồng Hành (Companion) để test co-op
-            if (NetworkManager.Singleton != null && NetworkManager.Singleton.ConnectedClients.Count <= 1)
+            if (!isMultiplayerSession && NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer && NetworkManager.Singleton.ConnectedClients.Count <= 1)
             {
                 SpawnOrUpdateCompanion(Lobby3DManager.AmIDad);
             }
 
+            EnsureTetherChainExists();
             UpdateRoleBadge();
+            UpdateTetherButtonUI();
+            if (introCutscene != null) introCutscene.Play(localPlayer, isMultiplayerSession, m_CompanionInstance, tutorialHUD);
+        }
+
+        private static bool TryGetSoloPort(out ushort port)
+        {
+            port = 0;
+            try
+            {
+                // Dispose before UnityTransport binds. The OS chooses an ephemeral port
+                // rather than colliding with other editors or standalone game instances.
+                using (var probe = new UdpClient(AddressFamily.InterNetwork))
+                {
+                    probe.ExclusiveAddressUse = true;
+                    probe.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                    port = (ushort)((IPEndPoint)probe.Client.LocalEndPoint).Port;
+                }
+                return true;
+            }
+            catch (SocketException exception)
+            {
+                Debug.LogError($"[TutorialManager] Không thể chọn cổng UDP cho Solo: {exception.Message}");
+                return false;
+            }
         }
 
         private void OnClientConnected(ulong clientId)
@@ -329,6 +396,7 @@ namespace Blocks.Gameplay.Core
         /// </summary>
         public void ToggleRole()
         {
+            if (introCutscene != null && introCutscene.IsPlaying) return;
             if (m_IsSwitching) return;
             StartCoroutine(SwitchRoleRoutine(!Lobby3DManager.AmIDad));
         }
@@ -420,6 +488,7 @@ namespace Blocks.Gameplay.Core
         /// </summary>
         public void TeleportToBoat()
         {
+            if (introCutscene != null && introCutscene.IsPlaying) return;
             var boat = GameObject.Find("Coop_Wooden_Boat");
             if (boat == null) return;
 
@@ -452,6 +521,81 @@ namespace Blocks.Gameplay.Core
             }
 
             Debug.Log("[TutorialManager] ⛵ Đã dịch chuyển đến khu vực Thuyền tập lái!");
+        }
+
+        /// <summary>
+        /// Bật / Tắt sợi xích Co-op Tether Chain để luyện tập cơ chế kéo xích.
+        /// </summary>
+        public void ToggleTether()
+        {
+            if (introCutscene != null && introCutscene.IsPlaying) return;
+            EnsureTetherChainExists();
+            if (tetherChain != null)
+            {
+                m_IsTetherEnabled = !m_IsTetherEnabled;
+                tetherChain.SetChainEnabled(m_IsTetherEnabled);
+                UpdateTetherButtonUI();
+                UISoundManager.PlayClick();
+                Debug.Log($"[TutorialManager] ⛓️ Đã {(m_IsTetherEnabled ? "BẬT" : "TẮT")} Sợi Xích Co-op!");
+            }
+        }
+
+        private void UpdateTetherButtonUI()
+        {
+            if (m_ToggleTetherButton != null)
+            {
+                m_ToggleTetherButton.text = m_IsTetherEnabled
+                    ? "⛓️  TẮT DÂY XÍCH CO-OP [K]"
+                    : "⛓️  BẬT DÂY XÍCH CO-OP [K]";
+            }
+        }
+
+        /// <summary>
+        /// Đảm bảo CoopTetherChain luôn sẵn sàng hoạt động trong Tutorial.
+        /// </summary>
+        public void EnsureTetherChainExists()
+        {
+            if (tetherChain == null)
+            {
+                tetherChain = FindAnyObjectByType<CoopTetherChain>();
+            }
+
+            if (tetherChain == null && NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer)
+            {
+                var tetherGO = new GameObject("Coop Tether (Tutorial)");
+                var audio = tetherGO.AddComponent<AudioSource>();
+                audio.playOnAwake = false;
+
+                tetherChain = tetherGO.AddComponent<CoopTetherChain>();
+#if UNITY_EDITOR
+                if (chainModel == null)
+                {
+                    chainModel = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Core/Prefabs/Environment/iron-chain/source/Chain 2.fbx");
+                }
+                if (chainClink == null)
+                {
+                    chainClink = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Platformer/Audio/Clips/RotatingObstacleImpact.wav");
+                }
+#endif
+                tetherChain.chainModel = chainModel;
+                tetherChain.clink = chainClink;
+
+                var abyssGO = new GameObject("Abyss");
+                abyssGO.transform.SetParent(tetherGO.transform);
+                abyssGO.transform.position = Vector3.down * 2.5f;
+                tetherChain.abyss = abyssGO.AddComponent<AbyssFallTrigger>();
+
+                var netObj = tetherGO.GetComponent<NetworkObject>() ?? tetherGO.AddComponent<NetworkObject>();
+                if (netObj != null && !netObj.IsSpawned && NetworkManager.Singleton.IsListening)
+                {
+                    netObj.Spawn(true);
+                }
+            }
+
+            if (tetherChain != null)
+            {
+                tetherChain.SetChainEnabled(m_IsTetherEnabled);
+            }
         }
     }
 }

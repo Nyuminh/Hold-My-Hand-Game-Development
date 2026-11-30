@@ -35,7 +35,7 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
         {
             if (EditorApplication.isPlaying) throw new Exception("Stop Play Mode before validation.");
             SessionState.SetInt("LVL2.Validation.Mode", mode);
-            foreach (var key in new[] { "HMH.Level2.Completed", "HMH.Level2.Checkpoint" })
+            foreach (var key in new[] { "HMH.Level2.Completed", "HMH.Level2.Checkpoint", CampaignProgress.LastLevelKey, CampaignProgress.CheckpointKey(2) })
             { SessionState.SetBool(key + ".QA.Exists", PlayerPrefs.HasKey(key)); SessionState.SetInt(key + ".QA.Value", PlayerPrefs.GetInt(key)); }
             Directory.CreateDirectory("AI_Reports/tests/LVL2");
             File.WriteAllText(Report, "Level 2 task " + mode + ": Unity Play Mode with a local Netcode host.\n");
@@ -58,8 +58,8 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
                     if (nm == null || boat == null) return;
                     var transport = nm.GetComponent<UnityTransport>();
                     transport.ConnectionData.Address = "127.0.0.1";
-                    transport.ConnectionData.Port = 7792;
-                    Check(nm.StartHost(), "Netcode host starts"); Next(); return;
+                    transport.ConnectionData.Port = 0;
+                    Check(nm.IsHost || nm.StartHost(), "Netcode host starts"); Next(); return;
                 }
                 if (step == 1 && elapsed > 2)
                 {
@@ -115,7 +115,7 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
         }
         private static void Finish()
         {
-            foreach (var key in new[] { "HMH.Level2.Completed", "HMH.Level2.Checkpoint" })
+            foreach (var key in new[] { "HMH.Level2.Completed", "HMH.Level2.Checkpoint", CampaignProgress.LastLevelKey, CampaignProgress.CheckpointKey(2) })
                 if (SessionState.GetBool(key + ".QA.Exists", false)) PlayerPrefs.SetInt(key, SessionState.GetInt(key + ".QA.Value", 0)); else PlayerPrefs.DeleteKey(key);
             PlayerPrefs.Save();
             SessionState.SetBool(Active, false); EditorApplication.isPlaying = false;
@@ -143,44 +143,81 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
                 boat.DismountPlayer(true); boat.DismountPlayer(false); boat.enabled = false;
                 boat.transform.position = new Vector3(100, 0.53f, 175);
                 Check(!climax.TryComplete(), "altar cannot skip river challenges");
-                dad.CoreMovement.SetPosition(west.throwPad.position);
-                child.CoreMovement.SetPosition(west.landing.position);
-                Check(!west.TryCollect(child), "crystal rejects arrival without Dad throw");
-                child.CoreMovement.SetPosition(west.throwPad.position + Vector3.right * 0.65f);
+                var crank = UnityEngine.Object.FindObjectsByType<CoopCarryableItem>(FindObjectsSortMode.None)
+                    .Single(i => i.itemType == CoopCarryableItem.ItemType.IgnitionCrank);
+                var prism = UnityEngine.Object.FindObjectsByType<CoopCarryableItem>(FindObjectsSortMode.None)
+                    .Single(i => i.itemType == CoopCarryableItem.ItemType.RefractionPrism);
+                Check(west.requiredItem == crank && east.requiredItem == prism, "beacons require authored crank and prism");
+                Check(west.beam != null && east.beam != null && west.turnWheel != null && east.turnWheel != null,
+                    "both lighthouses have network beams and steering wheels");
+                Check(Vector3.Distance(west.beam.emitter.position, new Vector3(82.99f, 7.56f, 174.99f)) < 0.02f &&
+                      Vector3.Distance(east.beam.emitter.position, new Vector3(117.01f, 7.56f, 190.01f)) < 0.02f,
+                    "both light beams originate at the authored top-lantern positions");
+                Check(Vector3.Distance(west.turnWheel.interactionPoint.position, new Vector3(85.2f, 1.6f, 175.8f)) < 0.02f &&
+                      Vector3.Distance(east.turnWheel.interactionPoint.position, new Vector3(114.8f, 1.6f, 189.2f)) < 0.02f,
+                    "both steering wheels are reachable on the stone pedestals");
+                Check(Vector3.Distance(west.itemSocket.position, new Vector3(84.6f, 1.7f, 175.8f)) < 0.02f &&
+                      Vector3.Distance(east.itemSocket.position, new Vector3(115.4f, 1.7f, 189.2f)) < 0.02f,
+                    "both item sockets are reachable on the stone pedestals");
+                var sensorCollider = UnityEngine.Object.FindAnyObjectByType<LuminaMillSensor>().GetComponent<SphereCollider>();
+                Check(sensorCollider != null && sensorCollider.isTrigger &&
+                      Mathf.Abs(sensorCollider.radius - LuminaMillSensor.SensorRadius) < 0.001f,
+                    "Lumina eye uses an exact 0.55 m spherical trigger");
+                var westLine = west.beam.GetComponent<LineRenderer>();
+                var eastLine = east.beam.GetComponent<LineRenderer>();
+                Check(Mathf.Abs(westLine.startWidth - 0.85f) < 0.001f && Mathf.Abs(westLine.endWidth - 1.15f) < 0.001f &&
+                      Mathf.Abs(eastLine.startWidth - 0.85f) < 0.001f && Mathf.Abs(eastLine.endWidth - 1.15f) < 0.001f,
+                    "both lighthouse beams use the 0.85-1.15 m profile");
+                Check(westLine.sharedMaterial != null && eastLine.sharedMaterial != null &&
+                      westLine.sharedMaterial.shader.name.Contains("Unlit") && eastLine.sharedMaterial.shader.name.Contains("Unlit"),
+                    "both lighthouse beams use the authored emissive unlit material");
+                child.CoreMovement.SetPosition(crank.transform.position);
+                Check(crank.TryPickup(child), "Child picks up Ignition Crank with [F]");
+                crank.Drop();
+                dad.CoreMovement.SetPosition(crank.transform.position);
+                Check(crank.TryPickup(dad), "Child can hand Ignition Crank to Dad");
+                dad.CoreMovement.SetPosition(west.itemSocket.position);
+                crank.InsertIntoSocket(west.itemSocket);
+                Check(crank.IsSocketed && !west.Lit, "[F] sockets crank without prematurely completing puzzle");
                 Next(); return;
             }
-            if ((step == 3 || step == 5) && elapsed > 0.25)
+            if (step == 3 && elapsed > 0.25)
             {
-                var beacon = step == 3 ? west : east;
-                var boost = dad.GetComponent<CoopBoostThrowAbility>();
-                boost.AssistedLandingTarget = beacon.landing;
-                Set(boost, "m_PartnerBoostAbility", child.GetComponent<CoopBoostThrowAbility>());
-                Set(boost, "m_PartnerTransform", child.transform);
-                typeof(CoopBoostThrowAbility).GetMethod("ExecuteDadThrow", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(boost, new object[] { 1f, Vector3.left, Vector3.forward });
-                Check(!beacon.Lit, "beacon waits for landing after actual BoostThrow launch");
+                Check(west.beam.IsEmitting, "socketed crank activates primary west beam");
+                var log = UnityEngine.Object.FindAnyObjectByType<LighthouseFallenLog>();
+                dad.CoreMovement.SetPosition(log.dadGrip.position);
+                Check(log.TryLift(dad), "Dad lifts fallen log at east shore");
                 Next(); return;
             }
-            if (step == 4 && west.Lit)
+            if (step == 4 && elapsed > 0.4)
             {
-                Check(!west.crystal.activeSelf && west.beaconLight.enabled, "west crystal collected and lighthouse illuminated");
-                dad.CoreMovement.SetPosition(east.throwPad.position);
-                child.CoreMovement.SetPosition(east.throwPad.position + Vector3.right * 0.65f);
+                var log = UnityEngine.Object.FindAnyObjectByType<LighthouseFallenLog>();
+                Check(log.IsLifted && log.crawl.gameObject.activeSelf, "lifted log opens Child-only crawl route");
+                var prism = UnityEngine.Object.FindObjectsByType<CoopCarryableItem>(FindObjectsSortMode.None)
+                    .Single(i => i.itemType == CoopCarryableItem.ItemType.RefractionPrism);
+                child.CoreMovement.SetPosition(prism.transform.position);
+                Check(prism.TryPickup(child), "Child retrieves Ancient Prism with [F] behind crawl route");
+                child.CoreMovement.SetPosition(east.itemSocket.position);
+                prism.InsertIntoSocket(east.itemSocket);
+                Check(prism.IsSocketed && east.beam.IsEmitting == false, "[F] sockets prism; east beam waits for west ray");
                 Next(); return;
             }
-            if (step == 6 && east.Lit)
+            if (step == 5)
             {
-                Check(mill.BeaconsLit, "both real throws and grounded landings light both beacons");
+                var sensor = UnityEngine.Object.FindAnyObjectByType<LuminaMillSensor>();
+                if (!sensor.IsPowered || mill.safetyBoom.position.y <= mill.transform.position.y + 3f) return;
+                Check(mill.BeaconsLit && west.Lit && east.Lit, "refracted beam powers sensor and completes both beacons");
+                Check(mill.safetyBoom.position.y > mill.transform.position.y + 3f, "powered sensor raises watermill safety boom");
                 Next(); return;
             }
-            if (step == 7 && elapsed > 3)
+            if (step == 6 && elapsed > 3)
             {
                 Check(RenderSettings.fogDensity < 0.015f, "two lighthouses clear marsh fog gradually");
                 Check(mill.wheel.childCount >= 5 && mill.cycleSeconds == 8 && mill.openingSeconds == 2.5f, "four-paddle 8 s cycle with 2.5 s clearance authored");
                 boat.MountPlayer(dad.gameObject, true); boat.MountPlayer(child.gameObject, false);
                 boat.transform.rotation = Quaternion.Euler(-90, 180, 0);
                 boat.transform.position = new Vector3(100, 0.53f, 223);
-                Next(); return;
+                Next(); Next(); return;
             }
             if (step == 8 && !mill.IsOpenWindow)
             {
@@ -237,29 +274,35 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
             var child = LevelTwoActors.All.First(p => !LevelOnePlayer.IsDad(p));
             if (step == 2)
             {
+                if (!UnityEngine.Object.FindAnyObjectByType<CampaignCheckpointController>().Ready || elapsed < 3) return;
                 foreach (var g in UnityEngine.Object.FindObjectsByType<RiverSlalomGate>().OrderBy(g => g.gateNumber))
-                    g.TryCross(g.transform.position - Vector3.forward, g.transform.position + Vector3.forward);
+                    g.RestoreCheckpoint(true);
                 boat.DismountPlayer(true); boat.DismountPlayer(false); boat.enabled = false;
-                dad.CoreMovement.SetPosition(gate.winch.position - Vector3.forward);
+                foreach (var actor in new[] { dad, child })
+                {
+                    actor.CoreMovement.enabled = false;
+                    actor.GetComponent<CharacterController>().enabled = true;
+                }
+                dad.CoreMovement.SetPosition(gate.crawlDoor.position - Vector3.forward);
                 child.CoreMovement.SetPosition(gate.valve.position);
-                Set(gate, "nextSend", float.PositiveInfinity);
-                Check(!gate.TryOpenValve(child), "valve rejects child before Dad holds winch and crawl traversal");
-                Check(!gate.SetWinchHeld(child, true), "Child cannot operate Dad winch");
-                Check(gate.SetWinchHeld(dad, true), "Dad holds winch near station");
+                Check(!gate.TryOpenValve(child), "valve rejects child before rock and crawl");
+                Check(!gate.TryPushRock(child), "Child cannot push rock");
+                Check(gate.TryPushRock(dad), "Dad pushes rock at entrance");
                 Next(); return;
             }
-            if (step >= 3 && step <= 5) gate.SetWinchHeld(dad, true);
-            if (step == 3 && elapsed > 0.4)
+            if (step == 3 && elapsed > 0.7)
             {
-                Check(gate.Phase == 1 && Mathf.Abs(gate.Lift - 0.5f) < 0.02f, "winch raises only 0.5 m gap");
-                child.CoreMovement.SetPosition(new Vector3(109.5f, 1.1f, 72.5f));
+                Check(gate.Phase == 1 && gate.Lift == 0, "rock clears the passage while main gate stays closed");
+                child.CoreMovement.SetPosition(new Vector3(109.5f, 1.15f, 70.4f));
                 Next(); return;
             }
-            if (step == 4 && elapsed > 0.4)
+            if (step == 4 && elapsed > 0.7)
             {
-                Check(child.GetComponent<CharacterController>().height <= 0.46f, "CoopCrawlVolume lowers Child into physical conduit");
-                gate.ObserveCrawl(child);
-                child.CoreMovement.SetPosition(new Vector3(109.5f, 1.1f, 76.1f));
+                var capsule = child.GetComponent<CharacterController>();
+                capsule.Move(new Vector3(0, -.04f, .05f));
+                if (child.transform.position.z < 76.6f) return;
+                Check(capsule.height <= 1.1f, "Child physically crawled beneath roof");
+
                 gate.ObserveCrawl(child);
                 Check(gate.ChildTraversed, "server tracks Child entering and leaving conduit");
                 Next(); return;
@@ -268,12 +311,12 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
             {
                 Check(!gate.TryOpenValve(dad), "Dad cannot open Child valve");
                 child.CoreMovement.SetPosition(gate.valve.position);
-                Check(gate.TryOpenValve(child), "traversed Child opens valve while Dad holds");
+                Check(gate.TryOpenValve(child), "traversed Child opens valve");
                 Next(); return;
             }
             if (step == 6 && elapsed > 3)
             {
-                Check(gate.Open && gate.Lift >= 4.99f, "iron gate fully lifts and remains open after winch release");
+                Check(gate.Open && gate.Lift >= 4.99f, "iron gate fully lifts and remains open after valve activation");
                 boat.MountPlayer(dad.gameObject, true); boat.MountPlayer(child.gameObject, false);
                 var whirl = UnityEngine.Object.FindObjectsByType<WhirlpoolHazard>().First(w => w.rotationSign > 0);
                 boat.transform.position = whirl.transform.position + Vector3.right * 4;

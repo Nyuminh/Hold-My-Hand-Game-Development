@@ -1,0 +1,474 @@
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace Blocks.Gameplay.Core
+{
+    [RequireComponent(typeof(NetworkObject), typeof(AudioSource))]
+    public sealed class CoopTetherChain : NetworkBehaviour
+    {
+        // Rút ngắn dây xích 3m (từ 9.5m xuống 6.5m) theo yêu cầu người dùng
+        public const float Length = 6.5f;
+        const float RespawnDelay = 3f;
+        public GameObject chainModel;
+        public AudioClip clink;
+        public AbyssFallTrigger abyss;
+        public event System.Action CrewFell;
+        readonly NetworkVariable<int> suspended = new(); // 2: Child hanging, 3: Dad has pulled the pair into the abyss
+        readonly NetworkVariable<float> deployedLength = new(Length);
+        public float DeployedLength => deployedLength.Value;
+        bool pullKeyWasDown;
+        CorePlayerManager bracedDad;
+        readonly NetworkVariable<bool> hauling = new();
+        readonly NetworkVariable<bool> isChainEnabled = new(true);
+        public bool IsChainEnabled => isChainEnabled.Value;
+        public bool IsSuspended => suspended.Value == 2;
+        public bool CrewIsFalling => suspended.Value == 3;
+        public void RequestHaul() { RequestSetHauling(true); }
+
+        public void SetChainEnabled(bool enabled)
+        {
+            if (!IsSpawned) return;
+            if (IsServer)
+            {
+                isChainEnabled.Value = enabled;
+                if (!enabled)
+                {
+                    chain?.Hide();
+                    ClearCatch();
+                }
+            }
+            else
+            {
+                SetChainEnabledRpc(enabled);
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        void SetChainEnabledRpc(bool enabled, RpcParams rpc = default)
+        {
+            SetChainEnabled(enabled);
+        }
+
+        public void RequestSetHauling(bool isPulling)
+        {
+            if (!IsSpawned || !dad || !dad.IsOwner || (isPulling && !IsSuspended)) return;
+            if (IsServer)
+            {
+                SetHaulingInternal(isPulling);
+            }
+            else
+            {
+                SetHaulingRpc(isPulling);
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        void SetHaulingRpc(bool isPulling, RpcParams rpc = default)
+        {
+            var anchor = dad;
+            if (anchor && anchor.OwnerClientId == rpc.Receive.SenderClientId)
+            {
+                SetHaulingInternal(isPulling);
+            }
+        }
+
+        void SetHaulingInternal(bool isPulling)
+        {
+            if (isPulling && (!IsChainEnabled || !IsSuspended || !dad || !Supported(dad))) return;
+            if (hauling.Value != isPulling)
+            {
+                hauling.Value = isPulling;
+                if (isPulling)
+                {
+                    ClinkRpc();
+                    nextSound = Time.time + 0.45f;
+                }
+            }
+        }
+        CorePlayerManager dad, child;
+        Transform dadHand, childHand;
+        HangingChain chain;
+        public bool ChainVisible => chain != null && chain.Visible;
+        Vector3? caughtEdge;
+        Vector3 edgeInward;
+        bool wasTaut;
+        float recoverAt;
+        float nextSound;
+
+        public override void OnNetworkSpawn()
+        {
+            if (chainModel) chain = new HangingChain(transform, chainModel, Length);
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            ReleaseStance();
+            chain?.Hide();
+        }
+
+        void ReleaseStance()
+        {
+            if (bracedDad && LevelOnePlayer.IsAlive(bracedDad)) bracedDad.SetMovementInputEnabled(true);
+            bracedDad = null;
+        }
+
+        void LateUpdate()
+        {
+            if (!IsSpawned || !isChainEnabled.Value)
+            {
+                ReleaseStance();
+                if (dad) dad.GetComponentInChildren<CoreAnimator>()?.SetPullingRope(false);
+                chain?.Hide();
+                return;
+            }
+            if (!LevelOnePlayer.IsAlive(dad) || !LevelOnePlayer.IsAlive(child))
+            {
+                dad = child = null;
+                foreach (var actor in LevelTwoActors.All)
+                {
+                    if (!LevelOnePlayer.IsAlive(actor)) continue;
+                    if (LevelOnePlayer.IsDad(actor)) dad = actor;
+                    else child = actor;
+                }
+                chain?.Hide();
+                if (!dad || !child) { if (IsServer) ClearCatch(); return; }
+                dadHand = Hand(dad, HumanBodyBones.RightHand);
+                childHand = Hand(child, HumanBodyBones.LeftHand);
+            }
+
+            Vector3 a = Anchor(dad, dadHand), b = Anchor(child, childHand);
+            float distance = Vector3.Distance(a, b);
+            if (IsServer)
+            {
+                bool dadBelow = abyss != null && abyss.Below(dad.transform);
+                bool childBelow = (abyss != null && abyss.Below(child.transform)) ||
+                                  (dad.transform.position.y - child.transform.position.y > .8f);
+                childBelow &= !Supported(child);
+                if (dadBelow && suspended.Value != 3)
+                {
+                    suspended.Value = 3;
+                    hauling.Value = false;
+                    recoverAt = Time.time + RespawnDelay;
+                }
+                if (suspended.Value == 3 && Time.time >= recoverAt)
+                {
+                    CrewFell?.Invoke();
+                    return;
+                }
+                if (suspended.Value == 0 && childBelow && Supported(dad)) suspended.Value = 2;
+                if (distance > Length && !wasTaut && Time.time >= nextSound)
+                { ClinkRpc(); nextSound = Time.time + .65f; }
+                wasTaut = distance > Length;
+            }
+
+            if (!IsSuspended) caughtEdge = null;
+            else if (!caughtEdge.HasValue && TryFindCliffEdge(dad.transform.position, child.transform.position, out var edge, out var normal))
+            {
+                caughtEdge = edge;
+                edgeInward = -Vector3.ProjectOnPlane(normal, Vector3.up).normalized;
+            }
+            Vector3? cliffEdge = caughtEdge;
+
+            if (IsServer && hauling.Value && IsSuspended)
+            {
+                if (!Supported(dad)) SetHaulingInternal(false);
+                else
+                {
+                    float minimum = cliffEdge.HasValue ? Vector3.Distance(a, cliffEdge.Value) + .25f : .5f;
+                    deployedLength.Value = Mathf.MoveTowards(DeployedLength, Mathf.Min(DeployedLength, minimum), 5f * Time.deltaTime);
+                }
+            }
+            UpdateCrew(cliffEdge);
+
+            if (!IsSuspended)
+            {
+                ConstrainHands(b - a);
+            }
+
+            float? groundY = null;
+            if (suspended.Value == 0 && TryFloor(dad, out var dadFloor) && TryFloor(child, out var childFloor) &&
+                Mathf.Abs(dadFloor.point.y - childFloor.point.y) < .08f)
+                groundY = (dadFloor.point.y + childFloor.point.y) * .5f;
+            chain?.Step(Anchor(dad, dadHand), Anchor(child, childHand), Time.deltaTime, DeployedLength, cliffEdge, groundY);
+
+            // Cập nhật Animation kéo dây (Pulling A Rope / Pull Chain) trên Ba
+            UpdateDadPullAnimation();
+        }
+
+        void UpdateDadPullAnimation()
+        {
+            if (bracedDad && (!hauling.Value || !IsSuspended || bracedDad != dad)) ReleaseStance();
+            if (dad == null) return;
+            if (hauling.Value && IsSuspended && dad.IsOwner && dad.MovementInputEnabled)
+            {
+                dad.SetMovementInputEnabled(false);
+                bracedDad = dad;
+            }
+            var dadAnimator = dad.GetComponentInChildren<CoreAnimator>();
+            if (dadAnimator != null)
+            {
+                dadAnimator.SetPullingRope(hauling.Value);
+            }
+
+            // Xoay mặt Ba hướng về phía Con khi đang kéo
+            if (hauling.Value && child != null)
+            {
+                Vector3 toChild = child.transform.position - dad.transform.position;
+                toChild.y = 0;
+                if (toChild.sqrMagnitude > 0.05f)
+                {
+                    dad.transform.rotation = Quaternion.Slerp(dad.transform.rotation, Quaternion.LookRotation(toChild), 10f * Time.deltaTime);
+                }
+            }
+        }
+
+        void UpdateCrew(Vector3? cliffEdge)
+        {
+            if (suspended.Value == 3)
+            {
+                if (child.IsOwner)
+                {
+                    var fallTarget = dad.transform.position + Vector3.down;
+                    child.CoreMovement.SetPosition(Vector3.MoveTowards(child.transform.position, fallTarget, 30f * Time.deltaTime), false);
+                    child.CoreMovement.SetVerticalVelocity(-9f);
+                }
+                return;
+            }
+
+            var fallen = child;
+            var anchor = dad;
+
+            if (!IsSuspended)
+            {
+                pullKeyWasDown = false;
+                return;
+            }
+            if (anchor.IsOwner && !anchor.TryGetComponent<SoloCompanionDummy>(out _))
+            {
+                bool pullPressed = false;
+#if ENABLE_INPUT_SYSTEM
+                if (Keyboard.current != null)
+                {
+                    pullPressed = Keyboard.current.gKey.isPressed;
+                }
+#else
+                pullPressed = Input.GetKey(KeyCode.G);
+#endif
+
+                if (pullPressed != pullKeyWasDown)
+                {
+                    pullKeyWasDown = pullPressed;
+                    RequestSetHauling(pullPressed);
+                }
+            }
+
+            if (hauling.Value && anchor.IsOwner)
+                anchor.CoreMovement.ResetMovementForces();
+            if (IsServer && hauling.Value && Time.time >= nextSound)
+            {
+                ClinkRpc();
+                nextSound = Time.time + .35f;
+            }
+
+            if (!fallen.IsOwner || !fallen.TryGetComponent<CharacterController>(out var cc) || !cc.enabled) return;
+            Vector3 hand = Anchor(anchor, dadHand);
+            Vector3 pivot = cliffEdge ?? hand;
+            Vector3 inward = cliffEdge.HasValue ? edgeInward : Vector3.zero;
+            if (inward == Vector3.zero)
+                inward = Vector3.ProjectOnPlane(anchor.transform.position - fallen.transform.position, Vector3.up).normalized;
+            float floorY = cliffEdge?.y ?? anchor.transform.position.y;
+            Vector3 feet = fallen.transform.position;
+            float horizontal = Vector3.ProjectOnPlane(feet - pivot, Vector3.up).magnitude;
+            float hangingLength = Mathf.Max(.25f, DeployedLength - Vector3.Distance(hand, pivot));
+            if ((hauling.Value || hangingLength < 1.5f) && feet.y >= floorY - 1.2f && horizontal < 2f)
+            {
+                // The edge probe sits slightly outside the rock. Land a full metre inward.
+                Vector3 landing = cliffEdge.HasValue ? pivot + inward : anchor.transform.position;
+                if (Physics.Raycast(landing + Vector3.up, Vector3.down, out var top, 2f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                    top.collider is not CharacterController && top.normal.y >= Mathf.Cos(cc.slopeLimit * Mathf.Deg2Rad))
+                {
+                    fallen.CoreMovement.SetPosition(top.point + Vector3.up * .08f);
+                    fallen.CoreMovement.ResetMovementForces();
+                    FinishRpc();
+                    return;
+                }
+            }
+
+            // Leave room for the capsule outside the wall as the free span shortens.
+            Vector3 target = pivot - inward * (cc.radius + cc.skinWidth + .08f)
+                - Vector3.up * hangingLength;
+            if (cliffEdge.HasValue && hangingLength < 1.2f)
+                target.y += (1.2f - hangingLength);
+            // Keep the whole capsule outside the lip. The animated hand can be
+            // closer to the wall than its centre, especially on the tutorial bot.
+            Vector3 correction = target - cc.bounds.center;
+            correction.y = target.y - Anchor(fallen, childHand).y;
+            fallen.CoreMovement.SetVerticalVelocity(0f);
+            cc.Move(Vector3.ClampMagnitude(correction, 12f * Time.deltaTime));
+        }
+
+        bool TryFindCliffEdge(Vector3 dadPos, Vector3 childPos, out Vector3 cliffEdge, out Vector3 cliffNormal)
+        {
+            cliffEdge = Vector3.zero;
+            cliffNormal = Vector3.zero;
+
+            // Xác định cao độ sàn thực tế dưới chân Ba
+            float floorY = dadPos.y;
+            if (Physics.Raycast(dadPos + Vector3.up * 0.5f, Vector3.down, out var floorHit, 1.5f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && floorHit.collider is not CharacterController)
+            {
+                floorY = floorHit.point.y;
+            }
+
+            // Chỉ tìm mép vực khi Con đang ở thấp hơn sàn của Ba
+            if (childPos.y >= floorY - 0.25f) return false;
+
+            Vector3 toChildH = new Vector3(childPos.x - dadPos.x, 0f, childPos.z - dadPos.z);
+            float distH = toChildH.magnitude;
+            if (distH < 0.10f) return false;
+
+            Vector3 dir = toChildH / distH;
+
+            // Cách 1: Bắn tia ngang từ phía Con hướng vào Ba ở cao độ vách đá (floorY - 0.15m)
+            Vector3 probeStart = new Vector3(childPos.x, floorY - 0.15f, childPos.z);
+            if (Physics.Raycast(probeStart, -dir, out var hit, distH + 2.0f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && hit.collider is not CharacterController)
+            {
+                cliffNormal = hit.normal;
+                cliffEdge = new Vector3(hit.point.x, floorY + 0.035f, hit.point.z) + dir * 0.04f;
+                return true;
+            }
+
+            // Cách 2: Quét nhị phân từ vị trí Ba ra phía Con dọc mặt sàn để tìm chính xác mép sàn/gờ đá
+            float low = 0f;
+            float high = Mathf.Max(distH, Length);
+            bool foundHole = false;
+
+            // Tìm điểm ngoài rìa không còn sàn
+            for (float d = Mathf.Min(distH, 1.0f); d <= high; d += 0.5f)
+            {
+                Vector3 checkP = dadPos + dir * d;
+                bool hasGround = Physics.Raycast(checkP + Vector3.up * 0.35f, Vector3.down, out var gHit, 0.7f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                    gHit.collider is not CharacterController &&
+                    Mathf.Abs(gHit.point.y - floorY) < 0.35f;
+
+                if (!hasGround)
+                {
+                    high = d;
+                    low = Mathf.Max(0f, d - 0.5f);
+                    foundHole = true;
+                    break;
+                }
+            }
+
+            if (foundHole)
+            {
+                for (int iter = 0; iter < 6; iter++)
+                {
+                    float mid = (low + high) * 0.5f;
+                    Vector3 midP = dadPos + dir * mid;
+                    bool hasGround = Physics.Raycast(midP + Vector3.up * 0.35f, Vector3.down, out var gHit, 0.7f,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                        gHit.collider is not CharacterController &&
+                        Mathf.Abs(gHit.point.y - floorY) < 0.35f;
+
+                    if (hasGround) low = mid;
+                    else high = mid;
+                }
+
+                Vector3 edgePos = dadPos + dir * low;
+                edgePos.y = floorY + 0.035f;
+                cliffNormal = dir;
+                cliffEdge = edgePos + dir * 0.04f;
+                return true;
+            }
+
+            return false;
+        }
+
+        static Transform Hand(CorePlayerManager actor, HumanBodyBones bone)
+        {
+            foreach (var animator in actor.GetComponentsInChildren<Animator>())
+                if (animator.isHuman && animator.GetBoneTransform(bone) is Transform hand) return hand;
+            return null;
+        }
+
+        static bool Supported(CorePlayerManager actor) => TryFloor(actor, out _);
+
+        static bool TryFloor(CorePlayerManager actor, out RaycastHit hit) =>
+            Physics.Raycast(actor.transform.position + Vector3.up * .15f, Vector3.down, out hit, .65f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && hit.collider is not CharacterController;
+
+        static Vector3 Anchor(CorePlayerManager actor, Transform hand) =>
+            hand ? hand.position : actor.transform.position + Vector3.up;
+
+        /// <summary>
+        /// Giảm độ giật/thòng đột ngột của xích khi di chuyển trên mặt đất:
+        /// Áp dụng lực đàn hồi mượt mà thay vì giật giật 100% trong 1 frame đơn lẻ.
+        /// </summary>
+        void ConstrainHands(Vector3 span)
+        {
+            float distance = span.magnitude;
+            if (distance <= Length) return;
+
+            var direction = span / distance;
+            float excess = distance - Length;
+            var first = dad.GetComponent<CharacterController>();
+            var second = child.GetComponent<CharacterController>();
+            bool moveDad = dad.IsOwner && first.enabled && !IsSuspended && !hauling.Value;
+            bool moveChild = child.IsOwner && second.enabled;
+
+            // Lực kéo đàn hồi êm dịu, chống giật mạnh đột ngột
+            float pullSpeed = Mathf.Clamp(excess * 7.5f, 2.0f, 16.0f);
+            float pullAmount = Mathf.Min(excess, pullSpeed * Time.deltaTime + 0.10f * excess);
+
+            if (moveDad && moveChild)
+            {
+                var before = dad.transform.position;
+                float halfPull = pullAmount * 0.5f;
+                first.Move(direction * halfPull);
+                excess -= Vector3.Dot(dad.transform.position - before, direction);
+                second.Move(-direction * halfPull);
+            }
+            else if (moveChild)
+            {
+                second.Move(-direction * pullAmount);
+            }
+            else if (moveDad)
+            {
+                first.Move(direction * pullAmount);
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        void FinishRpc(RpcParams rpc = default)
+        {
+            if (IsSuspended && child && child.OwnerClientId == rpc.Receive.SenderClientId) ClearCatch();
+        }
+
+        void ClearCatch()
+        {
+            caughtEdge = null;
+            deployedLength.Value = Length;
+            suspended.Value = 0;
+            hauling.Value = false;
+            UpdateDadPullAnimation();
+        }
+
+        public void ResetForCheckpoint()
+        {
+            if (IsServer) ClearCatch();
+            chain?.Hide();
+            UpdateDadPullAnimation();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        void ClinkRpc()
+        {
+            if (clink) GetComponent<AudioSource>().PlayOneShot(clink, .65f);
+        }
+    }
+}

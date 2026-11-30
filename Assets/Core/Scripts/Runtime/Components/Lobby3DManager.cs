@@ -33,6 +33,13 @@ namespace Blocks.Gameplay.Core
         [Tooltip("GameObject nhân vật Player 2 (bạn) — ẩn ban đầu, hiện khi có người join")]
         [SerializeField] private GameObject player2Preview;
 
+        [Tooltip("Humanoid idle clips chosen independently for each lobby character.")]
+        [SerializeField] private AnimationClip[] lobbyIdleClips;
+
+        private TextMeshProUGUI m_DadNameplate;
+        private TextMeshProUGUI m_ChildNameplate;
+        private readonly Dictionary<string, string> m_LobbyDisplayNames = new Dictionary<string, string>();
+
         [Header("Scene")]
         [Tooltip("Tên scene game sẽ load khi bấm PLAY")]
         [SerializeField] private string gameSceneName = "[BB] Core MultiplayerSession";
@@ -134,6 +141,16 @@ namespace Blocks.Gameplay.Core
         private Button m_ContinueCampaign, m_LevelOne, m_LevelTwo, m_LevelThree;
         private TextMeshProUGUI m_LevelSelectionLabel;
         private CancellationTokenSource m_PollCts;
+        private StoreUIController m_StoreUIController;
+
+        public static Lobby3DManager Instance { get; private set; }
+        public GameObject Player1Preview => player1Preview;
+        public GameObject Player2Preview => player2Preview;
+
+        private void Awake()
+        {
+            Instance = this;
+        }
 
         // ────────────────────────────────────────────────────────
         #region Unity Lifecycle
@@ -216,7 +233,7 @@ namespace Blocks.Gameplay.Core
                         try
                         {
                             Debug.Log($"[Lobby3D] Đang tự động kết nối lại phòng {LobbySessionContext.CurrentLobbyCode}...");
-                            lobby = await LobbyService.Instance.JoinLobbyByCodeAsync(LobbySessionContext.CurrentLobbyCode);
+                            lobby = await LobbyService.Instance.JoinLobbyByCodeAsync(LobbySessionContext.CurrentLobbyCode, new JoinLobbyByCodeOptions { Player = LocalLobbyPlayer() });
                         }
                         catch (System.Exception joinEx)
                         {
@@ -234,6 +251,16 @@ namespace Blocks.Gameplay.Core
                         m_IsHost = (lobby.HostId == AuthenticationService.Instance.PlayerId);
                     }
                     LobbySessionContext.SetCurrentLobby(lobby.Id, lobby.LobbyCode, m_IsHost);
+
+                    try
+                    {
+                        lobby = await LobbyService.Instance.UpdatePlayerAsync(lobby.Id, AuthenticationService.Instance.PlayerId,
+                            new UpdatePlayerOptions { Data = LocalLobbyPlayer().Data });
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogWarning($"[Lobby3D] Could not refresh lobby display name: {ex.Message}");
+                    }
 
                     if (m_IsHost)
                     {
@@ -279,6 +306,7 @@ namespace Blocks.Gameplay.Core
 
         private void OnDisable()
         {
+            CancelInvoke(nameof(RefreshLobbyCatalog));
             StopPolling();
             if (VoiceChatManager.Instance != null) VoiceChatManager.Instance.SuppressPushToTalk = false;
         }
@@ -331,6 +359,7 @@ namespace Blocks.Gameplay.Core
             m_CancelJoinButton = FindUI<Button>("cancel-join-button");
             m_LobbyButtonsPanel = FindPanel("lobby-buttons-panel");
             m_PlayButton = FindUI<Button>("play-button");
+            InvokeRepeating(nameof(RefreshLobbyCatalog), 0f, 30f);
             m_ContinueCampaign = FindUI<Button>("campaign-continue-button");
             m_LevelOne = FindUI<Button>("campaign-level1-button");
             m_LevelTwo = FindUI<Button>("campaign-level2-button");
@@ -400,11 +429,21 @@ namespace Blocks.Gameplay.Core
             if (m_SelectChildButton != null) m_SelectChildButton.onClick.AddListener(() => SelectTutorialRole(false));
             if (m_ConfirmTutorialButton != null) m_ConfirmTutorialButton.onClick.AddListener(OnConfirmTutorialClicked);
             if (m_CancelTutorialButton != null) m_CancelTutorialButton.onClick.AddListener(OnCancelTutorialClicked);
+
+            m_StoreUIController = lobbyCanvas.GetComponentInChildren<StoreUIController>(true);
+            if (m_StoreUIController == null)
+            {
+                m_StoreUIController = lobbyCanvas.gameObject.AddComponent<StoreUIController>();
+            }
+
             ShowMainButtons();
         }
 
         private void SetupPreview()
         {
+            EnsurePreviewNameplates();
+            SetPreviewName(m_DadNameplate, LocalDisplayName, "CHA");
+            SetPreviewName(m_ChildNameplate, LocalDisplayName, "CON");
             // Player 1 luôn hiện (nhân vật mình)
             if (player1Preview != null)
             {
@@ -418,15 +457,44 @@ namespace Blocks.Gameplay.Core
                 EnsurePreviewAnimator(player2Preview);
                 player2Preview.SetActive(false);
             }
+
+            RefreshEquippedSkinsInLobby();
+        }
+
+        public void UpdatePreviewSkin(string role, string skinId)
+        {
+            bool isDad = string.Equals(role, "Dad", StringComparison.OrdinalIgnoreCase);
+            var target = isDad ? player1Preview : player2Preview;
+            if (target == null) return;
+
+            if (!target.TryGetComponent<LobbyPreviewSkin>(out var previewSkin))
+            {
+                previewSkin = target.AddComponent<LobbyPreviewSkin>();
+                previewSkin.Initialize(isDad);
+            }
+            previewSkin.ApplySkin(skinId);
+        }
+
+        public void RefreshEquippedSkinsInLobby()
+        {
+            if (ApiClient.IsLoggedIn)
+            {
+                string dadSkin = PlayerPrefs.GetString($"HMH.Store.{ApiClient.UserId}.Dad", string.Empty);
+                string childSkin = PlayerPrefs.GetString($"HMH.Store.{ApiClient.UserId}.Child", string.Empty);
+                UpdatePreviewSkin("Dad", dadSkin);
+                UpdatePreviewSkin("Child", childSkin);
+            }
         }
 
         private void EnsurePreviewAnimator(GameObject preview)
         {
             if (preview == null) return;
-            if (!preview.TryGetComponent<LobbyPreviewAnimator>(out _))
+            if (!preview.TryGetComponent<LobbyPreviewAnimator>(out var previewAnimator))
             {
-                preview.AddComponent<LobbyPreviewAnimator>();
+                previewAnimator = preview.AddComponent<LobbyPreviewAnimator>();
             }
+            previewAnimator.enabled = true;
+            previewAnimator.Configure(lobbyIdleClips);
 
             // Đảm bảo các mô hình 3D mannequin trong Lobby không hiển thị HUD cá nhân.
             if (preview.TryGetComponent<CoreHUD>(out var hud))
@@ -449,6 +517,100 @@ namespace Blocks.Gameplay.Core
                 m_PlayerRoleLabel.text = "Vai trò: ---";
         }
 
+        private static string LocalDisplayName => !string.IsNullOrWhiteSpace(ApiClient.DisplayName)
+            ? ApiClient.DisplayName : (!string.IsNullOrWhiteSpace(ApiClient.Username) ? ApiClient.Username : "Player");
+
+        private static Player LocalLobbyPlayer() => new Player
+        {
+            Data = new Dictionary<string, PlayerDataObject>
+            {
+                { "displayName", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Member, LocalDisplayName) }
+            }
+        };
+
+        private void EnsurePreviewNameplates()
+        {
+            if (lobbyCanvas == null) return;
+            if (m_DadNameplate == null) m_DadNameplate = CreatePreviewNameplate("dad-nameplate");
+            if (m_ChildNameplate == null) m_ChildNameplate = CreatePreviewNameplate("child-nameplate");
+        }
+
+        private TextMeshProUGUI CreatePreviewNameplate(string objectName)
+        {
+            foreach (var existing in lobbyCanvas.GetComponentsInChildren<TextMeshProUGUI>(true))
+                if (existing.name == objectName) return existing;
+            var plate = new GameObject(objectName, typeof(RectTransform), typeof(CanvasRenderer), typeof(UnityEngine.UI.Image));
+            plate.transform.SetParent(lobbyCanvas.transform, false);
+            var rect = (RectTransform)plate.transform;
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0f);
+            rect.sizeDelta = new Vector2(230f, 58f);
+            var background = plate.GetComponent<UnityEngine.UI.Image>();
+            background.color = new Color(0.04f, 0.04f, 0.05f, 0.8f);
+            background.raycastTarget = false;
+            var labelObject = new GameObject("label", typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
+            labelObject.transform.SetParent(plate.transform, false);
+            var labelRect = (RectTransform)labelObject.transform;
+            labelRect.anchorMin = Vector2.zero;
+            labelRect.anchorMax = Vector2.one;
+            labelRect.offsetMin = new Vector2(8f, 3f);
+            labelRect.offsetMax = new Vector2(-8f, -3f);
+            var label = labelObject.GetComponent<TextMeshProUGUI>();
+            // Match the lobby's font, including its Vietnamese fallback glyphs.
+            if (m_PlayerNameLabel != null) label.font = m_PlayerNameLabel.font;
+            label.fontSize = 19f;
+            label.fontStyle = FontStyles.Bold;
+            label.color = new Color(1f, 0.85f, 0.45f);
+            label.alignment = TextAlignmentOptions.Center;
+            label.richText = false;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.overflowMode = TextOverflowModes.Ellipsis;
+            label.raycastTarget = false;
+            // The lookup uses the text object name to reuse plates after script reloads.
+            labelObject.name = objectName;
+            return label;
+        }
+
+        private static void SetPreviewName(TextMeshProUGUI label, string displayName, string role)
+        {
+            if (label == null) return;
+            displayName = string.IsNullOrWhiteSpace(displayName) ? "Người chơi" : displayName.Trim();
+            label.text = displayName.Replace('\n', ' ').Replace('\r', ' ') + "\n" + role;
+        }
+
+        private string ResolveLobbyDisplayName(string playerId)
+        {
+            if (string.IsNullOrEmpty(playerId)) return null;
+            if (UnityServices.State == ServicesInitializationState.Initialized &&
+                AuthenticationService.Instance.IsSignedIn && playerId == AuthenticationService.Instance.PlayerId)
+                return LocalDisplayName;
+            return m_LobbyDisplayNames.TryGetValue(playerId, out var displayName) ? displayName : null;
+        }
+
+        private void LateUpdate()
+        {
+            PositionPreviewNameplate(m_DadNameplate, player1Preview);
+            PositionPreviewNameplate(m_ChildNameplate, player2Preview);
+        }
+
+        private void PositionPreviewNameplate(TextMeshProUGUI label, GameObject preview)
+        {
+            if (label == null) return;
+            var plate = label.transform.parent.gameObject;
+            var camera = Camera.main;
+            bool visible = preview != null && preview.activeInHierarchy && camera != null;
+            if (!visible) { plate.SetActive(false); return; }
+            var animator = preview.GetComponentInChildren<Animator>();
+            var head = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Head) : null;
+            var anchor = head != null ? head.position : preview.transform.position + Vector3.up * 1.8f;
+            var screen = camera.WorldToScreenPoint(anchor + Vector3.up * 0.3f);
+            plate.SetActive(screen.z > 0f);
+            if (screen.z <= 0f) return;
+            var canvasCamera = lobbyCanvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : lobbyCanvas.worldCamera;
+            if (RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)lobbyCanvas.transform, screen, canvasCamera, out var point))
+                ((RectTransform)plate.transform).anchoredPosition = point;
+        }
+
         #endregion
 
         // ────────────────────────────────────────────────────────
@@ -464,6 +626,7 @@ namespace Blocks.Gameplay.Core
             if (m_JoinCodePanel != null) m_JoinCodePanel.SetActive(false);
             if (m_TutorialDialogPanel != null) m_TutorialDialogPanel.SetActive(false);
             if (m_RoomInfoPanel != null) m_RoomInfoPanel.SetActive(false);
+            if (m_StoreUIController != null) m_StoreUIController.SetStoreInteractable(true);
         }
 
         private void ShowLobbyButtons()
@@ -477,6 +640,7 @@ namespace Blocks.Gameplay.Core
             var voice = VoiceChatManager.EnsureInstance();
             if (m_VoiceThresholdSlider != null) m_VoiceThresholdSlider.value = voice.VoiceThreshold;
             if (m_VoiceVolumeSlider != null) m_VoiceVolumeSlider.value = voice.PlaybackVolume;
+            if (m_StoreUIController != null) m_StoreUIController.SetStoreInteractable(true);
             RefreshVoiceUI();
             if (m_MainButtonsPanel != null) m_MainButtonsPanel.SetActive(false);
             if (m_LobbyButtonsPanel != null) m_LobbyButtonsPanel.SetActive(true);
@@ -529,6 +693,8 @@ namespace Blocks.Gameplay.Core
             // Cập nhật mô hình preview 3D tương ứng trong Lobby
             if (player1Preview != null) player1Preview.SetActive(isDad);
             if (player2Preview != null) player2Preview.SetActive(!isDad);
+            SetPreviewName(m_DadNameplate, LocalDisplayName, "CHA");
+            SetPreviewName(m_ChildNameplate, LocalDisplayName, "CON");
         }
 
         private void OnCancelTutorialClicked()
@@ -567,6 +733,7 @@ namespace Blocks.Gameplay.Core
             {
                 var options = new CreateLobbyOptions {
                     IsPrivate = false,
+                    Player = LocalLobbyPlayer(),
                     Data = new Dictionary<string, DataObject> {
                         { "dadUserId", new DataObject(DataObject.VisibilityOptions.Public, AuthenticationService.Instance.PlayerId) },
                         { "childUserId", new DataObject(DataObject.VisibilityOptions.Public, "") },
@@ -635,7 +802,7 @@ namespace Blocks.Gameplay.Core
                     try { await LobbyService.Instance.RemovePlayerAsync(m_CurrentLobbyId, AuthenticationService.Instance.PlayerId); } catch { }
                 }
 
-                var lobby = await LobbyService.Instance.JoinLobbyByCodeAsync(code);
+                var lobby = await LobbyService.Instance.JoinLobbyByCodeAsync(code, new JoinLobbyByCodeOptions { Player = LocalLobbyPlayer() });
                 
                 m_CurrentLobbyId = lobby.Id;
                 m_CurrentLobbyCode = lobby.LobbyCode;
@@ -752,8 +919,7 @@ namespace Blocks.Gameplay.Core
                 m_CurrentLobbyId = null;
                 m_CurrentLobbyCode = null;
 
-                if (player2Preview != null) player2Preview.SetActive(false);
-
+                SetupPreview();
                 ShowMainButtons();
                 UISoundManager.PlayCancel();
                 ShowToast("Đã rời phòng.");
@@ -773,11 +939,19 @@ namespace Blocks.Gameplay.Core
 
         public static bool AmIDad = true; // Lưu role của bản thân để dùng lúc Spawn
 
+        private async void RefreshLobbyCatalog()
+        {
+            try { await CampaignProgress.RefreshCatalog(); }
+            catch (Exception ex) { if (this) ShowToast("Chưa tải được danh sách màn. " + ex.Message); }
+            if (this) RefreshCampaignSelection();
+        }
+
         private int SelectedLevel => m_LevelChoice == 0 ? CampaignProgress.LastLevel : m_LevelChoice;
         private int SelectedCheckpoint => m_LevelChoice == 0 ? CampaignProgress.SavedCheckpoint(SelectedLevel) : 0;
         private async void ChooseCampaign(int choice)
         {
             if (m_StartingGame || (!string.IsNullOrEmpty(m_CurrentLobbyId) && !m_IsHost)) return;
+            if (!CampaignProgress.Available(choice == 0 ? CampaignProgress.LastLevel : choice)) return;
             m_LevelChoice = choice;
             RefreshCampaignSelection();
             if (string.IsNullOrEmpty(m_CurrentLobbyId)) return;
@@ -792,10 +966,12 @@ namespace Blocks.Gameplay.Core
         private void RefreshCampaignSelection()
         {
             bool canChoose = !m_StartingGame && (string.IsNullOrEmpty(m_CurrentLobbyId) || m_IsHost);
-            foreach (var button in new[] { m_ContinueCampaign, m_LevelOne, m_LevelTwo, m_LevelThree })
-                if (button != null) button.interactable = canChoose;
+            if (m_ContinueCampaign != null) m_ContinueCampaign.interactable = canChoose && CampaignProgress.Available(CampaignProgress.LastLevel);
+            if (m_LevelOne != null) m_LevelOne.interactable = canChoose && CampaignProgress.Available(1);
+            if (m_LevelTwo != null) m_LevelTwo.interactable = canChoose && CampaignProgress.Available(2);
+            if (m_LevelThree != null) m_LevelThree.interactable = canChoose && CampaignProgress.Available(3);
             if (m_LevelSelectionLabel != null && canChoose)
-                m_LevelSelectionLabel.text = (m_LevelChoice == 0 ? "Tiếp tục: " : "Chơi từ đầu: ") + CampaignProgress.Description(SelectedLevel, SelectedCheckpoint);
+                m_LevelSelectionLabel.text = !CampaignProgress.Available(SelectedLevel) ? "Màn đã chọn chưa khả dụng." : (m_LevelChoice == 0 ? "Tiếp tục: " : "Chơi từ đầu: ") + CampaignProgress.Description(SelectedLevel, SelectedCheckpoint);
         }
         private void ReadCampaignSelection(Lobby lobby)
         {
@@ -810,6 +986,7 @@ namespace Blocks.Gameplay.Core
         {
             if (string.IsNullOrEmpty(m_CurrentLobbyId) || !m_IsHost || m_StartingGame) return;
             m_StartingGame = true;
+            if (m_StoreUIController != null) m_StoreUIController.SetStoreInteractable(false);
             RefreshCampaignSelection();
             UISoundManager.PlayConfirm();
             if (m_PlayButton != null) m_PlayButton.interactable = false;
@@ -826,7 +1003,10 @@ namespace Blocks.Gameplay.Core
                 if (string.IsNullOrEmpty(dadId)) dadId = lobby.HostId;
                 AmIDad = (AuthenticationService.Instance.PlayerId == dadId);
 
+                await CampaignProgress.RefreshCatalog();
                 int level = SelectedLevel, checkpoint = SelectedCheckpoint;
+                if (!CampaignProgress.Available(level))
+                    throw new InvalidOperationException("Màn đã được tắt. Vui lòng chọn màn khác.");
                 var data = CampaignLobbyData();
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "InGame");
                 var options = new UpdateLobbyOptions { Data = data };
@@ -849,7 +1029,7 @@ namespace Blocks.Gameplay.Core
             }
             catch (System.Exception ex)
             {
-                ShowToast("Bắt đầu game thất bại!");
+                ShowToast("Bắt đầu game thất bại: " + ex.Message);
                 Debug.LogError($"[Lobby3D] Play error: {ex}");
                 if (m_PlayButton != null) m_PlayButton.interactable = true;
                 if (m_SwapRoleButton != null) m_SwapRoleButton.interactable = true;
@@ -1127,6 +1307,10 @@ namespace Blocks.Gameplay.Core
 
         private ApiClient.LobbyResponseData MapToFakeResponse(Lobby lobby)
         {
+            m_LobbyDisplayNames.Clear();
+            foreach (var player in lobby.Players)
+                if (player.Data != null && player.Data.TryGetValue("displayName", out var displayName))
+                    m_LobbyDisplayNames[player.Id] = displayName.Value;
             var p2Id = lobby.Players.Count > 1 ? lobby.Players[1].Id : null;
             
             string dadId = lobby.Data.ContainsKey("dadUserId") ? lobby.Data["dadUserId"].Value : "";
@@ -1157,6 +1341,9 @@ namespace Blocks.Gameplay.Core
 
         private void UpdateLobbyUI(ApiClient.LobbyResponseData lobby)
         {
+            EnsurePreviewNameplates();
+            SetPreviewName(m_DadNameplate, ResolveLobbyDisplayName(lobby.dadUserId), "CHA");
+            SetPreviewName(m_ChildNameplate, ResolveLobbyDisplayName(lobby.childUserId), "CON");
             // Room code
             if (m_RoomCodeLabel != null)
                 m_RoomCodeLabel.text = lobby.lobbyCode ?? "------";
@@ -1166,7 +1353,8 @@ namespace Blocks.Gameplay.Core
             if (m_RemoteProfileCard != null) m_RemoteProfileCard.SetActive(hasPlayer2);
             if (hasPlayer2 && m_RemotePlayerLabel != null)
             {
-                string self = AuthenticationService.Instance.IsSignedIn ? AuthenticationService.Instance.PlayerId : null;
+                string self = UnityServices.State == ServicesInitializationState.Initialized && AuthenticationService.Instance.IsSignedIn
+                    ? AuthenticationService.Instance.PlayerId : null;
                 string remoteId = lobby.player1Id == self ? lobby.player2Id : lobby.player1Id;
                 m_RemotePlayerLabel.text = "Người chơi " + (string.IsNullOrEmpty(remoteId) ? "2" : remoteId.Substring(0, Mathf.Min(6, remoteId.Length)));
             }
@@ -1187,7 +1375,8 @@ namespace Blocks.Gameplay.Core
             // Role display
             if (m_PlayerRoleLabel != null)
             {
-                string myId = AuthenticationService.Instance.IsSignedIn ? AuthenticationService.Instance.PlayerId : null;
+                string myId = UnityServices.State == ServicesInitializationState.Initialized && AuthenticationService.Instance.IsSignedIn
+                    ? AuthenticationService.Instance.PlayerId : null;
                 if (!string.IsNullOrEmpty(myId))
                 {
                     if (myId == lobby.dadUserId)
@@ -1222,7 +1411,7 @@ namespace Blocks.Gameplay.Core
             RefreshCampaignSelection();
             if (m_PlayButton != null)
             {
-                m_PlayButton.interactable = canPlay;
+                m_PlayButton.interactable = canPlay && CampaignProgress.Available(SelectedLevel);
                 if (canPlay)
                 {
                     SetButtonColor(m_PlayButton, new Color(0.90f, 0.66f, 0.16f)); // Vàng hoàng kim

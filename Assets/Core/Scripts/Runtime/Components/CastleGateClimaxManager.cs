@@ -24,6 +24,7 @@ namespace Blocks.Gameplay.Core
         private Coroutine cinematic;
         private bool transitioning;
         private string transitionError;
+        private bool showVictoryMenu;
         public GateClimaxPhase ClimaxPhase => (GateClimaxPhase)Phase;
         public override bool Solved => ClimaxPhase == GateClimaxPhase.Victory;
         protected override int SolvedPhase => (int)GateClimaxPhase.Victory;
@@ -65,7 +66,7 @@ namespace Blocks.Gameplay.Core
                     if (child != null && drain != null)
                     {
                         var pos = drain.transform.InverseTransformPoint(child.transform.position);
-                        if (Mathf.Abs(pos.x) < 1f && pos.z < -3 && pos.z > -7) enteredDrain.Value = true;
+                        if (Mathf.Abs(pos.x) < 1.35f && pos.z < -1.5f && pos.z > -8.5f) enteredDrain.Value = true;
                     }
                     break;
                 case GateClimaxPhase.Opening:
@@ -125,10 +126,26 @@ namespace Blocks.Gameplay.Core
             if (Solved)
             {
                 Impact(bossImpactClip,1.1f);
-                PlayerPrefs.SetInt("HMH.Level1.Completed",1);
-                PlayerPrefs.SetInt("HMH.Level1.Checkpoint",checkpointAfter);
-                PlayerPrefs.Save();
-                Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+                if (CastleCourtyardQuestManager.Instance != null)
+                {
+                    CastleCourtyardQuestManager.Instance.StartQuest();
+                }
+                else
+                {
+                    OnCourtyardQuestVictory();
+                }
+            }
+        }
+
+        public void OnCourtyardQuestVictory()
+        {
+            showVictoryMenu = true;
+            PlayerPrefs.SetInt("HMH.Level1.Completed",1);
+            PlayerPrefs.SetInt("HMH.Level1.Checkpoint",checkpointAfter);
+            PlayerPrefs.Save();
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+            if (boss != null && boss.Players != null)
+            {
                 foreach(var player in boss.Players)
                     if(player != null && player.IsOwner) { player.CoreInput.enabled=false; player.SetMovementInputEnabled(false); }
             }
@@ -202,22 +219,30 @@ namespace Blocks.Gameplay.Core
             if(cinematic != null)StopCoroutine(cinematic);cinematic=null;
         }
 
-        public void ContinueToNextLevel()
+        public async void ContinueToNextLevel()
         {
-            if(!Solved || transitioning || !IsServer) return;
+            if(!showVictoryMenu || transitioning || !IsServer) return;
+            transitioning = true;
+            try { await CampaignProgress.RefreshCatalog(); }
+            catch (System.Exception ex) { transitioning = false; transitionError = ex.Message; return; }
+            if (!this || !IsSpawned || !IsServer) return;
+            int next = CampaignProgress.NextAvailable(1);
+            transitioning = false;
+            if (next == 0) { transitionError = "Đã hoàn thành các màn đang mở."; return; }
+            nextLevelScene = CampaignProgress.Scene(next);
             if(!Application.CanStreamedLevelBeLoaded(nextLevelScene)) { transitionError="Không tìm thấy màn tiếp theo trong Build Settings.";return; }
             transitioning=true;
-            PrepareNextLevelRpc();
+            PrepareNextLevelRpc(nextLevelScene);
             var status=NetworkManager.SceneManager.LoadScene(nextLevelScene,LoadSceneMode.Single);
             if(status!=SceneEventProgressStatus.Started){transitioning=false;transitionError="Chưa thể chuyển màn: "+status;}
         }
 
         [Rpc(SendTo.Everyone)]
-        private void PrepareNextLevelRpc()
+        private void PrepareNextLevelRpc(string destination)
         {
-            CampaignProgress.Select(CampaignProgress.Level(nextLevelScene), 0);
+            CampaignProgress.Select(CampaignProgress.Level(destination), 0);
             var transition=NetworkManager.gameObject.AddComponent<LevelOneSceneTransition>();
-            transition.Begin(NetworkManager,nextLevelScene);
+            transition.Begin(NetworkManager,destination);
         }
 
         protected override string Hint(CorePlayerManager player)
@@ -234,16 +259,16 @@ namespace Blocks.Gameplay.Core
 
         protected override void OnGUI()
         {
-            if(!Solved){base.OnGUI();return;}
+            if(!showVictoryMenu){base.OnGUI();return;}
             if(!IsSpawned)return;
             Cursor.lockState=CursorLockMode.None;Cursor.visible=true;
             var rect=new Rect(Screen.width/2f-310,Screen.height/2f-120,620,240);
             var style=new GUIStyle(GUI.skin.box){fontSize=22,alignment=TextAnchor.UpperCenter,wordWrap=true};
-            GUI.Box(rect,"MÀN 1 HOÀN THÀNH\nNẮM TAY BƯỚC VÀO LÂU ĐÀI",style);
+            GUI.Box(rect,"MÀN 1 HOÀN THÀNH\nNẮM TAY BƯỚC RA KHỎI LÂU ĐÀI",style);
             if(GUI.Button(new Rect(rect.x+40,rect.y+120,250,45),"Quay về Lobby"))
                 InGameEscapeMenuManager.EnsureInstanceInScene().ReturnToLobby();
             GUI.enabled=IsServer&&!transitioning;
-            if(GUI.Button(new Rect(rect.x+330,rect.y+120,250,45),"Tiếp tục Màn 2"))ContinueToNextLevel();
+            if(GUI.Button(new Rect(rect.x+330,rect.y+120,250,45),"Tiếp tục chiến dịch"))ContinueToNextLevel();
             GUI.enabled=true;
             GUI.Label(new Rect(rect.x+40,rect.y+185,540,40),transitionError??(IsServer?"Checkpoint đã lưu.":"Chờ chủ phòng chọn tiếp tục Màn 2."));
         }

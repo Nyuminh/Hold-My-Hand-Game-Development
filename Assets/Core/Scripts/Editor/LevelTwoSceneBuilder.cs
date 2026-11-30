@@ -5,6 +5,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Unity.Netcode;
+using Unity.Netcode.Components;
 
 namespace Blocks.Gameplay.Core.LevelTwoAuthoring
 {
@@ -182,6 +183,7 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
                 if (Find("04_RapidsWhirlpools_Stage3").Find(coreName) == null)
                     Box(coreName, Find("04_RapidsWhirlpools_Stage3"), new Vector3(vortex.position.x, 0.9f, vortex.position.z), new Vector3(1.2f, 1.8f, 1.2f), stone).AddComponent<RiverRockHazard>();
             }
+            DressRapidsRocks(Find("04_RapidsWhirlpools_Stage3"));
             Dock("Start_DockLanding", new Vector3(96, 0.5f, 31), new Vector3(94, 1.15f, 30), new Vector3(94, 1.15f, 32));
             Dock("Sluice_DockLanding", new Vector3(106, 0.5f, 70), new Vector3(108, 1.15f, 70), new Vector3(109.5f, 1.15f, 71));
             Save();
@@ -193,51 +195,134 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
             FindMap();
             var wood = AssetDatabase.LoadAssetAtPath<Material>("Assets/Core/Materials/LVL2_Wood.mat");
             var gold = AssetDatabase.LoadAssetAtPath<Material>("Assets/Core/Materials/LVL2_Gold.mat");
+            var stone = AssetDatabase.LoadAssetAtPath<Material>("Assets/Core/Materials/LVL2_Stone.mat");
+            var beamMaterial = LighthouseBeamMaterial();
             var stage4 = Find("05_MistyMarsh_Stage4");
+            // Remove every remnant of the superseded lily-pad/throw puzzle. This is
+            // repeatable, so rewiring an older scene cannot leave duplicate props.
+            var legacyNames = new HashSet<string>
+            {
+                "GiantLilyPad_1", "GiantLilyPad_2", "LuminaCrystal_Gem", "ThrowPad", "ThrowPlatform"
+            };
+            foreach (var legacy in Root.GetComponentsInChildren<Transform>(true)
+                         .Where(t => legacyNames.Contains(t.name)).ToArray())
+                Object.DestroyImmediate(legacy.gameObject);
             var beacons = new MarshBeaconTrigger[2];
+            var beams = new LighthouseLightBeam[2];
+            var items = new CoopCarryableItem[2];
+            var sockets = new Transform[2];
             for (int i = 0; i < 2; i++)
             {
                 string side = i == 0 ? "West" : "East";
-                float x = i == 0 ? 90 : 110, z = i == 0 ? 175 : 190;
+                Vector3 consolePosition = i == 0
+                    ? new Vector3(84.6f, 1.3f, 175.8f)
+                    : new Vector3(115.4f, 1.3f, 189.2f);
+                Vector3 forward = i == 0 ? Vector3.right : Vector3.left;
                 string rootName = side + "_BeaconGameplay";
                 var root = stage4.Find(rootName) ?? Marker(rootName, stage4, Vector3.zero);
                 var beacon = Ensure<MarshBeaconTrigger>(root.gameObject); beacons[i] = beacon;
-                // Launch from an adjacent dock onto a raised lily; the crystal can only be
-                // collected after the real BoostThrow launch and a grounded landing.
-                Vector3 pad = new Vector3(i == 0 ? 97 : 103, 1.15f, z);
-                if (root.Find("ThrowPlatform") == null) Box("ThrowPlatform", root, pad - Vector3.up * 0.2f, new Vector3(3.5f, 0.3f, 4), wood);
-                beacon.throwPad = root.Find("ThrowPad") ?? Marker("ThrowPad", root, pad);
-                var lily = Find("GiantLilyPad_" + (i + 1)); lily.position = new Vector3(x, 2.4f, z);
-                lily.localScale = new Vector3(4, 0.2f, 4);
-                // Unity's primitive Cylinder uses a CapsuleCollider: flattening its Y scale
-                // leaves a large rounded collision dome. Static pads need their actual mesh.
-                foreach (var surface in new[] { lily, Find(side + "Beacon_Island") })
-                {
-                    if (surface.TryGetComponent<CapsuleCollider>(out var capsule)) Object.DestroyImmediate(capsule);
-                    Ensure<MeshCollider>(surface.gameObject).sharedMesh = surface.GetComponent<MeshFilter>().sharedMesh;
-                }
-                beacon.landing = root.Find("Landing") ?? Marker("Landing", root, new Vector3(x, 2.65f, z));
-                GameObject crystal;
-                if (i == 0) crystal = Find("LuminaCrystal_Gem").gameObject;
-                else crystal = root.Find("LuminaCrystal_East") != null ? root.Find("LuminaCrystal_East").gameObject : Box("LuminaCrystal_East", root, new Vector3(x, 3.4f, z), new Vector3(0.5f, 0.6f, 0.5f), gold);
-                crystal.transform.position = new Vector3(x, 3.4f, z); crystal.GetComponent<Collider>().enabled = false; beacon.crystal = crystal;
-                beacon.flame = Find(side + "Beacon_Flame").gameObject; beacon.flame.GetComponent<Collider>().enabled = false;
+                Ensure<NetworkObject>(root.gameObject);
+
+                var existingPedestal = root.Find(side + "_BeaconPedestal") ?? root.Find(side + "_BeaconConsole");
+                var consoleObject = existingPedestal != null
+                    ? existingPedestal.gameObject
+                    : Box(side + "_BeaconPedestal", root, consolePosition, new Vector3(1.5f, 0.8f, 1.2f), stone);
+                consoleObject.name = side + "_BeaconPedestal";
+                consoleObject.transform.position = consolePosition;
+                consoleObject.transform.localScale = new Vector3(1.5f, 0.8f, 1.2f);
+                consoleObject.GetComponent<Renderer>().sharedMaterial = stone;
+                beacon.pedestal = consoleObject.transform;
+
+                Vector3 socketPosition = new Vector3(consolePosition.x, 1.7f, consolePosition.z);
+                var socketObject = root.Find(side + "_ItemSocket") != null
+                    ? root.Find(side + "_ItemSocket").gameObject
+                    : Cylinder(side + "_ItemSocket", root, socketPosition, new Vector3(0.65f, 0.16f, 0.65f), gold);
+                socketObject.transform.position = socketPosition;
+                beacon.itemSocket = socketObject.transform; sockets[i] = socketObject.transform;
+
+                Vector3 wheelPosition = new Vector3(consolePosition.x, 1.6f, consolePosition.z) + forward * 0.6f;
+                var wheelObject = root.Find(side + "_TurnWheel") != null
+                    ? root.Find(side + "_TurnWheel").gameObject
+                    : Cylinder(side + "_TurnWheel", root, wheelPosition, new Vector3(0.75f, 0.12f, 0.75f), wood);
+                wheelObject.transform.position = wheelPosition;
+                wheelObject.transform.rotation = Quaternion.FromToRotation(Vector3.up, forward);
+
+                var tower = Find(side + "Beacon_Tower");
+                var lamp = tower.GetComponentInChildren<Light>(true);
+                if (lamp == null) throw new System.InvalidOperationException(side + " beacon tower has no top lantern Light.");
+                Vector3 topLanternPosition = i == 0
+                    ? new Vector3(82.99f, 7.56f, 174.99f)
+                    : new Vector3(117.01f, 7.56f, 190.01f);
+                var pivot = lamp.transform.Find(side + "_BeamEmitter") ?? root.Find(side + "_BeamEmitter");
+                if (pivot == null) pivot = Marker(side + "_BeamEmitter", lamp.transform, topLanternPosition);
+                pivot.SetParent(lamp.transform, true);
+                pivot.position = topLanternPosition;
+                var wheel = Ensure<LighthouseTurnWheel>(root.gameObject);
+                wheel.interactionPoint = wheelObject.transform; wheel.lanternHead = pivot;
+                wheel.minimumAngle = i == 0 ? -30 : -45; wheel.maximumAngle = i == 0 ? 30 : 45;
+                beacon.turnWheel = wheel;
+
+                var line = Ensure<LineRenderer>(root.gameObject);
+                line.sharedMaterial = beamMaterial;
+                line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var beam = Ensure<LighthouseLightBeam>(root.gameObject); beams[i] = beam;
+                beam.beamKind = i == 0 ? LighthouseLightBeam.BeamKind.Primary : LighthouseLightBeam.BeamKind.Refracted;
+                beam.emitter = pivot; beam.sourceBeacon = beacon; beacon.beam = beam;
+
+                beacon.flame = lamp.gameObject;
                 beacon.beaconLight = Ensure<Light>(beacon.flame); beacon.beaconLight.type = LightType.Point;
                 beacon.beaconLight.color = new Color(1, 0.85f, 0.4f); beacon.beaconLight.range = 35; beacon.beaconLight.intensity = 6;
                 beacon.flame.SetActive(false);
-                Feedback(root.gameObject, "Assets/Core/Audio/LVL2_Chime.wav", Color.yellow, beacon.landing.position);
-                Dock(side + "_MarshDock", pad - Vector3.up * 0.6f, pad + Vector3.back * 0.7f, pad + Vector3.forward * 0.7f);
-                // Return steps prevent the Child being stranded after collecting a crystal.
-                for (int j = 1; j <= 3; j++)
-                {
-                    string name = side + "_ReturnStep_" + j;
-                    if (root.Find(name) == null)
-                    {
-                        var point = Vector3.Lerp(new Vector3(x, 2.4f, z + 3), new Vector3(pad.x, 0.95f, z + 3), j / 3f);
-                        Box(name, root, point, new Vector3(2.4f, 0.25f, 2), wood);
-                    }
-                }
+                beacon.crystal = null;
+                Feedback(root.gameObject, "Assets/Core/Audio/LVL2_Chime.wav", Color.yellow, socketPosition);
+
+                Vector3 rampPosition = new Vector3(i == 0 ? 88f : 112f, 0.95f, consolePosition.z);
+                var rampObject = root.Find(side + "_WoodenRamp") != null
+                    ? root.Find(side + "_WoodenRamp").gameObject
+                    : Box(side + "_WoodenRamp", root, rampPosition, new Vector3(5f, 0.25f, 1.8f), wood);
+                rampObject.transform.position = rampPosition;
+                rampObject.transform.localScale = new Vector3(5f, 0.25f, 1.8f);
+                rampObject.transform.rotation = Quaternion.Euler(0, 0, i == 0 ? -8f : 8f);
+                rampObject.GetComponent<Renderer>().sharedMaterial = wood;
             }
+            beacons[0].pairedBeacon = beacons[1];
+            beacons[1].pairedBeacon = beacons[0];
+
+            var crankObject = stage4.Find("IgnitionCrank") != null ? stage4.Find("IgnitionCrank").gameObject :
+                Cylinder("IgnitionCrank", stage4, new Vector3(95, 2.5f, 170), new Vector3(0.22f, 0.65f, 0.22f), gold);
+            Ensure<NetworkObject>(crankObject); Ensure<NetworkTransform>(crankObject);
+            items[0] = Ensure<CoopCarryableItem>(crankObject); items[0].itemType = CoopCarryableItem.ItemType.IgnitionCrank;
+            items[0].socketOwner = beacons[0]; beacons[0].requiredItem = items[0];
+
+            var logRoot = stage4.Find("East_FallenLogPuzzle") ?? Marker("East_FallenLogPuzzle", stage4, Vector3.zero);
+            Ensure<NetworkObject>(logRoot.gameObject);
+            var trunk = logRoot.Find("FallenLog") != null ? logRoot.Find("FallenLog").gameObject :
+                Cylinder("FallenLog", logRoot, new Vector3(115, 2.2f, 192), new Vector3(0.65f, 3.6f, 0.65f), wood);
+            trunk.transform.rotation = Quaternion.Euler(90, 0, 0);
+            var grip = logRoot.Find("DadGrip") ?? Marker("DadGrip", logRoot, new Vector3(115, 1.2f, 189));
+            var crawlObject = Trigger("East_LogCrawlVolume", logRoot, new Vector3(115, 1.15f, 192), new Vector3(1.2f, 0.75f, 4.8f));
+            var crawl = Ensure<CoopCrawlVolume>(crawlObject); crawlObject.SetActive(false);
+            var log = Ensure<LighthouseFallenLog>(logRoot.gameObject); log.trunk = trunk.transform; log.dadGrip = grip; log.crawl = crawl;
+            if (stage4.Find("Pfb_AncientChest") == null)
+                Box("Pfb_AncientChest", stage4, new Vector3(115, 1.25f, 194.5f), new Vector3(1.8f, 0.8f, 1.2f), wood);
+            var prismObject = stage4.Find("AncientPrism") != null ? stage4.Find("AncientPrism").gameObject :
+                Cylinder("AncientPrism", stage4, new Vector3(115, 1.9f, 194.5f), new Vector3(0.3f, 0.55f, 0.3f), gold);
+            Ensure<NetworkObject>(prismObject); Ensure<NetworkTransform>(prismObject);
+            items[1] = Ensure<CoopCarryableItem>(prismObject); items[1].itemType = CoopCarryableItem.ItemType.RefractionPrism;
+            items[1].socketOwner = beacons[1]; beacons[1].requiredItem = items[1];
+
+            var oldGroundReceiver = sockets[1].GetComponent<LighthousePrismSocket>();
+            if (oldGroundReceiver != null) Object.DestroyImmediate(oldGroundReceiver);
+            Vector3 eastLanternPosition = beams[1].emitter.position;
+            var receiverObject = beacons[1].transform.Find("East_LanternPrismReceiver") != null
+                ? beacons[1].transform.Find("East_LanternPrismReceiver").gameObject
+                : Cylinder("East_LanternPrismReceiver", beacons[1].transform, eastLanternPosition,
+                    new Vector3(0.8f, 0.2f, 0.8f), gold);
+            receiverObject.transform.position = eastLanternPosition;
+            receiverObject.transform.localScale = new Vector3(0.8f, 0.2f, 0.8f);
+            var prismSocket = Ensure<LighthousePrismSocket>(receiverObject); prismSocket.beacon = beacons[1];
+            beams[0].prismSocket = prismSocket; beams[1].prismSocket = prismSocket;
+            beams[0].emitter.LookAt(prismSocket.transform.position);
             var stage5 = Find("06_WatermillHaven_Stage5");
             var controller = stage5.Find("WatermillController") ?? Marker("WatermillController", stage5, new Vector3(100, 0.5f, 225));
             var mill = Ensure<GiantWatermillObstacle>(controller.gameObject);
@@ -260,6 +345,21 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
                 Ensure<RiverRockHazard>(boom);
             }
             mill.safetyBoom = controller.Find("Watermill_SafetyBoom");
+            var oldSensorCollider = controller.GetComponent<BoxCollider>();
+            if (oldSensorCollider != null) Object.DestroyImmediate(oldSensorCollider);
+            var sensorCollider = Ensure<SphereCollider>(controller.gameObject);
+            sensorCollider.center = new Vector3(0, 4.5f, -5f);
+            sensorCollider.radius = LuminaMillSensor.SensorRadius;
+            sensorCollider.isTrigger = true;
+            var lens = controller.Find("LuminaMillSensor_Lens") != null ? controller.Find("LuminaMillSensor_Lens").gameObject :
+                Cylinder("LuminaMillSensor_Lens", controller, new Vector3(0, 4.5f, -5f), new Vector3(0.8f, 0.2f, 0.8f), gold);
+            lens.transform.localRotation = Quaternion.Euler(90, 0, 0);
+            var sensor = Ensure<LuminaMillSensor>(controller.gameObject);
+            sensor.requiredHitSeconds = 0.3f;
+            sensor.lensRenderer = lens.GetComponent<Renderer>(); sensor.west = beacons[0]; sensor.east = beacons[1];
+            sensor.chime = Ensure<AudioSource>(lens); sensor.chime.clip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Core/Audio/LVL2_Chime.wav");
+            sensor.chime.playOnAwake = false; sensor.chime.spatialBlend = 1;
+            beams[1].millSensor = sensor; beams[1].emitter.LookAt(lens.transform.position);
             var climax = Ensure<LevelTwoClimaxManager>(Find("LevelTwo_VictoryTrigger").gameObject);
             Ensure<CampaignCheckpointController>(mill.boat.gameObject).level = 2;
             climax.boat = mill.boat; climax.watermill = mill; climax.west = beacons[0]; climax.east = beacons[1];
@@ -282,6 +382,15 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
                 if (profile != null) EditorUtility.SetDirty(profile);
             }
             Save();
+        }
+
+        // Batch-mode entry point used by CI and task validation to guarantee the
+        // authored lighthouse objects are serialized into PlayScene2.unity.
+        public static void BakeStageThree()
+        {
+            var scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            SceneManager.SetActiveScene(scene);
+            WireStageThree();
         }
 
         public static Vector3 Surface(float x, float z)
@@ -320,6 +429,179 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
             return obj;
         }
 
+        public static void DressRapidsRocks(Transform stage)
+        {
+            for (int i = 1; i <= 2; i++)
+            {
+                var prefix = "Whirlpool_" + i + "_";
+                Dress(stage.Find(prefix + "Rock1"), i == 1 ? 10 : 9, i * 90);
+                Dress(stage.Find(prefix + "Rock2"), i == 1 ? 9 : 10, i * 180);
+                Dress(stage.Find(prefix + "CoreRock"), 2, i * 180);
+            }
+            Dress(stage.Find("Canyon_Cliff_Left"), 11, 90, 9);
+            Dress(stage.Find("Canyon_Cliff_Right"), 11, 270, 9);
+        }
+
+        static void Dress(Transform obstacle, int rock, int yaw, int count = 1)
+        {
+            // Core rocks are created when the gameplay pass wires the whirlpools.
+            if (!obstacle || obstacle.Find("Rock Visuals")) return;
+            var cover = new GameObject("Rock Visuals").transform;
+            cover.SetParent(obstacle, false);
+            var target = obstacle.GetComponent<BoxCollider>().bounds;
+            float pitch = target.size.z / count;
+            for (int i = 0; i < count; i++)
+            {
+                int model = count > 1 && i % 3 == 1 ? 4 : rock;
+                var path = "Assets/Map Material/FlipGameDev/Terrain&GrassPack/Prefabs/Rocks/Rock_" + model + ".prefab";
+                var fit = new GameObject("Rock " + (i + 1)).transform;
+                fit.SetParent(cover, false);
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path), fit);
+                instance.transform.localRotation = Quaternion.Euler(0, yaw + 180 * (i % 2), 0) * instance.transform.localRotation;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(instance.transform);
+                foreach (var collider in instance.GetComponentsInChildren<Collider>(true))
+                {
+                    collider.enabled = false;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(collider);
+                }
+                var renderers = instance.GetComponentsInChildren<MeshRenderer>();
+                Bounds BoundsOfRock()
+                {
+                    var bounds = renderers[0].bounds;
+                    foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
+                    return bounds;
+                }
+                var size = BoundsOfRock().size;
+                // Interlock neighbouring cliff rocks while keeping the two ends on the original bank.
+                float overlap = count == 1 ? 0 : pitch * .16f;
+                float start = target.min.z + pitch * i - (i > 0 ? overlap : 0);
+                float end = target.min.z + pitch * (i + 1) + (i + 1 < count ? overlap : 0);
+                float height = target.size.y * (count > 1 && i % 3 == 1 ? .88f : 1f);
+                fit.localScale = new Vector3(target.size.x / size.x, height / size.y, (end - start) / size.z);
+                fit.position += new Vector3(target.center.x, target.min.y + height * .5f, (start + end) * .5f) - BoundsOfRock().center;
+            }
+            Object.DestroyImmediate(obstacle.GetComponent<MeshRenderer>());
+            Object.DestroyImmediate(obstacle.GetComponent<MeshFilter>());
+        }
+
+        public static GameObject PlaceLighthouse(Transform stage, string side, Renderer island)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Core/Prefabs/Environment/Lighthouse.prefab");
+            var tower = (GameObject)PrefabUtility.InstantiatePrefab(prefab, stage);
+            tower.name = side + "Beacon_Tower";
+            tower.transform.localRotation = Quaternion.Euler(0, side == "West" ? 0 : 180, 0);
+            var meshes = tower.GetComponentsInChildren<MeshRenderer>(true);
+            var body = meshes.Single(r => r.name == "Boole_1");
+            float bottom = meshes.Min(r => r.bounds.min.y);
+            float height = meshes.Max(r => r.bounds.max.y) - bottom;
+            tower.transform.localScale *= 6.8f / height;
+            var centre = body.bounds.center;
+            var bank = island.bounds;
+            tower.transform.position += new Vector3(bank.center.x - centre.x,
+                bank.max.y - meshes.Min(r => r.bounds.min.y), bank.center.z - centre.z);
+            var lamp = tower.GetComponentInChildren<Light>(true).gameObject;
+            lamp.SetActive(false);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(lamp);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(tower.transform);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(tower);
+            return tower;
+        }
+
+        public static void DressSluicePassage(SluiceGateObstacle sluice)
+        {
+            Dress(sluice.crawlDoor, 2, 40);
+            sluice.winch.gameObject.SetActive(false);
+            var stone = GateMasonry();
+            var stage = sluice.transform;
+            var facade = stage.Find("Castle Gatehouse");
+            if (facade)
+                foreach (var r in facade.GetComponentsInChildren<MeshRenderer>())
+                    if (r.name == "Bank Masonry" || r.transform.parent.name == "Front_Gatehouse_Stone")
+                        r.sharedMaterial = stone;
+            var grid = sluice.gate.Find("Front_Harrow_Portcullis");
+            if (grid) grid.GetComponentInChildren<MeshRenderer>().sharedMaterial =
+                AssetDatabase.LoadAssetAtPath<Material>("Assets/Core/Materials/LVL2_Iron.mat");
+        }
+
+        static Material GateMasonry()
+        {
+            var stone = Material("GateMasonry", Color.white, 0, .18f);
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Models/ForestMap/Textures/cobblestone/cobblestone_diff.jpg");
+            stone.SetTexture("_BaseMap", texture);
+            stone.SetTextureScale("_BaseMap", new Vector2(8, 4));
+            // Keep the shaded river-facing wall legible even before the scene lighting starts.
+            stone.EnableKeyword("_EMISSION");
+            stone.SetTexture("_EmissionMap", texture);
+            stone.SetColor("_EmissionColor", new Color(.17f, .17f, .17f));
+            EditorUtility.SetDirty(stone);
+            return stone;
+        }
+
+        public static void DressSluiceGate(Transform stage)
+        {
+            if (stage.Find("Castle Gatehouse")) return;
+            const string path = "Assets/Castle_Fortress_v2.fbx";
+            // Prefer the material overrides on the castle in this map.
+            var castle = stage.gameObject.scene.GetRootGameObjects()
+                .SelectMany(root => root.GetComponentsInChildren<Transform>(true))
+                .FirstOrDefault(t => t.name == "Castle_Fortress_v2");
+            if (!castle) castle = AssetDatabase.LoadAssetAtPath<GameObject>(path).transform;
+            var gate = stage.Find("SluiceGate_IronPortcullis");
+            var barrier = gate.GetComponent<BoxCollider>().bounds;
+            var centre = barrier.center;
+            var facade = Marker("Castle Gatehouse", stage, centre);
+            var stone = GateMasonry();
+
+            // The fortress opening is about one third of the full facade. Raise its
+            // sill above the crawl roof and carry the flanks down to the river banks.
+            float baseY = stage.Find("Crawl_Roof") is Transform roof
+                ? roof.GetComponent<BoxCollider>().bounds.max.y : 2.73f;
+            float width = barrier.size.x * 3.45f;
+            Fit("Front_Gatehouse_Stone", facade, new Vector3(centre.x, baseY + 5.5f, centre.z), new Vector3(width, 11, 4));
+            Fit("Front_Harrow_Portcullis", gate, centre, barrier.size);
+            float crawlX = stage.Find("Sluice_RightTower").position.x;
+            Foundation(centre.x - width / 2, barrier.min.x);
+            Foundation(barrier.max.x, crawlX - .95f);
+            Foundation(crawlX + .95f, centre.x + width / 2);
+            foreach (var side in new[] { "Left", "Right" })
+            {
+                string torch = "Torch_Gate_Front_" + side;
+                var pos = new Vector3(centre.x + (side == "Left" ? -1 : 1) * (barrier.extents.x + 1.4f), baseY + 4, centre.z - 2.15f);
+                Fit(torch, facade, pos, new Vector3(.48f, 1.3f, .6f));
+                Fit(torch + "_Flame", facade, pos + new Vector3(0, .12f, -.15f), new Vector3(.4f, .7f, .4f));
+            }
+            foreach (var name in new[] { "Sluice_LeftTower", "Sluice_RightTower", "Sluice_ArchBeam", "SluiceGate_IronPortcullis" })
+                stage.Find(name).GetComponent<MeshRenderer>().enabled = false;
+
+            void Foundation(float left, float right)
+            {
+                var obj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                obj.name = "Bank Masonry";
+                obj.transform.SetParent(facade, false);
+                obj.transform.position = new Vector3((left + right) / 2, baseY / 2, centre.z);
+                obj.transform.localScale = new Vector3(right - left, baseY, 4);
+                obj.GetComponent<MeshRenderer>().sharedMaterial = stone;
+                Object.DestroyImmediate(obj.GetComponent<BoxCollider>());
+            }
+            void Fit(string part, Transform parent, Vector3 position, Vector3 size)
+            {
+                var source = castle.Find(part);
+                var fit = new GameObject(part).transform;
+                fit.SetParent(stage, false);
+                var model = new GameObject(source.GetComponent<MeshFilter>().sharedMesh.name);
+                model.transform.SetParent(fit, false);
+                model.transform.localRotation = Quaternion.Euler(0, 180, 0) * Quaternion.Inverse(castle.rotation) * source.rotation;
+                model.AddComponent<MeshFilter>().sharedMesh = source.GetComponent<MeshFilter>().sharedMesh;
+                var renderer = model.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = source.GetComponent<MeshRenderer>().sharedMaterials;
+                if (part == "Front_Gatehouse_Stone") renderer.sharedMaterial = stone;
+                var measured = renderer.bounds.size;
+                fit.localScale = new Vector3(size.x / measured.x, size.y / measured.y, size.z / measured.z);
+                fit.position += position - renderer.bounds.center;
+                fit.SetParent(parent, true);
+            }
+        }
+
         public static Material Material(string name, Color color, float metallic = 0f, float smoothness = 0.4f)
         {
             const string folder = "Assets/Core/Materials";
@@ -337,6 +619,28 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
             if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
             if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
             return mat;
+        }
+
+        public static Material LighthouseBeamMaterial()
+        {
+            const string path = "Assets/Core/Materials/LVL2_LighthouseBeam.mat";
+            var shader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader == null) shader = Shader.Find("Unlit/Color");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(shader);
+                AssetDatabase.CreateAsset(material, path);
+            }
+            else if (material.shader != shader) material.shader = shader;
+
+            // HDR gold (3x intensity) keeps the beam readable against sky, water and fog.
+            Color hdrGold = new Color(1f, 0.82f, 0.24f, 1f) * 3f;
+            hdrGold.a = 1f;
+            if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", hdrGold);
+            if (material.HasProperty("_Color")) material.SetColor("_Color", hdrGold);
+            EditorUtility.SetDirty(material);
+            return material;
         }
 
         [MenuItem("Hold My Hand/Level 2/Build Complete River Map")]
@@ -453,6 +757,7 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
             Box("Sluice_ArchBeam", stage2, new Vector3(100.5f, 7.6f, 74.0f), new Vector3(17.5f, 1.2f, 3.0f), stoneMat);
             // Movable Iron Portcullis Gate
             var gateBarrier = Box("SluiceGate_IronPortcullis", stage2, new Vector3(100.5f, 2.2f, 74.0f), new Vector3(14.5f, 4.2f, 0.6f), ironMat);
+            DressSluiceGate(stage2);
 
             // Side Dock for puzzle landing (Right bank)
             Box("Sluice_SideDock", stage2, new Vector3(107.5f, 0.95f, 70.0f), new Vector3(4.0f, 0.25f, 5.0f), woodMat);
@@ -510,6 +815,7 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
             // Canyon Gorge Clifflines
             Box("Canyon_Cliff_Left", stage3, new Vector3(85.0f, 3.0f, 115.0f), new Vector3(4.0f, 6.0f, 65.0f), stoneMat);
             Box("Canyon_Cliff_Right", stage3, new Vector3(116.0f, 3.0f, 115.0f), new Vector3(4.0f, 6.0f, 65.0f), stoneMat);
+            DressRapidsRocks(stage3);
 
             // ==========================================
             // 5. STAGE 4: MISTY MARSH & TWIN BEACONS (Z: 155 - 215)
@@ -525,15 +831,11 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
 
             // West Beacon Tower & Island (Left)
             var westIsland = Cylinder("WestBeacon_Island", stage4, new Vector3(83.0f, 0.9f, 175.0f), new Vector3(9.0f, 0.8f, 9.0f), stoneMat);
-            Cylinder("WestBeacon_Tower", stage4, new Vector3(83.0f, 3.5f, 175.0f), new Vector3(2.5f, 5.0f, 2.5f), stoneMat);
-            Cylinder("WestBeacon_Brazier", stage4, new Vector3(83.0f, 6.2f, 175.0f), new Vector3(1.4f, 0.8f, 1.4f), ironMat);
-            var westLight = Box("WestBeacon_Flame", stage4, new Vector3(83.0f, 6.8f, 175.0f), new Vector3(0.8f, 0.8f, 0.8f), goldMat);
+            PlaceLighthouse(stage4, "West", westIsland.GetComponent<Renderer>());
 
             // East Beacon Tower & Island (Right)
             var eastIsland = Cylinder("EastBeacon_Island", stage4, new Vector3(117.0f, 0.9f, 190.0f), new Vector3(9.0f, 0.8f, 9.0f), stoneMat);
-            Cylinder("EastBeacon_Tower", stage4, new Vector3(117.0f, 3.5f, 190.0f), new Vector3(2.5f, 5.0f, 2.5f), stoneMat);
-            Cylinder("EastBeacon_Brazier", stage4, new Vector3(117.0f, 6.2f, 190.0f), new Vector3(1.4f, 0.8f, 1.4f), ironMat);
-            var eastLight = Box("EastBeacon_Flame", stage4, new Vector3(117.0f, 6.8f, 190.0f), new Vector3(0.8f, 0.8f, 0.8f), goldMat);
+            PlaceLighthouse(stage4, "East", eastIsland.GetComponent<Renderer>());
 
             // Giant Lily Stepping Stones (BoostThrow landing area for Child)
             Cylinder("GiantLilyPad_1", stage4, new Vector3(90.0f, 0.55f, 175.0f), new Vector3(3.2f, 0.1f, 3.2f), buoyGreenMat);

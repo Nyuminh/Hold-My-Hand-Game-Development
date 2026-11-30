@@ -12,7 +12,7 @@ namespace Blocks.Gameplay.Core
         public MarshBeaconTrigger west, east;
         public Transform altar;
         public BoxCollider harbor;
-        public string nextLevelScene = "PlayScene3";
+        public string nextLevelScene = "PlayScene4";
         private readonly NetworkVariable<bool> docked = new NetworkVariable<bool>();
         private readonly NetworkVariable<bool> completed = new NetworkVariable<bool>();
         private bool presented, transitioning;
@@ -49,7 +49,11 @@ namespace Blocks.Gameplay.Core
             RenderSettings.fogMode = inMarsh ? FogMode.ExponentialSquared : originalMode;
             RenderSettings.fogColor = inMarsh ? new Color(0.65f, 0.7f, 0.73f) : originalColor;
             float density = inMarsh ? Mathf.Lerp(0.065f, 0.005f, ((west.Lit ? 1 : 0) + (east.Lit ? 1 : 0)) / 2f) : originalDensity;
-            RenderSettings.fogDensity = Mathf.MoveTowards(RenderSettings.fogDensity, density, Time.deltaTime * 0.018f);
+            // Losing the sensor target is a safety failure: restore dense fog immediately.
+            // Clearing remains gradual so the successful hit has readable visual feedback.
+            RenderSettings.fogDensity = inMarsh && !watermill.Passed && (!west.Lit || !east.Lit)
+                ? density
+                : Mathf.MoveTowards(RenderSettings.fogDensity, density, Time.deltaTime * 0.018f);
             if (IsServer)
             {
                 if (watermill.Passed && boat.HasCoopCrew && harbor.bounds.Contains(boat.transform.position)) docked.Value = true;
@@ -59,6 +63,7 @@ namespace Blocks.Gameplay.Core
             {
                 presented = true;
                 PlayerPrefs.SetInt("HMH.Level2.Completed", 1);
+                PlayerPrefs.SetInt("HMH.Level2.Checkpoint", 3);
                 CampaignProgress.Save(2, 6);
                 GetComponent<LevelTwoFeedback>().Play();
             }
@@ -78,19 +83,27 @@ namespace Blocks.Gameplay.Core
                 !dadHand.IsHoldingHands || !childHand.IsHoldingHands) return false;
             completed.Value = true; return true;
         }
-        public void ContinueToNextLevel()
+        public async void ContinueToNextLevel()
         {
             if (!IsServer || !Completed || transitioning) return;
+            transitioning = true;
+            try { await CampaignProgress.RefreshCatalog(); }
+            catch (System.Exception ex) { transitioning = false; transitionError = ex.Message; return; }
+            if (!this || !IsSpawned || !IsServer) return;
+            int next = CampaignProgress.NextAvailable(2);
+            transitioning = false;
+            if (next == 0) { transitionError = "Đã hoàn thành các màn đang mở."; return; }
+            nextLevelScene = CampaignProgress.Scene(next);
             if (!Application.CanStreamedLevelBeLoaded(nextLevelScene)) { transitionError = "Chưa có màn tiếp theo trong Build Settings."; return; }
-            transitioning = true; PrepareNextLevelRpc();
+            transitioning = true; PrepareNextLevelRpc(nextLevelScene);
             var status = NetworkManager.SceneManager.LoadScene(nextLevelScene, LoadSceneMode.Single);
             if (status != SceneEventProgressStatus.Started) { transitioning = false; transitionError = "Chưa chuyển được màn: " + status; }
         }
         [Rpc(SendTo.Everyone)]
-        private void PrepareNextLevelRpc()
+        private void PrepareNextLevelRpc(string destination)
         {
-            CampaignProgress.Select(3, 0);
-            NetworkManager.gameObject.AddComponent<LevelOneSceneTransition>().Begin(NetworkManager, nextLevelScene);
+            CampaignProgress.Select(CampaignProgress.Level(destination), 0);
+            NetworkManager.gameObject.AddComponent<LevelOneSceneTransition>().Begin(NetworkManager, destination);
         }
         public override void OnDestroy()
         {
@@ -116,7 +129,7 @@ namespace Blocks.Gameplay.Core
             GUI.Box(r, "MÀN 2 HOÀN THÀNH\nNẮM TAY NHAU — BẾN BỜ BÌNH MINH", style);
             if (GUI.Button(new Rect(r.x + 35, r.y + 120, 250, 45), "Quay về Lobby")) InGameEscapeMenuManager.EnsureInstanceInScene().ReturnToLobby();
             GUI.enabled = IsServer && !transitioning;
-            if (GUI.Button(new Rect(r.x + 335, r.y + 120, 250, 45), "Tiếp tục Màn 3")) ContinueToNextLevel();
+            if (GUI.Button(new Rect(r.x + 335, r.y + 120, 250, 45), "Tiếp tục chiến dịch")) ContinueToNextLevel();
             GUI.enabled = true;
             GUI.Label(new Rect(r.x + 35, r.y + 190, 550, 35), transitionError ?? (IsServer ? "Tiến độ đã lưu." : "Chờ chủ phòng chuyển màn."));
         }

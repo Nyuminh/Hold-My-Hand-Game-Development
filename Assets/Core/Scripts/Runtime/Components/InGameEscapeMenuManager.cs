@@ -204,6 +204,9 @@ namespace Blocks.Gameplay.Core
                 RegisterNetworkHandlers();
             }
 
+            // The intro consumes ESC for Skip, including the camera's return blend.
+            if (TutorialIntroCutscene.IsAnyPlaying) return;
+
             bool escPressed = false;
 
 #if ENABLE_INPUT_SYSTEM
@@ -243,6 +246,13 @@ namespace Blocks.Gameplay.Core
 
         private void RestartCampaign(bool fromBeginning)
         {
+            var castle = FindAnyObjectByType<LevelThreeManager>();
+            if (castle != null && castle.IsSpawned)
+            {
+                castle.RequestRestart(fromBeginning);
+                CloseMenu();
+                return;
+            }
             var campaign = FindAnyObjectByType<CampaignCheckpointController>();
             if (campaign == null || !campaign.IsSpawned) return;
             campaign.RequestRestart(fromBeginning);
