@@ -4,6 +4,8 @@ using System.Threading.Tasks;
 using UnityEngine;
 using Unity.Netcode;
 using Unity.Collections;
+using Unity.Services.Lobbies;
+using Unity.Services.Lobbies.Models;
 #if UNITY_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -28,6 +30,7 @@ namespace Blocks.Gameplay.Core
         private string m_LobbyId;
         private bool m_HandlerRegistered;
         private NetworkManager m_RegisteredNetworkManager;
+        private CustomMessagingManager m_RegisteredMessaging;
         private readonly object m_JitterLock = new object();
         private readonly float[] m_Jitter = new float[JitterCapacity];
         private readonly float[] m_Capture = new float[SamplesPerFrame];
@@ -45,10 +48,18 @@ namespace Blocks.Gameplay.Core
         private bool m_LocalSpeaking;
         private float m_RemoteSpeakingUntil;
 
+        private const string RelayLobbyKey = "voiceRelay";
+        private readonly VoiceRelayChannel m_Relay = new VoiceRelayChannel();
+        private readonly byte[] m_RelayReceive = new byte[FrameBytes];
+        private bool m_IsLobbyHost;
+
         public static VoiceChatManager Instance => s_Instance;
-        public bool IsConnected => !string.IsNullOrEmpty(m_LobbyId) && NetworkManager.Singleton != null &&
-                                   NetworkManager.Singleton.IsListening &&
-                                   (NetworkManager.Singleton.IsConnectedClient || NetworkManager.Singleton.IsHost);
+        /// <summary>In-game Netcode session is up and our voice handler is registered on it.</summary>
+        private bool NetcodeReady => !string.IsNullOrEmpty(m_LobbyId) && NetworkManager.Singleton != null &&
+                                     NetworkManager.Singleton.IsListening && m_HandlerRegistered &&
+                                     (NetworkManager.Singleton.IsConnectedClient || NetworkManager.Singleton.IsHost);
+        /// <summary>Voice can be sent: Netcode in game, or the lobby Relay voice channel.</summary>
+        public bool IsConnected => NetcodeReady || (!string.IsNullOrEmpty(m_LobbyId) && m_Relay.IsReady);
         public bool IsMuted => muted;
         public bool PushToTalk { get => pushToTalk; set => pushToTalk = value; }
         public float VoiceThreshold { get => voiceThreshold; set => voiceThreshold = Mathf.Clamp(value, 0.005f, 0.2f); }
@@ -76,21 +87,52 @@ namespace Blocks.Gameplay.Core
             m_Playback.volume = playbackVolume;
             m_Playback.clip = AudioClip.Create("RemoteVoice", SampleRate, 1, SampleRate, true, OnAudioRead);
             m_Playback.Play();
+            m_Relay.HostJoinCodeChanged += PublishRelayCode;
         }
 
-        public Task JoinLobbyAsync(string lobbyId, string lobbyCode)
+        public Task JoinLobbyAsync(string lobbyId, string lobbyCode, bool isHost = false)
         {
             if (string.IsNullOrEmpty(lobbyId)) return Task.CompletedTask;
-            if (m_LobbyId == lobbyId) return Task.CompletedTask;
+            if (m_LobbyId == lobbyId && m_IsLobbyHost == isHost) return Task.CompletedTask;
             LeaveLobby();
             m_LobbyId = lobbyId;
+            m_IsLobbyHost = isHost;
+            if (isHost) m_Relay.StartHost();
+            else m_Relay.StartClient();
             RefreshNetworkHandler();
             return Task.CompletedTask;
+        }
+
+        /// <summary>Client: feed the host's voice Relay join code read from lobby data.</summary>
+        public void ApplyLobbyData(System.Collections.Generic.IDictionary<string, DataObject> data)
+        {
+            if (m_IsLobbyHost || data == null) return;
+            m_Relay.SetJoinCode(data.TryGetValue(RelayLobbyKey, out var code) ? code.Value : null);
+        }
+
+        private async void PublishRelayCode(string code)
+        {
+            string lobbyId = m_LobbyId;
+            if (!m_IsLobbyHost || string.IsNullOrEmpty(lobbyId)) return;
+            try
+            {
+                var options = new UpdateLobbyOptions
+                {
+                    Data = new System.Collections.Generic.Dictionary<string, DataObject>
+                    {
+                        { RelayLobbyKey, new DataObject(DataObject.VisibilityOptions.Member, code) }
+                    }
+                };
+                await LobbyService.Instance.UpdateLobbyAsync(lobbyId, options);
+            }
+            catch (Exception ex) { Debug.LogWarning($"[VoiceChat] Could not publish voice relay code: {ex.Message}"); }
         }
 
         public void LeaveLobby()
         {
             m_LobbyId = null;
+            m_IsLobbyHost = false;
+            m_Relay.Stop();
             UnregisterNetworkHandler();
             m_LocalSpeaking = false;
             m_RemoteSpeakingUntil = 0f;
@@ -116,21 +158,28 @@ namespace Blocks.Gameplay.Core
         private void RefreshNetworkHandler()
         {
             var network = NetworkManager.Singleton;
-            if (network == m_RegisteredNetworkManager && m_HandlerRegistered) return;
+            bool listening = network != null && network.IsListening && network.CustomMessagingManager != null;
+            // NGO recreates CustomMessagingManager on every StartHost/StartClient, so a
+            // Shutdown + restart (AutoSessionStarter does this) silently drops our handler.
+            if (m_HandlerRegistered && listening && network == m_RegisteredNetworkManager &&
+                network.CustomMessagingManager == m_RegisteredMessaging) return;
             UnregisterNetworkHandler();
-            if (network == null || !network.IsListening || string.IsNullOrEmpty(m_LobbyId)) return;
+            if (!listening || string.IsNullOrEmpty(m_LobbyId)) return;
             network.CustomMessagingManager.RegisterNamedMessageHandler(VoiceMessageName, OnVoiceMessage);
             m_RegisteredNetworkManager = network;
+            m_RegisteredMessaging = network.CustomMessagingManager;
             m_HandlerRegistered = true;
             m_HasReceivedSequence = false;
         }
 
         private void UnregisterNetworkHandler()
         {
-            if (m_HandlerRegistered && m_RegisteredNetworkManager != null && m_RegisteredNetworkManager.CustomMessagingManager != null)
-                m_RegisteredNetworkManager.CustomMessagingManager.UnregisterNamedMessageHandler(VoiceMessageName);
+            if (m_HandlerRegistered && m_RegisteredNetworkManager != null && m_RegisteredMessaging != null &&
+                m_RegisteredNetworkManager.CustomMessagingManager == m_RegisteredMessaging)
+                m_RegisteredMessaging.UnregisterNamedMessageHandler(VoiceMessageName);
             m_HandlerRegistered = false;
             m_RegisteredNetworkManager = null;
+            m_RegisteredMessaging = null;
         }
 
         private void OnVoiceMessage(ulong senderClientId, FastBufferReader reader)
@@ -163,7 +212,12 @@ namespace Blocks.Gameplay.Core
         private void SendFrame(byte[] frame)
         {
             var network = NetworkManager.Singleton;
-            if (network == null || !network.IsListening || !m_HandlerRegistered || network != m_RegisteredNetworkManager) return;
+            if (!NetcodeReady || network != m_RegisteredNetworkManager)
+            {
+                // Lobby (no game session yet): send over the dedicated Relay voice channel.
+                m_Relay.Send(frame, FrameBytes);
+                return;
+            }
             using (var writer = new FastBufferWriter(FrameBytes, Allocator.Temp))
             {
                 writer.WriteBytesSafe(frame, FrameBytes);
@@ -181,7 +235,9 @@ namespace Blocks.Gameplay.Core
         {
             if (length < 6 || (length - 4) % 2 != 0) return;
             uint sequence = (uint)(receive[0] | receive[1] << 8 | receive[2] << 16 | receive[3] << 24);
-            if (m_HasReceivedSequence && unchecked((int)(sequence - m_LastReceivedSequence)) <= 0) return;
+            int delta = unchecked((int)(sequence - m_LastReceivedSequence));
+            // Drop late/duplicate frames, but accept a large backwards jump: the sender restarted its counter.
+            if (m_HasReceivedSequence && delta <= 0 && delta > -500) return;
             m_LastReceivedSequence = sequence;
             m_HasReceivedSequence = true;
             float squareSum = 0f;
@@ -222,7 +278,15 @@ namespace Blocks.Gameplay.Core
         private void Update()
         {
             RefreshNetworkHandler();
-            if (muted || !IsConnected || !m_HandlerRegistered || m_MicrophoneClip == null) { m_LocalSpeaking = false; return; }
+            m_Relay.Tick(ReceiveAudioFrame, m_RelayReceive);
+            if (muted || !IsConnected || m_MicrophoneClip == null)
+            {
+                m_LocalSpeaking = false;
+                // Skip audio captured while offline so we never flush a stale second of voice on connect.
+                if (m_MicrophoneClip != null && Microphone.IsRecording(null))
+                    m_LastMicrophonePosition = Mathf.Max(0, Microphone.GetPosition(null));
+                return;
+            }
             if (!Microphone.IsRecording(null)) { StopMicrophone(); return; }
             int position = Microphone.GetPosition(null);
             if (position < 0) { StopMicrophone(); return; }
@@ -286,6 +350,8 @@ namespace Blocks.Gameplay.Core
         {
             if (s_Instance != this) return;
             LeaveLobby();
+            m_Relay.HostJoinCodeChanged -= PublishRelayCode;
+            m_Relay.Dispose();
             s_Instance = null;
         }
     }

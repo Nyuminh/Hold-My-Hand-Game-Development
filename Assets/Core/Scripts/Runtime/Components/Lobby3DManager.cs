@@ -1129,7 +1129,7 @@ namespace Blocks.Gameplay.Core
             try
             {
                 var voice = VoiceChatManager.EnsureInstance();
-                await voice.JoinLobbyAsync(m_CurrentLobbyId, m_CurrentLobbyCode);
+                await voice.JoinLobbyAsync(m_CurrentLobbyId, m_CurrentLobbyCode, m_IsHost);
             }
             catch (Exception ex) { Debug.LogWarning($"[Lobby3D] Voice connection unavailable: {ex.Message}"); }
         }
@@ -1260,6 +1260,7 @@ namespace Blocks.Gameplay.Core
                     UpdateLobbyUI(MapToFakeResponse(lobby));
                     ReceiveChatMessages(lobby);
                     ReadCampaignSelection(lobby);
+                    VoiceChatManager.Instance?.ApplyLobbyData(lobby.Data);
 
                     if (lobby.Data.ContainsKey("status") && lobby.Data["status"].Value == "InGame" && !m_IsHost)
                     {

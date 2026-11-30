@@ -128,6 +128,9 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private bool riverPhysicsEnabled;
         [SerializeField] private float maxDriftSpeed = 5f;
         private Vector3 m_ExternalDrift;
+        [Tooltip("Bán kính (m) quanh thuyền để tìm bờ khô khi xuống thuyền.")]
+        [SerializeField] private float shoreLandingRadius = 7f;
+        private float m_DismountBlockedUntil = -10f;
         private float m_LastStrokeAt = -10f;
         private float m_LastImpactAt = -10f;
         private float m_DashUntil;
@@ -509,6 +512,12 @@ namespace Blocks.Gameplay.Core
             // 2. Kiểm tra xem người chơi này đang ngồi trên thuyền chưa -> Xuống thuyền
             if (isMeDad || isMeChild)
             {
+                if (!CanDismountHere(isMeDad))
+                {
+                    // Giữa dòng sông sâu: không cho nhảy xuống nước.
+                    m_DismountBlockedUntil = Time.time + 2.5f;
+                    return;
+                }
                 Debug.Log($"[CoopWoodenBoat] 🚪 Người chơi {localPlayer.name} đang ngồi trên thuyền -> Thực hiện XUỐNG THUYỀN (Dismount)!");
                 if (IsSpawned && !IsServer)
                 {
@@ -685,6 +694,70 @@ namespace Blocks.Gameplay.Core
         }
 
         /// <summary>
+        /// Có thể xuống thuyền ở vị trí hiện tại không (gần cầu tàu hoặc gần bờ khô).
+        /// Ngoài màn 2 (không bật riverPhysics) luôn cho phép như trước.
+        /// </summary>
+        public bool CanDismountHere(bool isDad)
+        {
+            if (!riverPhysicsEnabled) return true;
+            return LevelTwoDock.TryLanding(transform.position, isDad, out _) || TryFindShoreLanding(out _);
+        }
+
+        /// <summary>
+        /// Tìm điểm đất khô (cao hơn mặt nước, đủ phẳng, không vướng vật cản) gần thuyền nhất.
+        /// </summary>
+        private bool TryFindShoreLanding(out Vector3 landing)
+        {
+            landing = default;
+            const int directions = 24;
+            Vector3 center = transform.position;
+            for (float radius = 1.5f; radius <= shoreLandingRadius; radius += 0.75f)
+            {
+                float best = float.PositiveInfinity;
+                for (int i = 0; i < directions; i++)
+                {
+                    float angle = i * Mathf.PI * 2f / directions;
+                    Vector3 probe = center + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
+                    if (!TryGetDryGround(probe, out var point)) continue;
+                    float d = (point - center).sqrMagnitude;
+                    if (d < best) { best = d; landing = point; }
+                }
+                if (best < float.PositiveInfinity) return true;
+            }
+            return false;
+        }
+
+        private bool TryGetDryGround(Vector3 probe, out Vector3 point)
+        {
+            point = default;
+            Vector3 origin = new Vector3(probe.x, waterSurfaceY + 12f, probe.z);
+            var hits = Physics.RaycastAll(origin, Vector3.down, 30f, ~0, QueryTriggerInteraction.Ignore);
+            float topY = float.MinValue;
+            RaycastHit top = default;
+            foreach (var hit in hits)
+            {
+                var col = hit.collider;
+                if (col == null || col == m_BoatCollider || col.transform.IsChildOf(transform)) continue;
+                if (col is CharacterController || col.GetComponentInParent<CorePlayerManager>() != null) continue;
+                if (hit.point.y > topY) { topY = hit.point.y; top = hit; }
+            }
+            if (topY == float.MinValue) return false;
+            // Phải là đất khô, đi lại được, và không phải đá/chướng ngại giữa dòng.
+            if (top.point.y < waterSurfaceY + 0.15f || top.normal.y < 0.65f) return false;
+            if (top.collider.GetComponentInParent<RiverRockHazard>() != null) return false;
+
+            Vector3 feet = top.point + Vector3.up * 0.1f;
+            foreach (var blocker in Physics.OverlapCapsule(feet + Vector3.up * 0.45f, feet + Vector3.up * 1.6f, 0.35f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (blocker == m_BoatCollider || blocker.transform.IsChildOf(transform)) continue;
+                if (blocker is CharacterController || blocker.GetComponentInParent<CorePlayerManager>() != null) continue;
+                return false;
+            }
+            point = feet;
+            return true;
+        }
+
+        /// <summary>
         /// Cho người chơi rời khỏi thuyền và đứng trên bờ an toàn.
         /// </summary>
         public void DismountPlayer(bool isDad)
@@ -703,8 +776,12 @@ namespace Blocks.Gameplay.Core
             bool atDock = riverPhysicsEnabled && LevelTwoDock.TryLanding(transform.position, isDad, out dockPosition);
             if (atDock) safePos = dockPosition;
 
+            // Sông màn 2 sâu: nếu thuyền gần bờ thì đặt người chơi thẳng lên bờ khô gần nhất.
+            bool onShore = !atDock && riverPhysicsEnabled && TryFindShoreLanding(out safePos);
+            if (!atDock && !onShore) safePos = transform.position + boatRight * 2.0f + Vector3.up * 0.5f;
+
             // Kiểm tra raycast xuống sàn cầu tàu hoặc đất liền
-            if (!atDock && Physics.Raycast(safePos + Vector3.up * 2f, Vector3.down, out var groundHit, 5f, ~0, QueryTriggerInteraction.Ignore))
+            if (!atDock && !onShore && Physics.Raycast(safePos + Vector3.up * 2f, Vector3.down, out var groundHit, 5f, ~0, QueryTriggerInteraction.Ignore))
             {
                 safePos = groundHit.point + Vector3.up * 0.1f;
             }
@@ -1486,6 +1563,13 @@ namespace Blocks.Gameplay.Core
 
             float dist = GetDistanceToPlayer(localPlayer.transform.position);
 
+            if (isMeOnBoat && Time.time < m_DismountBlockedUntil)
+            {
+                var hintStyle = new GUIStyle(GUI.skin.box) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+                GUI.Box(new Rect((Screen.width - 380f) * 0.5f, Screen.height * 0.2f, 380f, 44f),
+                    "Nước sâu! Hãy chèo thuyền lại gần bờ để xuống.", hintStyle);
+            }
+
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (!isMeOnBoat && dist > boardInteractionRadius)
             {
@@ -1649,7 +1733,7 @@ namespace Blocks.Gameplay.Core
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void RequestDismountServerRpc(bool isDad, RpcParams rpc = default)
         {
-            if (!OwnsSeat(rpc.Receive.SenderClientId, isDad)) return;
+            if (!OwnsSeat(rpc.Receive.SenderClientId, isDad) || !CanDismountHere(isDad)) return;
             if (isDad)
             {
                 if (m_NetDadPlayer.CanClientWrite(NetworkManager.LocalClientId)) m_NetDadPlayer.Value = default;
