@@ -29,6 +29,7 @@ namespace Blocks.Gameplay.Core
         public float respawnDelay = 3f;
         public float startGrace = 5f;
         public AudioSource footsteps;
+        public Animator bossAnimator;
         public UnityEvent onPlayerCaught = new UnityEvent();
         public UnityEvent onBossStopped = new UnityEvent();
         public event Action<int> CheckpointReset;
@@ -66,6 +67,7 @@ namespace Blocks.Gameplay.Core
         {
             if (current == ChaseState.Caught) onPlayerCaught.Invoke();
             if (current == ChaseState.Stopped) onBossStopped.Invoke();
+            UpdateBossAnimation();
         }
 
         private void RefreshPlayers()
@@ -107,6 +109,18 @@ namespace Blocks.Gameplay.Core
             forward.y = 0;
             if (forward.sqrMagnitude > 0.001f) bossVisual.rotation = Quaternion.Slerp(bossVisual.rotation, Quaternion.LookRotation(forward), Time.deltaTime * 8f);
             UpdateThreatFeedback();
+            UpdateBossAnimation();
+        }
+
+        private void UpdateBossAnimation()
+        {
+            if (bossAnimator == null && bossVisual != null)
+                bossAnimator = bossVisual.GetComponentInChildren<Animator>();
+            if (bossAnimator != null)
+            {
+                bool isMoving = state.Value == ChaseState.Chasing && (Time.time >= moveAfter || finalCharge);
+                bossAnimator.SetBool("IsMoving", isMoving);
+            }
         }
 
         private bool HasBothRoles()
@@ -174,6 +188,14 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsServer || index <= checkpoint.Value || index >= checkpoints.Length || state.Value != ChaseState.Chasing) return;
             checkpoint.Value = index;
+        }
+
+        public void EliminateAndRespawnTeam(int index)
+        {
+            if (!IsServer || checkpoints.Length == 0) return;
+            index = Mathf.Clamp(index, 0, checkpoints.Length - 1);
+            checkpoint.Value = index;
+            BeginTeamRespawnRpc(index);
         }
 
         public void CatchTeam()
