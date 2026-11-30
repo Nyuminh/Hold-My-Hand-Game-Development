@@ -28,6 +28,7 @@ namespace Blocks.Gameplay.Core
 
         // Dialogue sequence state
         private bool isConversing;
+        private ulong conversingClientId = ulong.MaxValue;
         private string[] activeLines;
         private int lineIndex;
 
@@ -50,16 +51,24 @@ namespace Blocks.Gameplay.Core
             if (localPlayerTransform == null)
             {
                 isPlayerNearby = false;
-                if (isConversing) CancelConversation();
                 return;
             }
 
             float dist = Vector3.Distance(transform.position, localPlayerTransform.position);
             isPlayerNearby = dist <= interactionDistance;
 
-            if (isConversing && dist > interactionDistance + 2f)
+            // Only Server manages conversation cancellation by checking the active conversing client
+            if (IsServer && isConversing && conversingClientId != ulong.MaxValue)
             {
-                CancelConversation();
+                Transform conversingTransform = GetPlayerTransformByClientId(conversingClientId);
+                if (conversingTransform != null)
+                {
+                    float activeDist = Vector3.Distance(transform.position, conversingTransform.position);
+                    if (activeDist > interactionDistance + 2.5f)
+                    {
+                        CancelConversation();
+                    }
+                }
             }
 
             bool interactPressed = (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
@@ -73,6 +82,23 @@ namespace Blocks.Gameplay.Core
                     InteractServerRpc();
                 }
             }
+        }
+
+        private Transform GetPlayerTransformByClientId(ulong clientId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out var client) && client.PlayerObject != null)
+            {
+                return client.PlayerObject.transform;
+            }
+
+            var players = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None);
+            foreach (var p in players)
+            {
+                if (p != null && p.OwnerClientId == clientId)
+                    return p.transform;
+            }
+
+            return null;
         }
 
         private void FindLocalPlayer()
@@ -99,6 +125,7 @@ namespace Blocks.Gameplay.Core
         private void CancelConversation()
         {
             isConversing = false;
+            conversingClientId = ulong.MaxValue;
             activeLines = null;
             lineIndex = 0;
             var quest = CastleCourtyardQuestManager.Instance;
@@ -106,11 +133,26 @@ namespace Blocks.Gameplay.Core
             {
                 quest.CloseDialogueRpc();
             }
+            SetClientConversingRpc(false);
         }
 
         [Rpc(SendTo.Server, RequireOwnership = false)]
-        private void InteractServerRpc()
+        private void InteractServerRpc(RpcParams rpcParams = default)
         {
+            ulong senderId = rpcParams.Receive.SenderClientId;
+            Transform senderTransform = GetPlayerTransformByClientId(senderId);
+            if (senderTransform == null)
+            {
+                // Fallback for local editor host / singleplayer
+                senderTransform = localPlayerTransform;
+            }
+
+            if (senderTransform != null)
+            {
+                float senderDist = Vector3.Distance(transform.position, senderTransform.position);
+                if (senderDist > interactionDistance + 1.5f) return;
+            }
+
             var quest = CastleCourtyardQuestManager.Instance;
             if (quest == null) return;
 
@@ -121,12 +163,15 @@ namespace Blocks.Gameplay.Core
                 if (activeLines == null || activeLines.Length == 0) return;
 
                 isConversing = true;
+                conversingClientId = senderId;
                 lineIndex = 0;
                 quest.ShowDialoguePagedRpc(npcTitle, activeLines[lineIndex], lineIndex + 1, activeLines.Length, 25f);
+                SetClientConversingRpc(true);
             }
             else
             {
                 // Advance to next line or finish
+                conversingClientId = senderId;
                 lineIndex++;
                 if (activeLines != null && lineIndex < activeLines.Length)
                 {
@@ -137,6 +182,17 @@ namespace Blocks.Gameplay.Core
                     // Completed dialogue sequence
                     FinishConversation(quest);
                 }
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void SetClientConversingRpc(bool conversing)
+        {
+            isConversing = conversing;
+            if (!conversing)
+            {
+                activeLines = null;
+                lineIndex = 0;
             }
         }
 
@@ -210,9 +266,11 @@ namespace Blocks.Gameplay.Core
         {
             var step = quest.CurrentStep;
             isConversing = false;
+            conversingClientId = ulong.MaxValue;
             activeLines = null;
             lineIndex = 0;
             quest.CloseDialogueRpc();
+            SetClientConversingRpc(false);
 
             if (role == CourtyardNPCRole.FrontGateGuard)
             {
