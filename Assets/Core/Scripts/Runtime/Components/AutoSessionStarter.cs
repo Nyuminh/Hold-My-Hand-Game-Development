@@ -104,7 +104,7 @@ public class AutoSessionStarter : MonoBehaviour
                 pollAttempts++;
                 try
                 {
-                    var lobby = await LobbyService.Instance.GetLobbyAsync(m_LobbyId);
+                    var lobby = await Blocks.Gameplay.Core.LobbySessionContext.GetLobbyThrottledAsync(m_LobbyId);
                     if (lobby.Data.ContainsKey("sessionId") && !string.IsNullOrEmpty(lobby.Data["sessionId"].Value))
                     {
                         sessionId = lobby.Data["sessionId"].Value;

@@ -33061,7 +33061,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 228572399935574930, guid: 53a51c537c5080740bfdfde33a6e8cf0, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 100.87
+      value: 104.850006
       objectReference: {fileID: 0}
     - target: {fileID: 228572399935574930, guid: 53a51c537c5080740bfdfde33a6e8cf0, type: 3}
       propertyPath: m_LocalPosition.y
@@ -33234,7 +33234,7 @@ Transform:
   m_GameObject: {fileID: 554837776}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 95, y: 2.5, z: 170}
+  m_LocalPosition: {x: 83.05, y: 2.5, z: 171.18}
   m_LocalScale: {x: 0.22, y: 0.65, z: 0.22}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -55498,7 +55498,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 228572399935574930, guid: 53a51c537c5080740bfdfde33a6e8cf0, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 103.14
+      value: 107.12
       objectReference: {fileID: 0}
     - target: {fileID: 228572399935574930, guid: 53a51c537c5080740bfdfde33a6e8cf0, type: 3}
       propertyPath: m_LocalPosition.y
@@ -80624,7 +80624,7 @@ Transform:
   m_GameObject: {fileID: 1344256490}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalPosition: {x: 0, y: 0, z: 1.64}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -109311,7 +109311,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 228572399935574930, guid: 53a51c537c5080740bfdfde33a6e8cf0, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 101.75
+      value: 105.73
       objectReference: {fileID: 0}
     - target: {fileID: 228572399935574930, guid: 53a51c537c5080740bfdfde33a6e8cf0, type: 3}
       propertyPath: m_LocalPosition.y
@@ -112374,6 +112374,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c886db0770a6fe04483a4c44fc07172d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.LevelTwoRiverCarver
+  riverDepth: 4
+  bankSlopeWidth: 4
 --- !u!1001 &1947288653
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -119370,6 +119372,7 @@ MonoBehaviour:
   soloTestMode: 0
   riverPhysicsEnabled: 1
   maxDriftSpeed: 5
+  shoreLandingRadius: 7
   dadSeatLocalOffset: {x: 0, y: 0.06, z: 0}
   childSeatLocalOffset: {x: 0, y: 0.06, z: 0}
 --- !u!114 &2134583015

@@ -41,6 +41,36 @@ namespace Blocks.Gameplay.Core
         private int m_CurrentTrackIndex = 0;
         private Coroutine m_PlaylistCoroutine;
         private bool m_IsFading = false;
+        private float m_Fade = 0f; // 0..1 envelope driven by the playlist fades
+
+        private const string VolumePrefKey = "HMH_MusicVolume";
+        private const string MutedPrefKey = "HMH_MusicMuted";
+
+        /// <summary>Player-chosen music volume 0..1 (saved). Multiplies the designer volume.</summary>
+        public static float UserVolume
+        {
+            get { LoadPrefs(); return s_UserVolume; }
+            set { LoadPrefs(); s_UserVolume = Mathf.Clamp01(value); PlayerPrefs.SetFloat(VolumePrefKey, s_UserVolume); PlayerPrefs.Save(); }
+        }
+
+        /// <summary>Player turned the music off (saved).</summary>
+        public static bool Muted
+        {
+            get { LoadPrefs(); return s_Muted; }
+            set { LoadPrefs(); s_Muted = value; PlayerPrefs.SetInt(MutedPrefKey, value ? 1 : 0); PlayerPrefs.Save(); }
+        }
+
+        private static bool s_PrefsLoaded;
+        private static float s_UserVolume = 1f;
+        private static bool s_Muted;
+
+        private static void LoadPrefs()
+        {
+            if (s_PrefsLoaded) return;
+            s_PrefsLoaded = true;
+            s_UserVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumePrefKey, 1f));
+            s_Muted = PlayerPrefs.GetInt(MutedPrefKey, 0) == 1;
+        }
 
         public int CurrentTrackIndex => m_CurrentTrackIndex;
         public AudioClip CurrentTrack => (tracks != null && m_CurrentTrackIndex >= 0 && m_CurrentTrackIndex < tracks.Length) ? tracks[m_CurrentTrackIndex] : null;
@@ -75,7 +105,7 @@ namespace Blocks.Gameplay.Core
             m_AudioSource.playOnAwake = false;
             m_AudioSource.loop = false; // Quản lý lặp thủ công theo playlist
             m_AudioSource.spatialBlend = 0f; // Nhạc nền 2D stereo không phụ thuộc vị trí 3D
-            m_AudioSource.volume = volume;
+            ApplyVolume();
 
             if (musicMixerGroup != null)
             {
@@ -152,10 +182,17 @@ namespace Blocks.Gameplay.Core
         public void SetVolume(float newVolume)
         {
             volume = Mathf.Clamp01(newVolume);
-            if (!m_IsFading && m_AudioSource != null)
-            {
-                m_AudioSource.volume = volume;
-            }
+            ApplyVolume();
+        }
+
+        private void LateUpdate() => ApplyVolume();
+
+        // Final level = designer volume x fade envelope x player's setting; muting never stops the playlist.
+        private void ApplyVolume()
+        {
+            if (m_AudioSource == null) return;
+            m_AudioSource.volume = volume * m_Fade * UserVolume;
+            m_AudioSource.mute = Muted;
         }
 
         private IEnumerator PlaylistRoutine()
@@ -177,7 +214,7 @@ namespace Blocks.Gameplay.Core
                 Debug.Log($"[LobbyMusicPlayer] 🎵 Đang phát track [{m_CurrentTrackIndex + 1}/{tracks.Length}]: {clip.name} (Thời lượng: {clip.length:F1}s)");
 
                 m_AudioSource.clip = clip;
-                m_AudioSource.volume = 0f;
+                m_Fade = 0f;
                 m_AudioSource.Play();
 
                 // 1. Fade in
@@ -188,15 +225,15 @@ namespace Blocks.Gameplay.Core
                     while (elapsed < fadeDuration && m_AudioSource.isPlaying)
                     {
                         elapsed += Time.unscaledDeltaTime;
-                        m_AudioSource.volume = Mathf.Lerp(0f, volume, elapsed / fadeDuration);
+                        m_Fade = Mathf.Clamp01(elapsed / fadeDuration);
                         yield return null;
                     }
-                    m_AudioSource.volume = volume;
+                    m_Fade = 1f;
                     m_IsFading = false;
                 }
                 else
                 {
-                    m_AudioSource.volume = volume;
+                    m_Fade = 1f;
                 }
 
                 // 2. Chờ phát cho đến gần hết bài (trừ phần fade out)
@@ -223,15 +260,15 @@ namespace Blocks.Gameplay.Core
                 if (fadeDuration > 0f && m_AudioSource.isPlaying)
                 {
                     m_IsFading = true;
-                    float startVol = m_AudioSource.volume;
+                    float startFade = m_Fade;
                     float elapsed = 0f;
                     while (elapsed < fadeDuration && m_AudioSource.isPlaying)
                     {
                         elapsed += Time.unscaledDeltaTime;
-                        m_AudioSource.volume = Mathf.Lerp(startVol, 0f, elapsed / fadeDuration);
+                        m_Fade = Mathf.Lerp(startFade, 0f, elapsed / fadeDuration);
                         yield return null;
                     }
-                    m_AudioSource.volume = 0f;
+                    m_Fade = 0f;
                     m_IsFading = false;
                 }
 

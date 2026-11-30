@@ -21,6 +21,9 @@ namespace Blocks.Gameplay.Core
         private Transform m_SkinHips;
         private string m_CurrentSkinId;
 
+        /// <summary>The equipped skin model spawned on this preview (null when wearing the default).</summary>
+        public GameObject SpawnedSkin => m_SpawnedSkin;
+
         public void Initialize(bool isDad)
         {
             m_IsDad = isDad;

@@ -48,9 +48,6 @@ namespace Blocks.Gameplay.Core
         [Tooltip("Khoảng cách giữa các lần poll lobby state (giây)")]
         [SerializeField] private float pollInterval = 3f;
 
-        [Header("Voice Backend")]
-        [SerializeField] private string voiceServerUrl = "wss://hold-my-hand-backend.vercel.app/voice";
-
         // ─── UI Elements ────────────────────────────────────────
         // Top
         private TextMeshProUGUI m_PlayerNameLabel;
@@ -96,6 +93,8 @@ namespace Blocks.Gameplay.Core
         private Button m_VoicePttButton;
         private Button m_VoiceAutoButton;
         private Slider m_VoiceThresholdSlider;
+        private Button m_MusicToggleButton;
+        private Slider m_MusicSlider;
         private Slider m_VoiceVolumeSlider;
 
         // Bottom left — session list
@@ -146,6 +145,7 @@ namespace Blocks.Gameplay.Core
         public static Lobby3DManager Instance { get; private set; }
         public GameObject Player1Preview => player1Preview;
         public GameObject Player2Preview => player2Preview;
+        public AnimationClip[] LobbyIdleClips => lobbyIdleClips;
 
         private void Awake()
         {
@@ -222,7 +222,7 @@ namespace Blocks.Gameplay.Core
 
                 try
                 {
-                    lobby = await LobbyService.Instance.GetLobbyAsync(LobbySessionContext.CurrentLobbyId);
+                    lobby = await LobbySessionContext.GetLobbyThrottledAsync(LobbySessionContext.CurrentLobbyId);
                 }
                 catch (System.Exception ex)
                 {
@@ -418,7 +418,19 @@ namespace Blocks.Gameplay.Core
             if (m_VoiceSettingsButton != null) m_VoiceSettingsButton.onClick.AddListener(OnVoiceSettingsClicked);
             if (m_VoicePttButton != null) m_VoicePttButton.onClick.AddListener(() => SetVoiceMode(true));
             if (m_VoiceAutoButton != null) m_VoiceAutoButton.onClick.AddListener(() => SetVoiceMode(false));
-            if (m_VoiceThresholdSlider != null) m_VoiceThresholdSlider.onValueChanged.AddListener(value => VoiceChatManager.EnsureInstance().VoiceThreshold = value);
+            if (m_VoiceThresholdSlider != null)
+            {
+                // Slider is mic sensitivity (right = picks up quieter speech), not a raw loudness threshold.
+                m_VoiceThresholdSlider.minValue = 0f;
+                m_VoiceThresholdSlider.maxValue = 1f;
+                m_VoiceThresholdSlider.onValueChanged.AddListener(value => VoiceChatManager.EnsureInstance().Sensitivity = value);
+                var label = FindUI<TMP_Text>("voice-threshold-slider-label");
+                if (label != null) label.text = "Độ nhạy mic";
+            }
+            BuildMusicControls();
+            FixSliderVisuals(m_VoiceThresholdSlider);
+            FixSliderVisuals(m_VoiceVolumeSlider);
+            FixSliderVisuals(m_MusicSlider);
             if (m_VoiceVolumeSlider != null) m_VoiceVolumeSlider.onValueChanged.AddListener(value => VoiceChatManager.EnsureInstance().PlaybackVolume = value);
             if (m_RefreshSessionsButton != null) m_RefreshSessionsButton.onClick.AddListener(OnRefreshSessionsClicked);
             if (m_CloseSessionsButton != null) m_CloseSessionsButton.onClick.AddListener(OnCloseSessionsClicked);
@@ -638,7 +650,7 @@ namespace Blocks.Gameplay.Core
             if (m_SessionListPanel != null) m_SessionListPanel.SetActive(false);
             if (m_BottomLeftSpacer != null) m_BottomLeftSpacer.SetActive(true);
             var voice = VoiceChatManager.EnsureInstance();
-            if (m_VoiceThresholdSlider != null) m_VoiceThresholdSlider.value = voice.VoiceThreshold;
+            if (m_VoiceThresholdSlider != null) m_VoiceThresholdSlider.SetValueWithoutNotify(voice.Sensitivity);
             if (m_VoiceVolumeSlider != null) m_VoiceVolumeSlider.value = voice.PlaybackVolume;
             if (m_StoreUIController != null) m_StoreUIController.SetStoreInteractable(true);
             RefreshVoiceUI();
@@ -856,7 +868,7 @@ namespace Blocks.Gameplay.Core
 
             try
             {
-                var lobby = await LobbyService.Instance.GetLobbyAsync(m_CurrentLobbyId);
+                var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
                 var currentDad = lobby.Data.ContainsKey("dadUserId") ? lobby.Data["dadUserId"].Value : "";
                 var currentChild = lobby.Data.ContainsKey("childUserId") ? lobby.Data["childUserId"].Value : "";
 
@@ -996,7 +1008,7 @@ namespace Blocks.Gameplay.Core
 
             try
             {
-                var lobby = await LobbyService.Instance.GetLobbyAsync(m_CurrentLobbyId);
+                var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
                 if (lobby.HostId != AuthenticationService.Instance.PlayerId || lobby.Players.Count < 2)
                     throw new InvalidOperationException("Chỉ chủ phòng đủ hai người mới bắt đầu được.");
                 string dadId = lobby.Data.ContainsKey("dadUserId") ? lobby.Data["dadUserId"].Value : "";
@@ -1085,7 +1097,8 @@ namespace Blocks.Gameplay.Core
         {
             var voice = VoiceChatManager.EnsureInstance();
             voice.SetMuted(!voice.IsMuted);
-            if (voice.IsMuted && Microphone.devices.Length == 0) ShowToast("Không tìm thấy micro.");
+            if (voice.IsMuted && !string.IsNullOrEmpty(voice.MicError)) ShowToast(voice.MicError);
+            else if (voice.IsMuted && Microphone.devices.Length == 0) ShowToast("Không tìm thấy micro.");
             RefreshVoiceUI();
         }
 
@@ -1117,7 +1130,7 @@ namespace Blocks.Gameplay.Core
             bool blink = Mathf.Sin(Time.unscaledTime * 14f) > -0.2f;
             if (m_VoiceMicButton != null)
             {
-                SetButtonText(m_VoiceMicButton, voice.IsMuted ? "MIC: TẮT" : voice.IsConnected ? speaking ? "MIC: ĐANG NÓI" : "MIC: BẬT" : "MIC: ĐANG KẾT NỐI");
+                SetButtonText(m_VoiceMicButton, voice.IsMuted ? (string.IsNullOrEmpty(voice.MicError) ? "MIC: TẮT" : "MIC: LỖI") : voice.IsConnected ? speaking ? "MIC: ĐANG NÓI" : "MIC: BẬT" : "MIC: ĐANG KẾT NỐI");
             }
             if (m_LocalSpeakingIndicator != null) m_LocalSpeakingIndicator.gameObject.SetActive(speaking && blink);
             if (m_RemoteSpeakingIndicator != null) m_RemoteSpeakingIndicator.gameObject.SetActive(voice.IsRemoteSpeaking && blink);
@@ -1132,8 +1145,7 @@ namespace Blocks.Gameplay.Core
             try
             {
                 var voice = VoiceChatManager.EnsureInstance();
-                voice.ServerUrl = voiceServerUrl;
-                await voice.JoinLobbyAsync(m_CurrentLobbyId, m_CurrentLobbyCode);
+                await voice.JoinLobbyAsync(m_CurrentLobbyId, m_CurrentLobbyCode, m_IsHost);
             }
             catch (Exception ex) { Debug.LogWarning($"[Lobby3D] Voice connection unavailable: {ex.Message}"); }
         }
@@ -1218,6 +1230,109 @@ namespace Blocks.Gameplay.Core
                 button.targetGraphic.color = selected ? new Color(0.9f, 0.66f, 0.16f) : new Color(0.16f, 0.17f, 0.21f, 0.94f);
             SetButtonTextColor(button, selected ? new Color(0.08f, 0.06f, 0.02f) : Color.white);
         }
+        /// <summary>
+        /// Music on/off + volume bar at the top centre of the Lobby, visible on every lobby screen.
+        /// Built from clones of the voice controls so it matches the existing UI style.
+        /// </summary>
+        private void BuildMusicControls()
+        {
+            if (lobbyCanvas == null || m_VoiceSettingsButton == null || m_VoiceVolumeSlider == null) return;
+
+            var bar = new GameObject("music-controls", typeof(RectTransform), typeof(Image));
+            var rect = (RectTransform)bar.transform;
+            rect.SetParent(lobbyCanvas.transform, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = new Vector2(0f, -24f);
+            rect.sizeDelta = new Vector2(372f, 44f);
+            var background = bar.GetComponent<Image>();
+            var panelImage = m_VoiceSettingsPanel != null ? m_VoiceSettingsPanel.GetComponent<Image>() : null;
+            if (panelImage != null)
+            {
+                background.sprite = panelImage.sprite;
+                background.type = panelImage.type;
+                background.color = panelImage.color;
+            }
+            else background.color = new Color(0f, 0f, 0f, 0.55f);
+
+            m_MusicToggleButton = Instantiate(m_VoiceSettingsButton, rect);
+            m_MusicToggleButton.name = "music-toggle-button";
+            m_MusicToggleButton.onClick.RemoveAllListeners();
+            for (int i = 0; i < m_MusicToggleButton.onClick.GetPersistentEventCount(); i++)
+                m_MusicToggleButton.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+            PlaceInBar(m_MusicToggleButton.transform, new Vector2(6f, 6f), new Vector2(124f, 32f));
+            // The cloned label kept the original 174 px width: stretch it to the smaller button.
+            var musicLabel = m_MusicToggleButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (musicLabel != null)
+            {
+                var labelRect = musicLabel.rectTransform;
+                labelRect.anchorMin = Vector2.zero;
+                labelRect.anchorMax = Vector2.one;
+                labelRect.offsetMin = labelRect.offsetMax = Vector2.zero;
+                musicLabel.enableAutoSizing = true;
+                musicLabel.fontSizeMax = musicLabel.fontSize;
+                musicLabel.fontSizeMin = 10f;
+            }
+            m_MusicToggleButton.onClick.AddListener(() =>
+            {
+                LobbyMusicPlayer.Muted = !LobbyMusicPlayer.Muted;
+                RefreshMusicUI();
+            });
+
+            m_MusicSlider = Instantiate(m_VoiceVolumeSlider, rect);
+            m_MusicSlider.name = "music-volume-slider";
+            m_MusicSlider.onValueChanged.RemoveAllListeners();
+            for (int i = 0; i < m_MusicSlider.onValueChanged.GetPersistentEventCount(); i++)
+                m_MusicSlider.onValueChanged.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+            PlaceInBar(m_MusicSlider.transform, new Vector2(142f, 12f), new Vector2(220f, 20f));
+            m_MusicSlider.minValue = 0f;
+            m_MusicSlider.maxValue = 1f;
+            m_MusicSlider.SetValueWithoutNotify(LobbyMusicPlayer.UserVolume);
+            m_MusicSlider.onValueChanged.AddListener(value =>
+            {
+                LobbyMusicPlayer.UserVolume = value;
+                // Dragging the volume up is a clear "I want music": unmute.
+                if (value > 0f && LobbyMusicPlayer.Muted) LobbyMusicPlayer.Muted = false;
+                RefreshMusicUI();
+            });
+            RefreshMusicUI();
+        }
+
+        /// <summary>
+        /// The scene's slider handles carry an anchoredPosition offset (x = 110). Slider only moves the
+        /// handle's anchors to the value, so that offset kept the knob 110 px right of the real value.
+        /// Centre the knob on its anchor and make the fill end exactly at the value.
+        /// </summary>
+        private static void FixSliderVisuals(Slider slider)
+        {
+            if (slider == null) return;
+            if (slider.handleRect != null)
+            {
+                slider.handleRect.pivot = new Vector2(0.5f, 0.5f);
+                slider.handleRect.anchoredPosition = Vector2.zero;
+            }
+            if (slider.fillRect != null)
+            {
+                slider.fillRect.anchoredPosition = Vector2.zero;
+                slider.fillRect.sizeDelta = Vector2.zero;
+            }
+            slider.SetValueWithoutNotify(slider.value); // re-layout handle/fill with the corrected rects
+        }
+
+        private static void PlaceInBar(Transform item, Vector2 position, Vector2 size)
+        {
+            var rt = (RectTransform)item;
+            rt.anchorMin = rt.anchorMax = rt.pivot = Vector2.zero;
+            rt.anchoredPosition = position;
+            rt.sizeDelta = size;
+        }
+
+        private void RefreshMusicUI()
+        {
+            if (m_MusicToggleButton != null)
+                SetButtonText(m_MusicToggleButton, LobbyMusicPlayer.Muted ? "NHẠC: TẮT" : "NHẠC: BẬT");
+        }
+
         private static void SetButtonText(Button button, string text)
         {
             var label = button?.GetComponentInChildren<TextMeshProUGUI>(true);
@@ -1260,10 +1375,11 @@ namespace Blocks.Gameplay.Core
 
                 try
                 {
-                    var lobby = await LobbyService.Instance.GetLobbyAsync(m_CurrentLobbyId);
+                    var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
                     UpdateLobbyUI(MapToFakeResponse(lobby));
                     ReceiveChatMessages(lobby);
                     ReadCampaignSelection(lobby);
+                    VoiceChatManager.Instance?.ApplyLobbyData(lobby.Data);
 
                     if (lobby.Data.ContainsKey("status") && lobby.Data["status"].Value == "InGame" && !m_IsHost)
                     {

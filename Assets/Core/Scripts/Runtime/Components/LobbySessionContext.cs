@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using Unity.Services.Lobbies;
+using Unity.Services.Lobbies.Models;
 
 namespace Blocks.Gameplay.Core
 {
@@ -18,6 +19,41 @@ namespace Blocks.Gameplay.Core
         public static bool IsHost { get; set; }
 
         private static CancellationTokenSource s_HeartbeatCts;
+
+        // UGS Lobby allows ~1 GetLobby per second per player. Poll, keep-alive, Swap and Play used to
+        // call it independently and collided -> 429 request_rate_limited. All reads go through here.
+        private const double MinGetLobbySpacingSec = 1.1;
+        private static readonly SemaphoreSlim s_GetLobbyGate = new SemaphoreSlim(1, 1);
+        private static DateTime s_LastGetLobbyUtc = DateTime.MinValue;
+
+        /// <summary>UTC time of the last successful lobby read (any caller).</summary>
+        public static DateTime LastLobbyReadUtc { get; private set; } = DateTime.MinValue;
+
+        /// <summary>GetLobbyAsync serialized and spaced to respect the rate limit; retries 429 with backoff.</summary>
+        public static async Task<Lobby> GetLobbyThrottledAsync(string lobbyId)
+        {
+            await s_GetLobbyGate.WaitAsync();
+            try
+            {
+                for (int attempt = 0; ; attempt++)
+                {
+                    double wait = MinGetLobbySpacingSec - (DateTime.UtcNow - s_LastGetLobbyUtc).TotalSeconds;
+                    if (wait > 0) await Task.Delay(TimeSpan.FromSeconds(wait));
+                    s_LastGetLobbyUtc = DateTime.UtcNow;
+                    try
+                    {
+                        var lobby = await LobbyService.Instance.GetLobbyAsync(lobbyId);
+                        LastLobbyReadUtc = DateTime.UtcNow;
+                        return lobby;
+                    }
+                    catch (LobbyServiceException ex) when (ex.Reason == LobbyExceptionReason.RateLimited && attempt < 2)
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(1.5 * (attempt + 1)));
+                    }
+                }
+            }
+            finally { s_GetLobbyGate.Release(); }
+        }
 
         public static void SetCurrentLobby(string lobbyId, string lobbyCode, bool isHost)
         {
@@ -60,9 +96,17 @@ namespace Blocks.Gameplay.Core
             Debug.Log($"[LobbySessionContext] Bắt đầu Host Heartbeat cho Lobby: {lobbyId}");
             while (!ct.IsCancellationRequested)
             {
+                int nextDelayMs = 15000;
                 try
                 {
                     await LobbyService.Instance.SendHeartbeatPingAsync(lobbyId);
+                }
+                catch (LobbyServiceException ex) when (ex.Reason == LobbyExceptionReason.RateLimited)
+                {
+                    // In game the Multiplayer session heartbeats its own lobby too and shares the limit.
+                    // Retry soon instead of waiting 15 s: two missed pings could let UGS delete the room (30 s).
+                    nextDelayMs = 4000;
+                    Debug.Log("[LobbySessionContext] Heartbeat bị giới hạn tần suất, thử lại sau 4s.");
                 }
                 catch (Exception ex)
                 {
@@ -73,7 +117,7 @@ namespace Blocks.Gameplay.Core
                 {
                     // UGS Lobby tự động xóa phòng nếu không nhận ping trong 30s.
                     // Theo chuẩn Unity, ping phải gửi mỗi 15s để giữ phòng luôn tồn tại.
-                    await Task.Delay(15000, ct);
+                    await Task.Delay(nextDelayMs, ct);
                 }
                 catch
                 {
@@ -101,8 +145,10 @@ namespace Blocks.Gameplay.Core
 
                 try
                 {
-                    // Non-host players query lobby periodically to refresh player activity (prevents UGS 30s inactivity kick)
-                    await LobbyService.Instance.GetLobbyAsync(lobbyId);
+                    // Non-host players query lobby periodically to refresh player activity (prevents UGS 30s inactivity kick).
+                    // Skip when the Lobby screen's poll already read the lobby recently: it refreshes activity too.
+                    if ((DateTime.UtcNow - LastLobbyReadUtc).TotalSeconds < 10) continue;
+                    await GetLobbyThrottledAsync(lobbyId);
                 }
                 catch (Exception ex)
                 {

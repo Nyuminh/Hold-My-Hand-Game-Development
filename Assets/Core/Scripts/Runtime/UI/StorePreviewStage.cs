@@ -7,15 +7,19 @@ namespace Blocks.Gameplay.Core
     /// <summary>
     /// Sân khấu 3D độc lập (Preview Stage) hiển thị model trang phục xoay 360 độ qua RenderTexture.
     /// Hoạt động độc lập ở tọa độ cách ly để không ảnh hưởng đến scene Lobby chính.
+    /// The previewed character is a clean copy of the lobby character (base outfit + lobby idle
+    /// animation) with the chosen skin applied the same way the lobby applies it.
     /// </summary>
     public class StorePreviewStage : MonoBehaviour, IDragHandler
     {
         [Header("Render Texture")]
-        [SerializeField] private int textureWidth = 512;
-        [SerializeField] private int textureHeight = 512;
+        // Portrait: a standing character fills the frame instead of a thin strip in a square.
+        [SerializeField] private int textureWidth = 600;
+        [SerializeField] private int textureHeight = 800;
         [SerializeField] private float rotationSpeed = 1.2f;
 
         private static readonly Vector3 StageOrigin = new Vector3(800f, 800f, 800f);
+        private const float FramePadding = 1.12f;
 
         private RenderTexture m_RenderTexture;
         private Camera m_PreviewCamera;
@@ -23,8 +27,12 @@ namespace Blocks.Gameplay.Core
         private Transform m_ModelRotator;
         private GameObject m_CurrentModel;
         private string m_CurrentSkinId;
+        private int m_FramePendingFrames;
 
         public RenderTexture TargetTexture => m_RenderTexture;
+
+        /// <summary>Width / height of the preview image (for the UI's AspectRatioFitter).</summary>
+        public float Aspect => (float)textureWidth / textureHeight;
 
         public void Initialize()
         {
@@ -45,16 +53,16 @@ namespace Blocks.Gameplay.Core
             stageRoot.transform.rotation = Quaternion.identity;
             DontDestroyOnLoad(stageRoot);
 
-            // 3. Tạo Camera riêng biệt
+            // 3. Tạo Camera riêng biệt (vị trí được căn lại theo model trong FrameModel)
             var camGo = new GameObject("Preview_Camera");
             camGo.transform.SetParent(stageRoot.transform, false);
-            camGo.transform.localPosition = new Vector3(0f, 1.0f, -2.5f);
-            camGo.transform.localRotation = Quaternion.Euler(0f, 0f, 0f);
+            camGo.transform.localPosition = new Vector3(0f, 1.0f, -3.5f);
+            camGo.transform.localRotation = Quaternion.identity;
 
             m_PreviewCamera = camGo.AddComponent<Camera>();
             m_PreviewCamera.clearFlags = CameraClearFlags.SolidColor;
             m_PreviewCamera.backgroundColor = new Color(0.10f, 0.11f, 0.13f, 1f); // Neutral dark gray matching monochrome UI
-            m_PreviewCamera.fieldOfView = 36f;
+            m_PreviewCamera.fieldOfView = 30f;
             m_PreviewCamera.nearClipPlane = 0.1f;
             m_PreviewCamera.farClipPlane = 20f;
             m_PreviewCamera.targetTexture = m_RenderTexture;
@@ -82,7 +90,7 @@ namespace Blocks.Gameplay.Core
             // 5. Tạo Transform xoay model
             var rotatorGo = new GameObject("Model_Rotator");
             rotatorGo.transform.SetParent(stageRoot.transform, false);
-            rotatorGo.transform.localPosition = new Vector3(0f, 0f, 0f);
+            rotatorGo.transform.localPosition = Vector3.zero;
             m_ModelRotator = rotatorGo.transform;
         }
 
@@ -92,81 +100,126 @@ namespace Blocks.Gameplay.Core
             if (m_CurrentSkinId == skinId && m_CurrentModel != null) return;
 
             m_CurrentSkinId = skinId;
-
-            // Xóa model cũ nếu có
             if (m_CurrentModel != null)
             {
                 Destroy(m_CurrentModel);
                 m_CurrentModel = null;
             }
 
-            GameObject prefabToSpawn = null;
-            bool isChild = false;
-
-            if (skinId == "default_dad")
-            {
-                if (Lobby3DManager.Instance != null && Lobby3DManager.Instance.Player1Preview != null)
-                {
-                    prefabToSpawn = Lobby3DManager.Instance.Player1Preview;
-                }
-                isChild = false;
-            }
-            else if (skinId == "default_child")
-            {
-                if (Lobby3DManager.Instance != null && Lobby3DManager.Instance.Player2Preview != null)
-                {
-                    prefabToSpawn = Lobby3DManager.Instance.Player2Preview;
-                }
-                isChild = true;
-            }
-            else
+            bool isDefault = string.IsNullOrEmpty(skinId) || skinId == "default" || skinId == "default_dad" || skinId == "default_child";
+            bool isChild = skinId == "default_child";
+            if (!isDefault)
             {
                 var db = SkinDatabase.Load();
-                if (db != null && db.TryGet(skinId, out var entry) && entry.Model != null)
+                if (db == null || !db.TryGet(skinId, out var entry) || entry.Model == null)
                 {
-                    prefabToSpawn = entry.Model;
-                    isChild = string.Equals(entry.Role, "Child", StringComparison.OrdinalIgnoreCase);
+                    Debug.LogWarning($"[StorePreviewStage] Không tìm thấy model cho skin: {skinId}");
+                    return;
                 }
+                isChild = string.Equals(entry.Role, "Child", StringComparison.OrdinalIgnoreCase);
             }
 
-            if (prefabToSpawn == null)
+            var lobby = Lobby3DManager.Instance;
+            var source = lobby == null ? null : (isChild ? lobby.Player2Preview : lobby.Player1Preview);
+            if (source == null)
             {
-                Debug.LogWarning($"[StorePreviewStage] Không tìm thấy model cho skin: {skinId}");
+                Debug.LogWarning("[StorePreviewStage] Lobby preview character is missing.");
                 return;
             }
 
-            m_CurrentModel = Instantiate(prefabToSpawn, m_ModelRotator);
-            m_CurrentModel.transform.localPosition = Vector3.zero;
-            m_CurrentModel.transform.localRotation = Quaternion.identity;
+            // Build the clone under an inactive holder so none of its scripts run before it is cleaned up.
+            var holder = new GameObject("Preview_Model");
+            holder.SetActive(false);
+            holder.transform.SetParent(m_ModelRotator, false);
+            m_CurrentModel = holder;
 
-            // Dọn dẹp các component gameplay/network nếu clone từ scene
-            foreach (var comp in m_CurrentModel.GetComponentsInChildren<MonoBehaviour>())
+            var clone = Instantiate(source, holder.transform);
+            clone.SetActive(true);
+            clone.transform.localPosition = Vector3.zero;
+            clone.transform.localRotation = Quaternion.identity;
+            clone.transform.localScale = source.transform.lossyScale;
+
+            // The lobby character may be wearing an equipped skin: strip it so "default" shows the
+            // base outfit and other skins never stack on top of the equipped one.
+            if (source.TryGetComponent<LobbyPreviewSkin>(out var sourceSkin) && sourceSkin.SpawnedSkin != null)
             {
-                comp.enabled = false;
+                var copy = clone.transform.Find(RelativePath(sourceSkin.SpawnedSkin.transform, source.transform));
+                if (copy != null) DestroyImmediate(copy.gameObject);
             }
-            foreach (var col in m_CurrentModel.GetComponentsInChildren<Collider>())
-            {
+            if (clone.TryGetComponent<LobbyPreviewSkin>(out var copiedSkin)) DestroyImmediate(copiedSkin);
+            foreach (var renderer in clone.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                renderer.forceRenderingOff = false;
+
+            // Keep only the idle animation driver; gameplay/network scripts stay off.
+            foreach (var comp in clone.GetComponentsInChildren<MonoBehaviour>(true))
+                comp.enabled = comp is LobbyPreviewAnimator;
+            foreach (var col in clone.GetComponentsInChildren<Collider>(true))
                 col.enabled = false;
+            var animator = clone.GetComponentInChildren<Animator>(true);
+            if (animator != null)
+            {
+                animator.enabled = true;
+                animator.applyRootMotion = false;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             }
 
-            // Tự động căn giữa và tỉ lệ phù hợp cho khung hình
-            if (isChild)
+            holder.SetActive(true);
+            // Lobby idle (not a T-pose): the same clips as the characters standing in the lobby.
+            if (clone.TryGetComponent<LobbyPreviewAnimator>(out var idle) && lobby.LobbyIdleClips != null)
+                idle.Configure(lobby.LobbyIdleClips);
+
+            if (!isDefault)
             {
-                m_CurrentModel.transform.localPosition = new Vector3(0f, 0.3f, 0f);
-                m_CurrentModel.transform.localScale = Vector3.one * 1.35f;
-            }
-            else
-            {
-                m_CurrentModel.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-                m_CurrentModel.transform.localScale = Vector3.one;
+                var skin = clone.AddComponent<LobbyPreviewSkin>();
+                skin.Initialize(!isChild);
+                skin.ApplySkin(skinId);
             }
 
-            // Tắt animator không cần thiết trong preview để tránh xung đột
-            var anim = m_CurrentModel.GetComponent<Animator>();
-            if (anim != null)
+            ResetRotation();
+            // Skinned bounds are only right once the animation has posed the mesh: frame a few frames later.
+            m_FramePendingFrames = 3;
+        }
+
+        private void LateUpdate()
+        {
+            if (m_FramePendingFrames <= 0 || m_CurrentModel == null) return;
+            if (--m_FramePendingFrames > 0) return;
+            FrameModel();
+        }
+
+        /// <summary>Moves the camera so the whole character (head to feet) fits in the portrait frame.</summary>
+        private void FrameModel()
+        {
+            if (m_PreviewCamera == null) return;
+            bool hasBounds = false;
+            Bounds bounds = default;
+            foreach (var renderer in m_CurrentModel.GetComponentsInChildren<Renderer>())
             {
-                anim.enabled = false;
+                if (!renderer.enabled || renderer.forceRenderingOff || renderer is ParticleSystemRenderer) continue;
+                if (!hasBounds) { bounds = renderer.bounds; hasBounds = true; }
+                else bounds.Encapsulate(renderer.bounds);
             }
+            if (!hasBounds) return;
+
+            var stage = m_PreviewCamera.transform.parent;
+            Vector3 center = stage.InverseTransformPoint(bounds.center);
+            float depth = Mathf.Max(bounds.size.x, bounds.size.z);
+            float height = bounds.size.y * FramePadding;
+            // Widest horizontal extent, so the model still fits while being rotated.
+            float width = depth * FramePadding;
+            float tanHalfFov = Mathf.Tan(m_PreviewCamera.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            float distance = Mathf.Max(height * 0.5f / tanHalfFov, width * 0.5f / (tanHalfFov * Aspect)) + depth * 0.5f;
+
+            m_PreviewCamera.transform.localPosition = new Vector3(center.x, center.y, center.z - distance);
+            m_PreviewCamera.transform.localRotation = Quaternion.identity;
+            m_PreviewCamera.farClipPlane = distance + 10f;
+        }
+
+        private static string RelativePath(Transform target, Transform root)
+        {
+            string path = target.name;
+            for (var t = target.parent; t != null && t != root; t = t.parent) path = t.name + "/" + path;
+            return path;
         }
 
         public void RotateModel(float deltaX)
