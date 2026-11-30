@@ -93,6 +93,8 @@ namespace Blocks.Gameplay.Core
         private Button m_VoicePttButton;
         private Button m_VoiceAutoButton;
         private Slider m_VoiceThresholdSlider;
+        private Button m_MusicToggleButton;
+        private Slider m_MusicSlider;
         private Slider m_VoiceVolumeSlider;
 
         // Bottom left — session list
@@ -424,6 +426,10 @@ namespace Blocks.Gameplay.Core
                 var label = FindUI<TMP_Text>("voice-threshold-slider-label");
                 if (label != null) label.text = "Độ nhạy mic";
             }
+            BuildMusicControls();
+            FixSliderVisuals(m_VoiceThresholdSlider);
+            FixSliderVisuals(m_VoiceVolumeSlider);
+            FixSliderVisuals(m_MusicSlider);
             if (m_VoiceVolumeSlider != null) m_VoiceVolumeSlider.onValueChanged.AddListener(value => VoiceChatManager.EnsureInstance().PlaybackVolume = value);
             if (m_RefreshSessionsButton != null) m_RefreshSessionsButton.onClick.AddListener(OnRefreshSessionsClicked);
             if (m_CloseSessionsButton != null) m_CloseSessionsButton.onClick.AddListener(OnCloseSessionsClicked);
@@ -1223,6 +1229,109 @@ namespace Blocks.Gameplay.Core
                 button.targetGraphic.color = selected ? new Color(0.9f, 0.66f, 0.16f) : new Color(0.16f, 0.17f, 0.21f, 0.94f);
             SetButtonTextColor(button, selected ? new Color(0.08f, 0.06f, 0.02f) : Color.white);
         }
+        /// <summary>
+        /// Music on/off + volume bar at the top centre of the Lobby, visible on every lobby screen.
+        /// Built from clones of the voice controls so it matches the existing UI style.
+        /// </summary>
+        private void BuildMusicControls()
+        {
+            if (lobbyCanvas == null || m_VoiceSettingsButton == null || m_VoiceVolumeSlider == null) return;
+
+            var bar = new GameObject("music-controls", typeof(RectTransform), typeof(Image));
+            var rect = (RectTransform)bar.transform;
+            rect.SetParent(lobbyCanvas.transform, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = new Vector2(0f, -24f);
+            rect.sizeDelta = new Vector2(372f, 44f);
+            var background = bar.GetComponent<Image>();
+            var panelImage = m_VoiceSettingsPanel != null ? m_VoiceSettingsPanel.GetComponent<Image>() : null;
+            if (panelImage != null)
+            {
+                background.sprite = panelImage.sprite;
+                background.type = panelImage.type;
+                background.color = panelImage.color;
+            }
+            else background.color = new Color(0f, 0f, 0f, 0.55f);
+
+            m_MusicToggleButton = Instantiate(m_VoiceSettingsButton, rect);
+            m_MusicToggleButton.name = "music-toggle-button";
+            m_MusicToggleButton.onClick.RemoveAllListeners();
+            for (int i = 0; i < m_MusicToggleButton.onClick.GetPersistentEventCount(); i++)
+                m_MusicToggleButton.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+            PlaceInBar(m_MusicToggleButton.transform, new Vector2(6f, 6f), new Vector2(124f, 32f));
+            // The cloned label kept the original 174 px width: stretch it to the smaller button.
+            var musicLabel = m_MusicToggleButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (musicLabel != null)
+            {
+                var labelRect = musicLabel.rectTransform;
+                labelRect.anchorMin = Vector2.zero;
+                labelRect.anchorMax = Vector2.one;
+                labelRect.offsetMin = labelRect.offsetMax = Vector2.zero;
+                musicLabel.enableAutoSizing = true;
+                musicLabel.fontSizeMax = musicLabel.fontSize;
+                musicLabel.fontSizeMin = 10f;
+            }
+            m_MusicToggleButton.onClick.AddListener(() =>
+            {
+                LobbyMusicPlayer.Muted = !LobbyMusicPlayer.Muted;
+                RefreshMusicUI();
+            });
+
+            m_MusicSlider = Instantiate(m_VoiceVolumeSlider, rect);
+            m_MusicSlider.name = "music-volume-slider";
+            m_MusicSlider.onValueChanged.RemoveAllListeners();
+            for (int i = 0; i < m_MusicSlider.onValueChanged.GetPersistentEventCount(); i++)
+                m_MusicSlider.onValueChanged.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+            PlaceInBar(m_MusicSlider.transform, new Vector2(142f, 12f), new Vector2(220f, 20f));
+            m_MusicSlider.minValue = 0f;
+            m_MusicSlider.maxValue = 1f;
+            m_MusicSlider.SetValueWithoutNotify(LobbyMusicPlayer.UserVolume);
+            m_MusicSlider.onValueChanged.AddListener(value =>
+            {
+                LobbyMusicPlayer.UserVolume = value;
+                // Dragging the volume up is a clear "I want music": unmute.
+                if (value > 0f && LobbyMusicPlayer.Muted) LobbyMusicPlayer.Muted = false;
+                RefreshMusicUI();
+            });
+            RefreshMusicUI();
+        }
+
+        /// <summary>
+        /// The scene's slider handles carry an anchoredPosition offset (x = 110). Slider only moves the
+        /// handle's anchors to the value, so that offset kept the knob 110 px right of the real value.
+        /// Centre the knob on its anchor and make the fill end exactly at the value.
+        /// </summary>
+        private static void FixSliderVisuals(Slider slider)
+        {
+            if (slider == null) return;
+            if (slider.handleRect != null)
+            {
+                slider.handleRect.pivot = new Vector2(0.5f, 0.5f);
+                slider.handleRect.anchoredPosition = Vector2.zero;
+            }
+            if (slider.fillRect != null)
+            {
+                slider.fillRect.anchoredPosition = Vector2.zero;
+                slider.fillRect.sizeDelta = Vector2.zero;
+            }
+            slider.SetValueWithoutNotify(slider.value); // re-layout handle/fill with the corrected rects
+        }
+
+        private static void PlaceInBar(Transform item, Vector2 position, Vector2 size)
+        {
+            var rt = (RectTransform)item;
+            rt.anchorMin = rt.anchorMax = rt.pivot = Vector2.zero;
+            rt.anchoredPosition = position;
+            rt.sizeDelta = size;
+        }
+
+        private void RefreshMusicUI()
+        {
+            if (m_MusicToggleButton != null)
+                SetButtonText(m_MusicToggleButton, LobbyMusicPlayer.Muted ? "NHẠC: TẮT" : "NHẠC: BẬT");
+        }
+
         private static void SetButtonText(Button button, string text)
         {
             var label = button?.GetComponentInChildren<TextMeshProUGUI>(true);

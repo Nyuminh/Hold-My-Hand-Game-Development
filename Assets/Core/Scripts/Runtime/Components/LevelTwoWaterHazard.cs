@@ -1,108 +1,195 @@
 using UnityEngine;
+#if UNITY_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 namespace Blocks.Gameplay.Core
 {
     /// <summary>
-    /// Level 2: a player who falls into the river (off the boat, dock or bank) loses health
-    /// on entry and every second while in the water, then is pulled back to the last dry spot.
-    /// Runs on every client for its own local player only (stats are owner-authoritative).
+    /// Level 2 swimming: a player who falls into the deep river slowly sinks and slowly loses health.
+    /// Hold Space to swim up to the surface; at the surface next to a bank, press Space to climb out.
+    /// Runs on every client for its own local player only (movement and stats are owner-authoritative).
     /// </summary>
     public class LevelTwoWaterHazard : MonoBehaviour
     {
-        [Tooltip("Máu bị trừ ngay khi rơi xuống nước.")]
-        [SerializeField] private float entryDamage = 15f;
+        [Header("Máu")]
+        [Tooltip("Máu bị trừ mỗi giây khi ở dưới nước (trừ từ từ).")]
+        [SerializeField] private float damagePerSecond = 3f;
 
-        [Tooltip("Máu bị trừ mỗi giây khi còn ở dưới nước.")]
-        [SerializeField] private float damagePerSecond = 10f;
+        [Tooltip("Bao nhiêu giây sau khi rơi xuống mới bắt đầu trừ máu.")]
+        [SerializeField] private float damageGracePeriod = 2f;
 
-        [Tooltip("Sau bao nhiêu giây dưới nước thì được kéo về chỗ khô gần nhất.")]
-        [SerializeField] private float rescueDelay = 3f;
-
-        [Tooltip("Chân người chơi thấp hơn mặt nước bao nhiêu mét thì tính là rơi xuống nước.")]
+        [Header("Bơi")]
+        [Tooltip("Chân thấp hơn mặt nước bao nhiêu mét thì tính là đang ở dưới nước.")]
         [SerializeField] private float submergeThreshold = 0.25f;
 
+        [Tooltip("Khi nổi trên mặt nước, chân nằm dưới mặt nước bao nhiêu mét (đầu nhô lên).")]
+        [SerializeField] private float floatDepth = 1.1f;
+
+        [Tooltip("Tốc độ chìm khi không bấm Space (m/s).")]
+        [SerializeField] private float sinkSpeed = 0.8f;
+
+        [Tooltip("Tốc độ ngoi lên khi giữ Space (m/s).")]
+        [SerializeField] private float swimUpSpeed = 3f;
+
+        [Tooltip("Bán kính tìm bờ để leo lên khi bấm Space ở mặt nước (m).")]
+        [SerializeField] private float climbOutRadius = 2.5f;
+
         private bool m_InWater;
-        private float m_WaterTime;
-        private float m_NextTick;
-        private bool m_HasSafePoint;
-        private Vector3 m_LastSafePoint;
+        private float m_EnteredAt;
+        private float m_DamageCarry;
+        private bool m_CanClimbOut;
+        private float m_NextBankProbe;
         private float m_MessageUntil;
 
         private void Update()
         {
             var actor = LevelTwoActors.Local;
-            if (actor == null || !LevelTwoActors.OnFoot(actor) || actor.CoreStats == null)
+            if (actor == null || !LevelTwoActors.OnFoot(actor) || actor.CoreStats == null || actor.CoreMovement == null)
             {
                 // Seated on the boat, dead or not spawned: never counts as swimming.
                 m_InWater = false;
+                m_CanClimbOut = false;
                 return;
             }
 
             Vector3 pos = actor.transform.position;
+            float surfaceFeetY = LevelTwoRiverCarver.WaterSurfaceY - floatDepth;
             bool inWater = LevelTwoRiverCarver.InRiver(pos.x, pos.z) &&
                            pos.y < LevelTwoRiverCarver.WaterSurfaceY - submergeThreshold;
-
             if (!inWater)
             {
                 m_InWater = false;
-                if (actor.CoreMovement != null && actor.CoreMovement.IsGrounded)
-                {
-                    m_LastSafePoint = pos;
-                    m_HasSafePoint = true;
-                }
+                m_CanClimbOut = false;
                 return;
             }
 
             if (!m_InWater)
             {
                 m_InWater = true;
-                m_WaterTime = 0f;
-                m_NextTick = Time.time + 1f;
-                m_MessageUntil = Time.time + 2.5f;
-                Damage(actor, entryDamage);
+                m_EnteredAt = Time.time;
+                m_DamageCarry = 0f;
+                m_MessageUntil = Time.time + 3f;
+            }
+
+            Swim(actor.CoreMovement, pos, surfaceFeetY);
+            DrainHealth(actor);
+        }
+
+        private void Swim(CoreMovement movement, Vector3 pos, float surfaceFeetY)
+        {
+            bool atSurface = pos.y >= surfaceFeetY - 0.3f;
+            if (!atSurface) m_CanClimbOut = false;
+            else if (Time.time >= m_NextBankProbe)
+            {
+                m_NextBankProbe = Time.time + 0.2f;
+                m_CanClimbOut = TryFindBank(pos, out _);
+            }
+
+            if (atSurface && SpacePressedThisFrame() && TryFindBank(pos, out var bank))
+            {
+                // Next to a bank: climb straight out onto dry ground.
+                movement.ResetMovementForces();
+                movement.SetPosition(bank);
+                m_InWater = false;
+                m_CanClimbOut = false;
                 return;
             }
 
-            m_WaterTime += Time.deltaTime;
-            if (Time.time >= m_NextTick)
-            {
-                m_NextTick += 1f;
-                Damage(actor, damagePerSecond);
-            }
+            float desired;
+            if (SpaceHeld()) desired = pos.y < surfaceFeetY ? swimUpSpeed : 0f;
+            else desired = pos.y >= surfaceFeetY - 0.05f ? -sinkSpeed * 0.5f : -sinkSpeed;
+            // Don't rise above the floating height (head stays just above the water).
+            if (pos.y >= surfaceFeetY && desired > 0f) desired = 0f;
 
-            if (m_WaterTime >= rescueDelay && LevelOnePlayer.IsAlive(actor) && TryGetRescuePoint(out var rescue))
-            {
-                actor.CoreMovement.ResetMovementForces();
-                actor.CoreMovement.SetPosition(rescue);
-                m_InWater = false;
-            }
+            // CoreMovement adds gravity once before moving: pre-compensate so the net speed is "desired".
+            movement.SetVerticalVelocity(desired - movement.gravity * Time.deltaTime);
         }
 
-        private bool TryGetRescuePoint(out Vector3 point)
+        private void DrainHealth(CorePlayerManager actor)
         {
-            if (m_HasSafePoint)
-            {
-                point = m_LastSafePoint + Vector3.up * 0.3f;
-                return true;
-            }
-            // No dry ground visited yet (e.g. fell straight off the boat): climb back onto the boat.
-            var boat = FindAnyObjectByType<CoopWoodenBoat>();
-            point = boat != null ? boat.transform.position + Vector3.up * 1.2f : Vector3.zero;
-            return boat != null;
+            if (Time.time - m_EnteredAt < damageGracePeriod || damagePerSecond <= 0f) return;
+            m_DamageCarry += damagePerSecond * Time.deltaTime;
+            if (m_DamageCarry < 1f) return;
+            float whole = Mathf.Floor(m_DamageCarry);
+            m_DamageCarry -= whole;
+            if (actor.CoreStats.GetCurrentValue(StatKeys.Health) <= 0f) return;
+            actor.CoreStats.ModifyStat(StatKeys.Health, -whole, actor.OwnerClientId, ModificationSource.Damage);
         }
 
-        private static void Damage(CorePlayerManager actor, float amount)
+        /// <summary>Nearest dry, walkable, unobstructed ground within climbOutRadius of the swimmer.</summary>
+        private bool TryFindBank(Vector3 pos, out Vector3 landing)
         {
-            if (amount <= 0f || actor.CoreStats.GetCurrentValue(StatKeys.Health) <= 0f) return;
-            actor.CoreStats.ModifyStat(StatKeys.Health, -amount, actor.OwnerClientId, ModificationSource.Damage);
+            landing = default;
+            const int directions = 16;
+            float best = float.PositiveInfinity;
+            for (float radius = 0.75f; radius <= climbOutRadius + 0.01f; radius += 0.5f)
+            {
+                for (int i = 0; i < directions; i++)
+                {
+                    float angle = i * Mathf.PI * 2f / directions;
+                    Vector3 probe = pos + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
+                    if (!TryGetDryGround(probe, out var point)) continue;
+                    float d = (point - pos).sqrMagnitude;
+                    if (d < best) { best = d; landing = point; }
+                }
+                if (best < float.PositiveInfinity) return true;
+            }
+            return false;
+        }
+
+        private static bool TryGetDryGround(Vector3 probe, out Vector3 point)
+        {
+            point = default;
+            float water = LevelTwoRiverCarver.WaterSurfaceY;
+            var hits = Physics.RaycastAll(new Vector3(probe.x, water + 6f, probe.z), Vector3.down, 12f, ~0, QueryTriggerInteraction.Ignore);
+            RaycastHit top = default;
+            bool found = false;
+            foreach (var hit in hits)
+            {
+                if (IsIgnored(hit.collider)) continue;
+                if (!found || hit.point.y > top.point.y) { top = hit; found = true; }
+            }
+            if (!found || top.point.y < water + 0.15f || top.normal.y < 0.65f) return false;
+            if (top.collider.GetComponentInParent<RiverRockHazard>() != null) return false;
+
+            Vector3 feet = top.point + Vector3.up * 0.1f;
+            foreach (var blocker in Physics.OverlapCapsule(feet + Vector3.up * 0.45f, feet + Vector3.up * 1.6f, 0.35f, ~0, QueryTriggerInteraction.Ignore))
+                if (!IsIgnored(blocker)) return false;
+            point = feet;
+            return true;
+        }
+
+        // Players and the boat are never "dry ground" to climb onto.
+        private static bool IsIgnored(Collider col) => col == null || col is CharacterController ||
+            col.GetComponentInParent<CorePlayerManager>() != null || col.GetComponentInParent<CoopWoodenBoat>() != null;
+
+        private static bool SpaceHeld()
+        {
+#if UNITY_INPUT_SYSTEM
+            return Keyboard.current != null && Keyboard.current.spaceKey.isPressed;
+#else
+            return Input.GetKey(KeyCode.Space);
+#endif
+        }
+
+        private static bool SpacePressedThisFrame()
+        {
+#if UNITY_INPUT_SYSTEM
+            return Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame;
+#else
+            return Input.GetKeyDown(KeyCode.Space);
+#endif
         }
 
         private void OnGUI()
         {
-            if (Time.time > m_MessageUntil && !m_InWater) return;
+            if (!m_InWater) return;
+            string text = m_CanClimbOut ? "[SPACE] Leo lên bờ"
+                : Time.time < m_MessageUntil ? "Rơi xuống nước! Giữ [SPACE] để ngoi lên"
+                : "Đang bơi... Giữ [SPACE] để ngoi lên, bơi vào bờ để leo lên";
             var style = new GUIStyle(GUI.skin.box) { fontSize = 20, alignment = TextAnchor.MiddleCenter };
-            GUI.Box(new Rect(Screen.width * 0.5f - 170, Screen.height * 0.2f, 340, 44),
-                "Rơi xuống nước! Đang mất máu...", style);
+            GUI.Box(new Rect(Screen.width * 0.5f - 230, Screen.height * 0.2f, 460, 44), text, style);
         }
     }
 }
