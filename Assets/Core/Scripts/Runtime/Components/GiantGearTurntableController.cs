@@ -643,6 +643,16 @@ namespace Blocks.Gameplay.Core
         {
             if (string.IsNullOrEmpty(currentPrompt) || promptTimer <= 0f) return;
 
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                bool isDanger = promptColor.r > 0.7f && promptColor.g < 0.45f && promptColor.b < 0.45f;
+                if (isDanger)
+                    GameplayHudRouter.SetContinuousRedAlert(this, 80, currentPrompt);
+                else
+                    GameplayHudRouter.SetContextPrompt(this, 22, currentPrompt, HudNoticeKind.Action);
+                return;
+            }
+
             GUIStyle style = new GUIStyle(GUI.skin.box);
             style.fontSize = 20;
             style.fontStyle = FontStyle.Bold;

@@ -177,6 +177,22 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (!IsSpawned || level != 2 || TutorialIntroCutscene.IsAnyPlaying) return;
+
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                string status = "Độ bền thuyền: " + BoatHealth + "/100 · " + CampaignProgress.Description(level, Checkpoint) +
+                    (BoatHealth == 0 ? " · Đang cứu hộ..." : " · ESC: chơi lại");
+                GameplayHudRouter.SetGlobalFooterStatus(this, 10, status);
+                GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 2 · VƯỢT SÔNG",
+                    "Hành Trình Qua Sông", "Cùng Ba & Con chèo thuyền vượt chướng ngại vật tới Bến Bờ Bình Minh.");
+
+                if (Time.unscaledTime < crewDownUntil)
+                {
+                    GameplayHudRouter.SetContinuousRedAlert(this, 100, "Một người đã ngã xuống! Cả đội quay lại checkpoint...");
+                }
+                return;
+            }
+
             GUI.Box(new Rect(Screen.width - 310, 20, 290, 66),
                 "Độ bền thuyền: " + BoatHealth + "/100\n" + CampaignProgress.Description(level, Checkpoint) +
                 (BoatHealth == 0 ? " · Đang cứu hộ..." : " · ESC: chơi lại"));
