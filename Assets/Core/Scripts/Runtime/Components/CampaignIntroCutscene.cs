@@ -32,7 +32,8 @@ namespace Blocks.Gameplay.Core
             {
                 yield return null;
                 player = LevelTwoActors.Local;
-            } while (!player || player.gameObject.scene != scene || !player.IsSpawned ||
+            } while (CampaignStoryCutscene.BlocksGameplay ||
+                     !player || player.gameObject.scene != scene || !player.IsSpawned ||
                      (GameManager.Instance && GameManager.Instance.EntryScreenVisible) ||
                      !player.CoreCamera || !player.CoreCamera.ActiveCameraMode ||
                      !Camera.main || !Camera.main.TryGetComponent<CinemachineBrain>(out _));

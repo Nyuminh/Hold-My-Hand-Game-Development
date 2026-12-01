@@ -29,6 +29,28 @@ namespace Blocks.Gameplay.Core
         public float respawnDelay = 3f;
         public float startGrace = 5f;
         public AudioSource footsteps;
+        public Animator bossAnimator;
+
+        [Header("Off-route penalty")]
+        [Tooltip("Players further than this (metres, horizontal) from the red chase route are off the trail.")]
+        public float routeHalfWidth = 8f;
+        [Tooltip("Seconds a player may stay off the trail before losing health (covers co-op throws and short detours).")]
+        public float offRouteGrace = 1.5f;
+        [Tooltip("Health lost per second while off the trail. Health 100 → about 3.3 s (≈5 s including the grace) until death.")]
+        public float offRouteDamagePerSecond = 30f;
+        [Tooltip("Extra areas where leaving the route is allowed (shortcuts, side paths). Use Box/Sphere/Capsule colliders; triggers are fine. Obstacle pace zones are included automatically.")]
+        public Collider[] offRouteSafeZones = Array.Empty<Collider>();
+        private const float OffRouteTick = 0.25f;
+        private readonly Dictionary<CorePlayerManager, float> offRouteSince = new Dictionary<CorePlayerManager, float>();
+        private float nextOffRouteTick;
+        private float localOffRouteSince = -1f;
+
+        [Header("Story cutscene")]
+        [Tooltip("The boss waits for every player to finish the story slideshow, but never longer than this (seconds).")]
+        public float storyWaitTimeout = 60f;
+        private readonly HashSet<ulong> storyFinishedClients = new HashSet<ulong>();
+        private bool storyReported;
+        private float storyWaitStartedAt = -1f;
         public UnityEvent onPlayerCaught = new UnityEvent();
         public UnityEvent onBossStopped = new UnityEvent();
         public event Action<int> CheckpointReset;
@@ -41,6 +63,14 @@ namespace Blocks.Gameplay.Core
         private float refreshAt, moveAfter, nextFootstep, displayDistance;
         private Coroutine respawnRoutine;
         private bool finalCharge;
+        private bool overrideVisualTracking;
+
+        public void SetVisualOverride(bool overrideTracking)
+        {
+            overrideVisualTracking = overrideTracking;
+        }
+
+        public bool IsVisualOverridden => overrideVisualTracking;
         public IReadOnlyList<CorePlayerManager> Players => players;
         public ChaseState State => state.Value;
         public int CheckpointIndex => checkpoint.Value;
@@ -50,6 +80,7 @@ namespace Blocks.Gameplay.Core
         public override void OnNetworkSpawn()
         {
             displayDistance = distance.Value;
+            obstacleZones = null; // re-collected lazily once obstacles exist
             state.OnValueChanged += StateChanged;
             RefreshPlayers();
         }
@@ -66,6 +97,7 @@ namespace Blocks.Gameplay.Core
         {
             if (current == ChaseState.Caught) onPlayerCaught.Invoke();
             if (current == ChaseState.Stopped) onBossStopped.Invoke();
+            UpdateBossAnimation();
         }
 
         private void RefreshPlayers()
@@ -80,10 +112,16 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned || route == null || bossVisual == null) return;
             if (Time.unscaledTime >= refreshAt) RefreshPlayers();
+            if (!storyReported && !CampaignStoryCutscene.BlocksGameplay)
+            {
+                storyReported = true;
+                StoryFinishedRpc();
+            }
             if (IsServer)
             {
                 obstacles.RemoveWhere(item => item == null);
-                if (state.Value == ChaseState.Waiting && HasBothRoles())
+                // The chase starts only once both players have finished (or skipped) the story slideshow.
+                if (state.Value == ChaseState.Waiting && HasBothRoles() && EveryoneFinishedStory())
                 {
                     state.Value = ChaseState.Chasing;
                     moveAfter = Time.time + startGrace;
@@ -100,13 +138,100 @@ namespace Blocks.Gameplay.Core
                     }
                 }
             }
-            // Server decides progress; remote views interpolate only the presentation.
-            displayDistance = IsServer || Mathf.Abs(displayDistance - distance.Value) > 10f
-                ? distance.Value : Mathf.Lerp(displayDistance, distance.Value, 1f - Mathf.Exp(-18f * Time.deltaTime));
-            bossVisual.position = route.Sample(displayDistance, out var forward);
-            forward.y = 0;
-            if (forward.sqrMagnitude > 0.001f) bossVisual.rotation = Quaternion.Slerp(bossVisual.rotation, Quaternion.LookRotation(forward), Time.deltaTime * 8f);
-            UpdateThreatFeedback();
+            UpdateOffRoutePenalty();
+            if (!overrideVisualTracking)
+            {
+                // Server decides progress; remote views interpolate only the presentation.
+                displayDistance = IsServer || Mathf.Abs(displayDistance - distance.Value) > 10f
+                    ? distance.Value : Mathf.Lerp(displayDistance, distance.Value, 1f - Mathf.Exp(-18f * Time.deltaTime));
+                bossVisual.position = route.Sample(displayDistance, out var forward);
+                forward.y = 0;
+                if (forward.sqrMagnitude > 0.001f) bossVisual.rotation = Quaternion.Slerp(bossVisual.rotation, Quaternion.LookRotation(forward), Time.deltaTime * 8f);
+                UpdateThreatFeedback();
+                UpdateBossAnimation();
+            }
+        }
+
+        /// <summary>
+        /// Health is owner-authoritative (CoreStatsHandler.ModifyStat only runs on the owner), so each client
+        /// drains its own player. At 0 health CorePlayerManager marks the player Eliminated, which the server
+        /// sees through LevelOnePlayer.IsAlive and resolves with the existing CatchTeam checkpoint reset.
+        /// </summary>
+        private void UpdateOffRoutePenalty()
+        {
+            bool active = state.Value == ChaseState.Chasing && !overrideVisualTracking && offRouteDamagePerSecond > 0f;
+            localOffRouteSince = -1f;
+            if (!active) { offRouteSince.Clear(); return; }
+
+            bool tick = Time.time >= nextOffRouteTick;
+            if (tick) nextOffRouteTick = Time.time + OffRouteTick;
+            foreach (var player in players)
+            {
+                if (player == null || !player.IsOwner) continue;
+                // Cutscenes and respawns disable input; do not punish players who cannot move.
+                bool canPlay = LevelOnePlayer.IsAlive(player) && player.CoreInput != null && player.CoreInput.enabled;
+                if (!canPlay || IsOnRoute(player.transform.position)) { offRouteSince.Remove(player); continue; }
+
+                if (!offRouteSince.TryGetValue(player, out float since)) offRouteSince[player] = since = Time.time;
+                localOffRouteSince = since;
+                if (!tick || Time.time - since < offRouteGrace || player.CoreStats == null) continue;
+                player.CoreStats.ModifyStat(StatKeys.Health, -offRouteDamagePerSecond * OffRouteTick,
+                    player.OwnerClientId, ModificationSource.Environmental);
+                if (CoreDirector.Instance != null)
+                    CoreDirector.RequestCameraShake().WithDuration(0.15f).WithVelocity(0.12f).Execute();
+            }
+        }
+
+        private bool IsOnRoute(Vector3 position)
+        {
+            if (route.HorizontalDistance(position) <= routeHalfWidth) return true;
+            foreach (var zone in offRouteSafeZones)
+                if (InsideZone(zone, position)) return true;
+            // Puzzle areas (fallen tree, chasm, mudslide, castle climax) are always playable space.
+            if (obstacleZones == null) obstacleZones = FindObstacleZones();
+            foreach (var zone in obstacleZones)
+                if (InsideZone(zone, position)) return true;
+            return false;
+        }
+
+        private Collider[] obstacleZones;
+
+        private Collider[] FindObstacleZones()
+        {
+            var zones = new List<Collider>();
+            foreach (var obstacle in FindObjectsByType<LevelOneObstacle>(FindObjectsInactive.Include))
+                if (obstacle.boss == this && obstacle.paceZone != null) zones.Add(obstacle.paceZone);
+            return zones.ToArray();
+        }
+
+        // Collider.ClosestPoint returns the point itself when it is inside (Box/Sphere/Capsule/convex Mesh only).
+        private static bool InsideZone(Collider zone, Vector3 position) =>
+            zone != null && zone.enabled && zone.gameObject.activeInHierarchy &&
+            (zone.ClosestPoint(position) - position).sqrMagnitude < 0.0001f;
+
+        private void UpdateBossAnimation()
+        {
+            if (overrideVisualTracking) return;
+            if (bossAnimator == null && bossVisual != null)
+                bossAnimator = bossVisual.GetComponentInChildren<Animator>();
+            if (bossAnimator != null)
+            {
+                bool isMoving = state.Value == ChaseState.Chasing && (Time.time >= moveAfter || finalCharge);
+                bossAnimator.SetBool("IsMoving", isMoving);
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void StoryFinishedRpc(RpcParams rpcParams = default) => storyFinishedClients.Add(rpcParams.Receive.SenderClientId);
+
+        /// <summary>Server: every connected client finished the story, or the safety timeout elapsed.</summary>
+        private bool EveryoneFinishedStory()
+        {
+            if (storyWaitStartedAt < 0f) storyWaitStartedAt = Time.unscaledTime;
+            if (Time.unscaledTime - storyWaitStartedAt >= storyWaitTimeout) return true;
+            foreach (var id in NetworkManager.ConnectedClientsIds)
+                if (!storyFinishedClients.Contains(id)) return false;
+            return true;
         }
 
         private bool HasBothRoles()
@@ -176,6 +301,23 @@ namespace Blocks.Gameplay.Core
             checkpoint.Value = index;
         }
 
+        public void EliminateAndRespawnTeam(int index)
+        {
+            if (checkpoints.Length == 0) return;
+            index = Mathf.Clamp(index, 0, checkpoints.Length - 1);
+            if (IsServer)
+            {
+                checkpoint.Value = index;
+                BeginTeamRespawnRpc(index);
+            }
+            else if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening)
+            {
+                InGameEscapeMenuManager.Instance?.CloseMenu();
+                if (respawnRoutine != null) StopCoroutine(respawnRoutine);
+                respawnRoutine = StartCoroutine(RespawnOwners(index));
+            }
+        }
+
         public void CatchTeam()
         {
             if (!IsServer || state.Value != ChaseState.Chasing || checkpoints.Length == 0) return;
@@ -237,9 +379,35 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
-            if (!IsSpawned || state.Value != ChaseState.Caught) return;
-            GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.3f, 460, 65),
-                "BOSS ĐÃ BẮT ĐƯỢC!\nBa và Con đang trở về checkpoint...");
+            if (!IsSpawned) return;
+            if (state.Value == ChaseState.Caught)
+            {
+                GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.3f, 460, 65),
+                    "BOSS ĐÃ BẮT ĐƯỢC!\nBa và Con đang trở về checkpoint...");
+                return;
+            }
+            if (localOffRouteSince < 0f) return;
+            float left = offRouteGrace - (Time.time - localOffRouteSince);
+            GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.22f, 460, 65), left > 0f
+                ? $"BẠN ĐANG RA KHỎI ĐƯỜNG CHẠY!\nQuay lại ngay ({left:0.0}s)"
+                : "BẠN ĐANG MẤT MÁU!\nQuay lại đường chạy trước khi kiệt sức!");
+        }
+
+        private void OnDrawGizmosSelected()
+        {
+            // Allowed corridor around the red route (ChaseWaypointRoute draws the centre line).
+            if (route == null || route.waypoints == null || routeHalfWidth <= 0f) return;
+            Gizmos.color = new Color(1f, 0.6f, 0f);
+            for (int i = 1; i < route.waypoints.Length; i++)
+            {
+                if (!route.waypoints[i - 1] || !route.waypoints[i]) continue;
+                Vector3 a = route.waypoints[i - 1].position, b = route.waypoints[i].position;
+                Vector3 side = Vector3.Cross(Vector3.up, b - a); side.y = 0;
+                if (side.sqrMagnitude < 0.0001f) continue;
+                side = side.normalized * routeHalfWidth;
+                Gizmos.DrawLine(a + side, b + side);
+                Gizmos.DrawLine(a - side, b - side);
+            }
         }
     }
 }

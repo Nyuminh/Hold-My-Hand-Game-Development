@@ -198,7 +198,7 @@ namespace Blocks.Gameplay.Core
 
         // ─── HTTP Helpers ──────────────────────────────────────────
 
-        private static bool s_IsRefreshing = false;
+        private static Task s_RefreshTask;
 
         public static async Task<string> PostAsync(string endpoint, string jsonBody, bool authenticated = true)
         {
@@ -272,37 +272,34 @@ namespace Blocks.Gameplay.Core
 
         private static async Task<T> ExecuteWithTokenRetryAsync<T>(Func<Task<T>> action, string endpoint, bool authenticated)
         {
+            string tokenUsed = _accessToken;
             try
             {
                 return await action();
             }
             catch (ApiException ex) when (ex.StatusCode == 401 && authenticated && !endpoint.StartsWith("/auth/"))
             {
-                // Thử refresh token nếu có refresh token và chưa đang refresh
-                if (!string.IsNullOrEmpty(_refreshToken) && !s_IsRefreshing)
+                // Another request already refreshed while this one was in flight: just retry with the new token.
+                if (!string.IsNullOrEmpty(_accessToken) && _accessToken != tokenUsed)
+                    return await action();
+
+                if (!string.IsNullOrEmpty(_refreshToken) || s_RefreshTask != null)
                 {
-                    s_IsRefreshing = true;
                     bool refreshed = false;
                     try
                     {
-                        Debug.Log("[ApiClient] Nhận mã 401 Unauthorized. Đang tự động làm mới token...");
-                        await RefreshTokenAsync();
+                        // All requests that hit 401 together share ONE refresh. Previously the 2nd/3rd request
+                        // skipped refreshing and called ClearSession(), logging the player out even when
+                        // the first refresh succeeded.
+                        await RefreshOnceAsync();
                         refreshed = true;
                     }
                     catch (Exception refreshEx)
                     {
                         Debug.LogWarning($"[ApiClient] Làm mới token thất bại: {refreshEx.Message}. Phiên đăng nhập đã hết hạn.");
                     }
-                    finally
-                    {
-                        s_IsRefreshing = false;
-                    }
 
-                    if (refreshed)
-                    {
-                        // Thử lại request với token mới
-                        return await action();
-                    }
+                    if (refreshed) return await action();
                 }
 
                 // Không thể làm mới token -> Phiên đã chết hoàn toàn
@@ -311,6 +308,16 @@ namespace Blocks.Gameplay.Core
                 OnSessionExpired?.Invoke();
                 throw;
             }
+        }
+
+        private static Task RefreshOnceAsync()
+        {
+            if (s_RefreshTask == null || s_RefreshTask.IsCompleted)
+            {
+                Debug.Log("[ApiClient] Nhận mã 401 Unauthorized. Đang tự động làm mới token...");
+                s_RefreshTask = RefreshTokenAsync();
+            }
+            return s_RefreshTask;
         }
 
         private static Task SendRequestAsync(UnityWebRequest request)

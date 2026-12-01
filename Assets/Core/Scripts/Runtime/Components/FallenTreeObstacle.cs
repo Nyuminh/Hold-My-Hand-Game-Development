@@ -14,7 +14,14 @@ namespace Blocks.Gameplay.Core
         protected override string QuestKey => "tree";
         public override bool Solved => Phase == 2;
 
-        private void Awake() { if (trunk != null) closedPosition = trunk.localPosition; }
+        private Collider[] trunkColliders = System.Array.Empty<Collider>();
+
+        private void Awake()
+        {
+            if (trunk == null) return;
+            closedPosition = trunk.localPosition;
+            trunkColliders = trunk.GetComponentsInChildren<Collider>(true);
+        }
 
         public override bool TryInteract(CorePlayerManager player)
         {
@@ -35,6 +42,10 @@ namespace Blocks.Gameplay.Core
         {
             if (trunk != null)
                 trunk.localPosition = Vector3.MoveTowards(trunk.localPosition, closedPosition + Vector3.up * (Phase == 1 ? 1.05f : Phase == 2 ? 3f : 0f), Time.deltaTime * 3f);
+            // Once wedged, the raised trunk is scenery: Dad's prefab is scaled ×2 (capsule ≈3.7 m tall) and would
+            // hit its collider, which hangs only ≈3.4 m above the path. Closed/held, it still blocks as before.
+            foreach (var col in trunkColliders)
+                if (col != null) col.enabled = !Solved;
             if (crawl != null) crawl.gameObject.SetActive(Phase == 1);
             if (wedge != null) wedge.SetActive(Solved);
             if (Phase == 1 && brace == null)

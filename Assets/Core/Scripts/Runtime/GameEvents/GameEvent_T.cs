@@ -46,7 +46,18 @@ namespace Blocks.Gameplay.Core
             // Iterate backwards for safe removal of listeners during the Raise call.
             for (int i = m_Listeners.Count - 1; i >= 0; i--)
             {
-                m_Listeners[i].Invoke(value);
+                // A listener may unregister several others while it runs.
+                if (i >= m_Listeners.Count) continue;
+                var listener = m_Listeners[i];
+
+                // This asset outlives scenes and, with domain reload disabled, play sessions. Drop listeners
+                // whose owning component was destroyed without unregistering instead of invoking them.
+                if (listener.Target is Object owner && owner == null)
+                {
+                    m_Listeners.RemoveAt(i);
+                    continue;
+                }
+                listener.Invoke(value);
             }
         }
 

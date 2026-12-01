@@ -18,7 +18,7 @@ namespace Blocks.Gameplay.Core
         private LevelTwoClimaxManager climax;
         private RiverSlalomGate[] gates;
         private MarshBeaconTrigger[] beacons;
-        private bool ready, restoring;
+        private bool ready, restoring, crewWipe;
         private float nextRestart, nextDamage;
         public int Checkpoint => checkpoint.Value;
         public int BoatHealth => boatHealth.Value;
@@ -63,6 +63,12 @@ namespace Blocks.Gameplay.Core
         private void Update()
         {
             if (!IsServer || !Ready) return;
+            // Co-op rule: if either player dies, the whole crew restarts together at the checkpoint.
+            if (level == 2 && !crewWipe && LevelTwoActors.AllPlayers.Any(IsEliminated))
+            {
+                StartCoroutine(RestartCrewAfterDeath());
+                return;
+            }
             int next = checkpoint.Value;
             if (level == 1 && boss != null) next = boss.CheckpointIndex;
             if (level == 2)
@@ -94,6 +100,24 @@ namespace Blocks.Gameplay.Core
             boatHealth.Value = Mathf.Max(0, boatHealth.Value - Mathf.Clamp(Mathf.CeilToInt(speed * 6), 15, 40));
             if (boatHealth.Value == 0) StartCoroutine(RecoverWreck());
         }
+        private static bool IsEliminated(CorePlayerManager actor) =>
+            actor != null && actor.PlayerState != null && actor.PlayerState.LifeState == PlayerLifeState.Eliminated;
+
+        private IEnumerator RestartCrewAfterDeath()
+        {
+            crewWipe = true;
+            CrewDownRpc();
+            // Let the death read on screen before both players are moved back.
+            yield return new WaitForSeconds(2f);
+            Restore(checkpoint.Value);
+            yield return new WaitForSeconds(1f);
+            crewWipe = false;
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void CrewDownRpc() => crewDownUntil = Time.unscaledTime + 3f;
+        private float crewDownUntil;
+
         private IEnumerator RecoverWreck()
         {
             restoring = true;
@@ -128,7 +152,7 @@ namespace Blocks.Gameplay.Core
         {
             InGameEscapeMenuManager.Instance?.CloseMenu();
             boat.ResetForCheckpoint(BoatPosition(index));
-            foreach (var actor in LevelTwoActors.All)
+            foreach (var actor in LevelTwoActors.AllPlayers)
             {
                 if (!actor.IsOwner) continue;
                 LevelOnePlayer.ReleaseCoop(actor);
@@ -156,6 +180,12 @@ namespace Blocks.Gameplay.Core
             GUI.Box(new Rect(Screen.width - 310, 20, 290, 66),
                 "Độ bền thuyền: " + BoatHealth + "/100\n" + CampaignProgress.Description(level, Checkpoint) +
                 (BoatHealth == 0 ? " · Đang cứu hộ..." : " · ESC: chơi lại"));
+            if (Time.unscaledTime < crewDownUntil)
+            {
+                var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+                GUI.Box(new Rect((Screen.width - 520) * 0.5f, Screen.height * 0.35f, 520, 54),
+                    "Một người đã ngã xuống! Cả đội quay lại checkpoint...", style);
+            }
         }
     }
 }
