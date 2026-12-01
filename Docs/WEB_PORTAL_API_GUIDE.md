@@ -297,7 +297,44 @@ type MyRank = { rank: number; bestTimeSec: number; pairKey: string; role: 'Dad' 
 
 ---
 
-## 8. Vì sao dashboard trống và cách kiểm tra
+## 8. Trang "Tổng quan portal" (Admin): ghép từng ô với API
+
+Trang dùng **4 request + 1 stream**. Gọi song song khi vào trang và khi bấm "Làm mới":
+
+```ts
+async function loadOverview(groupBy: 'day' | 'week' | 'month') {
+  const [revenue, accounts, logs, rooms] = await Promise.all([
+    api<RevenueDashboard>(`/admin/dashboard/revenue?groupBy=${groupBy}`), // dropdown "Theo ngày/tuần/tháng"
+    api<Account[]>('/admin/accounts'),
+    api<ModLog[]>('/admin/logs'),
+    api<LiveRooms>('/admin/rooms/live?includeStale=false'),
+  ]);
+  return { revenue, accounts, logs, rooms };
+}
+// Sau đó mở watchRooms() (mục 3) để 2 ô phòng tự cập nhật; đóng stream khi rời trang.
+```
+
+| Ô trên giao diện | Nguồn dữ liệu | Ghi chú |
+|---|---|---|
+| **Doanh thu VND** | `revenue.summary.revenueVnd` | Định dạng `toLocaleString('vi-VN') + ' đ'`. |
+| "x% so với kỳ trước" | `revenue.growthPercent.revenueVnd` | `null` = kỳ trước bằng 0 → hiện "—" hoặc "Kỳ trước chưa có doanh thu". **Không hiện "0%"**. Màu xanh/đỏ theo dấu. |
+| **ARPPU** | `revenue.summary.arppuVnd` | Trung bình doanh thu mỗi người trả phí. |
+| **Người chơi trả phí** | `revenue.summary.payingUsers` | Có thể thêm `growthPercent.payingUsers` và `summary.payingRate` (×100 %). |
+| Dropdown "Theo ngày" / nút ⟳ cạnh | tham số `groupBy=day\|week\|month` | Muốn chọn khoảng thì thêm `from`/`to` (`YYYY-MM-DD`). Mặc định 30 ngày gần nhất. |
+| **Biểu đồ doanh thu** | `revenue.timeseries[]`: X = `period`, Y = `revenueVnd` | Server đã lấp đủ các kỳ trống. Chỉ hiện "Chưa có dữ liệu trong kỳ" khi **mọi** `revenueVnd` = 0. Có thể vẽ thêm đường `purchases` hoặc `coinsSpent`. |
+| **Top skin** | `revenue.topSkins[]`: `name`, `purchases` lượt | Chỉ chứa skin có lượt mua trong kỳ (tối đa 5). Mảng rỗng → "Chưa có lượt mua". **Không** lấy danh sách skin từ `/admin/store/skins` (đó là lý do đang hiện "0 lượt"). |
+| **Top người nạp** | `revenue.topSpenders[]`: `displayName ?? username`, `revenueVnd`, `topups` | Tối đa 10. |
+| **Tổng người chơi** | `revenue.summary.totalPlayers` | Chỉ đếm role `Player`. Đừng dùng `accounts.length` (có cả Admin/Mod). Phụ đề có thể dùng `summary.newPlayers` ("+n trong kỳ"). |
+| **Đang trực tuyến** | `rooms.summary.playersInRooms` | Backend không theo dõi online ngoài trận, nên đây là **số người đang trong trận**. Nên đổi nhãn thành "Đang trong trận". Đừng đếm `isActive` (đó là cờ "tài khoản đang bật", không phải online). |
+| **Phòng co-op** | `rooms.summary.inGame` | Phụ đề: `staleInGame` phòng mất kết nối (nếu gọi `includeStale=true`). |
+| **Tài khoản bị khóa** | `accounts.filter(a => a.isBanned).length` | Có thể cộng thêm `!a.isActive` nếu muốn tính cả tài khoản bị vô hiệu hóa. |
+| **Hoạt động gần đây** | `logs.slice(0, 5)`: `action`, `targetType`, `targetId`, `createdAt` | Mới nhất trước. `adminId` là id người thao tác: ghép với `accounts` để hiện username. "Xem tất cả" → trang "Hoạt động Mod" dùng chính API này. |
+| **Phòng đang chơi (n)** | `rooms.rooms.filter(r => r.roomType === 'session')` | n = `rooms.summary.inGame`. Mỗi dòng: `lobbyCode`, 2 `players` (`displayName ?? username`, `role`), `currentChapter.name`, `elapsedSec`. Cập nhật qua stream. |
+| "Vừa cập nhật" | `rooms.generatedAt` hoặc thời điểm gọi xong | |
+
+Moderator không gọi được `/admin/dashboard/revenue`, `/admin/accounts`, `/admin/logs` (403). Nếu Mod dùng chung trang, ẩn các ô đó và chỉ gọi `rooms/live`.
+
+## 9. Vì sao dashboard trống và cách kiểm tra
 
 Rooms, stats, lịch sử trận và ranking **chỉ có dữ liệu khi game build mới** (có `MatchTracker`) chơi với **tài khoản Player đã đăng nhập**, trỏ vào **cùng backend** mà portal đang gọi.
 

@@ -862,6 +862,24 @@ namespace Blocks.Gameplay.Core
                 price = 200,
                 isActive = true
             });
+
+            m_Catalog.Add(new SkinDto
+            {
+                skinId = "dad_skin_02",
+                name = "Bố Phong Cách 2",
+                role = "Dad",
+                price = 300,
+                isActive = true
+            });
+
+            m_Catalog.Add(new SkinDto
+            {
+                skinId = "child_skin_03",
+                name = "Bé Phong Cách 3",
+                role = "Child",
+                price = 300,
+                isActive = true
+            });
         }
 
         private async Task RefreshWalletAndInventoryAsync()
