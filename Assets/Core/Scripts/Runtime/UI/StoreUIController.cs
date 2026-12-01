@@ -874,6 +874,15 @@ namespace Blocks.Gameplay.Core
 
             m_Catalog.Add(new SkinDto
             {
+                skinId = "child_skin_02",
+                name = "Bé Phong Cách 2",
+                role = "Child",
+                price = 300,
+                isActive = true
+            });
+
+            m_Catalog.Add(new SkinDto
+            {
                 skinId = "child_skin_03",
                 name = "Bé Phong Cách 3",
                 role = "Child",
