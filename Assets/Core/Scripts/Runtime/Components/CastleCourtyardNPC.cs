@@ -57,6 +57,16 @@ namespace Blocks.Gameplay.Core
             float dist = Vector3.Distance(transform.position, localPlayerTransform.position);
             isPlayerNearby = dist <= interactionDistance;
 
+            if (isPlayerNearby && GameplayHudRouter.IsUnifiedHudActive)
+            {
+                var quest = CastleCourtyardQuestManager.Instance;
+                if (quest == null || quest.CurrentStep != CourtyardQuestStep.NotStarted)
+                {
+                    string promptText = isConversing ? "[E] Tiếp tục hội thoại" : $"[E] Nói chuyện với {npcTitle}";
+                    GameplayHudRouter.SetContextPrompt(this, 20, promptText, HudNoticeKind.Action);
+                }
+            }
+
             // Only Server manages conversation cancellation by checking the active conversing client
             if (IsServer && isConversing && conversingClientId != ulong.MaxValue)
             {
@@ -294,7 +304,7 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
-            if (!isPlayerNearby) return;
+            if (GameplayHudRouter.IsUnifiedHudActive || !isPlayerNearby) return;
 
             var quest = CastleCourtyardQuestManager.Instance;
             if (quest != null && quest.CurrentStep == CourtyardQuestStep.NotStarted) return;

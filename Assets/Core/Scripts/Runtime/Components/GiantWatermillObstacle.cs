@@ -53,9 +53,15 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (bypass.Value || boat == null || Mathf.Abs(boat.transform.position.z - transform.position.z) > 18) return;
-            GUI.Box(new Rect(20, 85, 650, 60), !BeaconsLit ? "Thắp sáng cả hai hải đăng để mở đường qua cối xay." :
+            string msg = !BeaconsLit ? "Thắp sáng cả hai hải đăng để mở đường qua cối xay." :
                 IsOpenWindow ? "CỬA MỞ! Con giữ thẳng mũi thuyền. Ba nhấn Space liên tục để nước rút!" :
-                "Chờ cối xay dừng ở góc chéo. Chu kỳ 8 giây, khoảng trống 2,5 giây.");
+                "Chờ cối xay dừng ở góc chéo. Chu kỳ 8 giây, khoảng trống 2,5 giây.";
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.SetContinuousQuest(this, 32, "MÀN 2 · CỐI XAY", "Vượt Cối Xay Nước Khổng Lồ", msg);
+                return;
+            }
+            GUI.Box(new Rect(20, 85, 650, 60), msg);
         }
     }
 }

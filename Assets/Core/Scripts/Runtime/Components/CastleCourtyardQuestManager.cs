@@ -112,6 +112,13 @@ namespace Blocks.Gameplay.Core
                     activeSpeaker = "";
                 }
             }
+
+            if (IsSpawned && GameplayHudRouter.IsUnifiedHudActive &&
+                CurrentStep != CourtyardQuestStep.NotStarted && CurrentStep != CourtyardQuestStep.Completed)
+            {
+                GetQuestCardContent(out string title, out string detail, out string subNote);
+                GameplayHudRouter.SetContinuousQuest(this, 20, "MÀN 1 · SÂN THÀNH", title, detail, subNote);
+            }
         }
 
         /// <summary>
@@ -123,7 +130,7 @@ namespace Blocks.Gameplay.Core
             if (currentStep.Value == (int)CourtyardQuestStep.NotStarted)
             {
                 currentStep.Value = (int)CourtyardQuestStep.TalkToFrontGuard;
-                ShowDialogueRpc("Nhiệm vụ mới", "Cổng trước đã bị chặn! Hãy tìm người trong sân lâu đài để tìm cách thoát.", 5f);
+                ShowQuestNoticeRpc("Nhiệm vụ mới", "Cổng trước đã bị chặn! Hãy tìm người trong sân lâu đài để tìm cách thoát.", 5f);
             }
         }
 
@@ -141,7 +148,7 @@ namespace Blocks.Gameplay.Core
             if (!IsServer) return;
             hasKey.Value = true;
             AdvanceStep(CourtyardQuestStep.ReturnKeyToRearGuard);
-            ShowDialogueRpc("Nhặt vật phẩm", "Đã tìm thấy Chìa Khóa Cổng Sau! Mau quay lại gặp Người Gác Cổng Sau.", 5f);
+            ShowQuestNoticeRpc("Nhặt vật phẩm", "Đã tìm thấy Chìa Khóa Cổng Sau! Mau quay lại gặp Người Gác Cổng Sau.", 5f);
         }
 
         public void UnlockRearGate()
@@ -149,7 +156,24 @@ namespace Blocks.Gameplay.Core
             if (!IsServer) return;
             AdvanceStep(CourtyardQuestStep.RearGateUnlocked);
             OpenRearGateWithAnimationRpc();
-            ShowDialogueRpc("Đội Trưởng Cổng Sau", "Cổng sau đã mở! Mau bước qua cầu đá phía sau để thoát khỏi lâu đài!", 6f);
+            ShowQuestNoticeRpc("Đội Trưởng Cổng Sau", "Cổng sau đã mở! Mau bước qua cầu đá phía sau để thoát khỏi lâu đài!", 6f);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void ShowQuestNoticeRpc(string speaker, string message, float duration)
+        {
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.PushNotice($"{speaker}: {message}", duration, HudNoticeKind.Action);
+            }
+            else
+            {
+                activeSpeaker = speaker;
+                activeSubtitle = message;
+                activePage = 1;
+                activeTotalPages = 1;
+                subtitleTimer = duration;
+            }
         }
 
         [Rpc(SendTo.Everyone)]
@@ -230,6 +254,39 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        private void GetQuestCardContent(out string title, out string detail, out string subNote)
+        {
+            subNote = null;
+            switch (CurrentStep)
+            {
+                case CourtyardQuestStep.TalkToFrontGuard:
+                    title = "Tìm Người Gác Cổng Trước";
+                    detail = "Nói chuyện với Người Gác Cổng Trước ([E]) để hỏi lối thoát.";
+                    break;
+                case CourtyardQuestStep.TalkToRearGuard:
+                    title = "Gặp Đội Trưởng Cổng Sau";
+                    detail = "Đi tới cuối sân thành, nói chuyện với Đội Trưởng Cổng Sau ([E]).";
+                    break;
+                case CourtyardQuestStep.FindKey:
+                    title = "Tìm Chìa Khóa Cổng Sau";
+                    detail = "Leo cầu thang lên Tường Thành để tìm Chìa Khóa Cổng Sau.";
+                    subNote = "! Cảnh báo: Không nhảy xuống bên ngoài tường thành!";
+                    break;
+                case CourtyardQuestStep.ReturnKeyToRearGuard:
+                    title = "Mở Cổng Sau Lâu Đài";
+                    detail = "Đem Chìa Khóa quay lại giao cho Đội Trưởng Cổng Sau ([E]).";
+                    break;
+                case CourtyardQuestStep.RearGateUnlocked:
+                    title = "Thoát Khỏi Lâu Đài";
+                    detail = "Bước qua Cổng Sau và cầu đá để hoàn thành màn chơi!";
+                    break;
+                default:
+                    title = "";
+                    detail = "";
+                    break;
+            }
+        }
+
         public string GetCurrentObjectiveHint()
         {
             switch (CurrentStep)
@@ -256,26 +313,29 @@ namespace Blocks.Gameplay.Core
             if (CurrentStep == CourtyardQuestStep.NotStarted || CurrentStep == CourtyardQuestStep.Completed)
                 return;
 
-            // 1. Objective HUD Tracker (Top-Center)
-            string objective = GetCurrentObjectiveHint();
-            if (!string.IsNullOrEmpty(objective))
+            // 1. Objective HUD Tracker (Top-Center fallback only when CoreHUD unified card is inactive)
+            if (!GameplayHudRouter.IsUnifiedHudActive)
             {
-                float hudWidth = 580f;
-                float hudHeight = 36f;
-                Rect hudRect = new Rect((Screen.width - hudWidth) / 2f, 20f, hudWidth, hudHeight);
-
-                GUI.color = new Color(0f, 0f, 0f, 0.75f);
-                GUI.DrawTexture(hudRect, Texture2D.whiteTexture);
-                GUI.color = Color.white;
-
-                var hudStyle = new GUIStyle(GUI.skin.label)
+                string objective = GetCurrentObjectiveHint();
+                if (!string.IsNullOrEmpty(objective))
                 {
-                    alignment = TextAnchor.MiddleCenter,
-                    fontSize = 17,
-                    fontStyle = FontStyle.Bold,
-                    normal = { textColor = new Color(1f, 0.9f, 0.4f) }
-                };
-                GUI.Label(hudRect, objective, hudStyle);
+                    float hudWidth = 580f;
+                    float hudHeight = 36f;
+                    Rect hudRect = new Rect((Screen.width - hudWidth) / 2f, 20f, hudWidth, hudHeight);
+
+                    GUI.color = new Color(0f, 0f, 0f, 0.75f);
+                    GUI.DrawTexture(hudRect, Texture2D.whiteTexture);
+                    GUI.color = Color.white;
+
+                    var hudStyle = new GUIStyle(GUI.skin.label)
+                    {
+                        alignment = TextAnchor.MiddleCenter,
+                        fontSize = 17,
+                        fontStyle = FontStyle.Bold,
+                        normal = { textColor = new Color(1f, 0.9f, 0.4f) }
+                    };
+                    GUI.Label(hudRect, objective, hudStyle);
+                }
             }
 
             // 2. Subtitle Dialogue Box (Bottom-Center)

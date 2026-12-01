@@ -63,6 +63,25 @@ namespace Blocks.Gameplay.Core
                 if (local != null && Contains(local.transform.position)) InteractRpc();
             }
             Present();
+            if (boss.State == ChaseState.Chasing && GameplayHudRouter.IsUnifiedHudActive)
+            {
+                var local = LocalPlayer();
+                if (local != null)
+                {
+                    GameplayHudRouter.SetContinuousQuest(this, 30, "MÀN 1 · RỪNG SÂU", ObstacleTitle(), Hint(local));
+                }
+            }
+        }
+
+        protected virtual string ObstacleTitle()
+        {
+            switch (QuestKey)
+            {
+                case "tree": return "Vượt Cây Đổ Chắn Đường";
+                case "mud": return "Vượt Vùng Bùn Lún";
+                case "chasm": return "Vượt Vực Sâu Sập Cầu";
+                default: return "Vượt Cổng Lâu Đài";
+            }
         }
 
         protected virtual void ServerTick() { }
@@ -114,6 +133,7 @@ namespace Blocks.Gameplay.Core
 
         protected virtual void OnGUI()
         {
+            if (GameplayHudRouter.IsUnifiedHudActive) return;
             if (!IsSpawned || boss == null || boss.State != ChaseState.Chasing) return;
             var local = LocalPlayer();
             if (local == null) return;

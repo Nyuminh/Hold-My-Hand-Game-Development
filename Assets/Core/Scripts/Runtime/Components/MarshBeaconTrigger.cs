@@ -157,8 +157,15 @@ namespace Blocks.Gameplay.Core
 
         public static void DrawWorldHint(Vector3 worldPosition, string message)
         {
+            if (string.IsNullOrEmpty(message)) return;
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.SetContextPrompt(typeof(LighthouseHud), 25, message, HudNoticeKind.Action);
+                return;
+            }
+
             var camera = Camera.main;
-            if (camera == null || string.IsNullOrEmpty(message)) return;
+            if (camera == null) return;
 
             Vector3 screen = camera.WorldToScreenPoint(worldPosition + Vector3.up * 1.25f);
             if (screen.z <= 0) return;
@@ -180,6 +187,14 @@ namespace Blocks.Gameplay.Core
 
         public static void DrawObjective(string message)
         {
+            if (string.IsNullOrEmpty(message)) return;
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.SetContinuousQuest(typeof(MarshBeaconTrigger), 30, "MÀN 2 · HẢI ĐĂNG",
+                    "Thắp Sáng Hai Hải Đăng", message);
+                return;
+            }
+
             objectiveStyle ??= new GUIStyle(GUI.skin.box)
             {
                 alignment = TextAnchor.MiddleCenter,
