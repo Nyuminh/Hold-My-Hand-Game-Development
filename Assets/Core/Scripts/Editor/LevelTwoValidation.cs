@@ -70,7 +70,7 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
                     child.GetComponent<NetworkObject>().SpawnWithOwnership(0);
                     child.GetComponent<CoopBoostThrowAbility>().SetRole(false);
                     dad.GetComponent<CoopBoostThrowAbility>().SetRole(true);
-                    foreach (var p in UnityEngine.Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None)) p.CoreInput.enabled = false;
+                    foreach (var p in UnityEngine.Object.FindObjectsByType<CorePlayerManager>()) p.CoreInput.enabled = false;
                     boat.MountPlayer(dad.gameObject, true); boat.MountPlayer(child, false);
                     Check(boat.GetBoatWorldForward().z > 0.99f, "Blender bow axis points downstream");
                     boat.transform.position = new Vector3(100, 0.53f, 88);
@@ -84,7 +84,7 @@ namespace Blocks.Gameplay.Core.LevelTwoAuthoring
                     Check(boat.transform.position.z > before.z + 0.1f, "current trigger moves crewed boat without rowing");
                     Check(boat.ExternalDriftVelocity.magnitude <= 5.01f, "drift bounded");
                     boat.enabled = false;
-                    var gates = UnityEngine.Object.FindObjectsByType<RiverSlalomGate>(FindObjectsSortMode.None).OrderBy(g => g.gateNumber).ToArray();
+                    var gates = UnityEngine.Object.FindObjectsByType<RiverSlalomGate>().OrderBy(g => g.gateNumber).ToArray();
                     Vector3 a = gates[1].transform.position - Vector3.forward;
                     Check(!gates[1].TryCross(a, a + Vector3.forward * 2), "gate 2 rejects out-of-order crossing");
                     foreach (var gate in gates)

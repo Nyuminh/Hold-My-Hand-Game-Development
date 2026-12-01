@@ -192,7 +192,7 @@ namespace Blocks.Gameplay.Core.Validation
                     if (dadObject == null) return;
 
                     dadObject.name = "The Dad E2E";
-                    var existingChild = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None)
+                    var existingChild = Object.FindObjectsByType<CorePlayerManager>()
                         .FirstOrDefault(p => !LevelOnePlayer.IsDad(p));
 
                     if (existingChild == null)
@@ -220,7 +220,7 @@ namespace Blocks.Gameplay.Core.Validation
                         existingChild.GetComponent<CoopBoostThrowAbility>().SetRole(false);
                     }
 
-                    foreach (var actor in Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None))
+                    foreach (var actor in Object.FindObjectsByType<CorePlayerManager>())
                     {
                         actor.CoreInput.enabled = false;
                         actor.CoreMovement.enabled = false;
@@ -368,7 +368,7 @@ namespace Blocks.Gameplay.Core.Validation
                         childObj.GetComponent<CoreMovement>().SetPosition(dad.transform.position + Vector3.right * 1.5f);
                     }
 
-                    foreach (var a in Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None))
+                    foreach (var a in Object.FindObjectsByType<CorePlayerManager>())
                     {
                         a.CoreInput.enabled = false;
                         a.CoreMovement.enabled = false;
@@ -394,7 +394,7 @@ namespace Blocks.Gameplay.Core.Validation
                     Check(boat.GetBoatWorldForward().z > 0.99f, "[Level 2 Stage 1] Boat bow aligned downstream");
 
                     boat.enabled = false;
-                    var gates = Object.FindObjectsByType<RiverSlalomGate>(FindObjectsSortMode.None)
+                    var gates = Object.FindObjectsByType<RiverSlalomGate>()
                         .OrderBy(g => g.gateNumber).ToArray();
                     Check(gates.Length >= 3, "[Level 2 Stage 1] 3 River Slalom gates found");
 

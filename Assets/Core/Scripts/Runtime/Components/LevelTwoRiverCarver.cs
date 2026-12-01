@@ -14,7 +14,7 @@ namespace Blocks.Gameplay.Core
         private void Awake()
         {
             var ground = Terrain.activeTerrain;
-            if (ground == null) ground = FindFirstObjectByType<Terrain>();
+            if (ground == null) ground = FindAnyObjectByType<Terrain>();
             if (ground == null || ground.terrainData == null) return;
 
             // Clone TerrainData in memory so the shared on-disk Demo.asset is never modified.

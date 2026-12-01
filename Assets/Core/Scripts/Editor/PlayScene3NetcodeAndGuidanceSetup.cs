@@ -55,7 +55,7 @@ namespace Blocks.Gameplay.Core
             EnsureNetworkObject("Pushable_Boulder");
 
             // Also check for any GameObject with NetworkBehaviour that doesn't have NetworkObject
-            var allNetworkBehaviours = Object.FindObjectsByType<NetworkBehaviour>(FindObjectsSortMode.None);
+            var allNetworkBehaviours = Object.FindObjectsByType<NetworkBehaviour>();
             foreach (var nb in allNetworkBehaviours)
             {
                 if (nb.GetComponent<NetworkObject>() == null)
@@ -66,7 +66,7 @@ namespace Blocks.Gameplay.Core
             }
 
             // 4. Add Directional Guidance (TutorialObjectiveDirector + UIDocument)
-            var existingDirector = Object.FindObjectsByType<TutorialObjectiveDirector>(FindObjectsSortMode.None);
+            var existingDirector = Object.FindObjectsByType<TutorialObjectiveDirector>();
             GameObject directorGo;
             TutorialObjectiveDirector directorComp;
             if (existingDirector.Length > 0)

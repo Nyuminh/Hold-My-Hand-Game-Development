@@ -42,7 +42,9 @@ namespace Blocks.Gameplay.Core
 
         [Header("Scene")]
         [Tooltip("Tên scene game sẽ load khi bấm PLAY")]
+#pragma warning disable CS0414
         [SerializeField] private string gameSceneName = "[BB] Core MultiplayerSession";
+#pragma warning restore CS0414
 
         [Header("Polling")]
         [Tooltip("Khoảng cách giữa các lần poll lobby state (giây)")]

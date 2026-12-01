@@ -35,7 +35,9 @@ namespace Blocks.Gameplay.Core
 
         [Header("Tương tác & Hiệu ứng")]
         [SerializeField] private float dropDuration = 0.85f;
+#pragma warning disable CS0414
         [SerializeField] private KeyCode kickKey = KeyCode.F;
+#pragma warning restore CS0414
 
         public bool IsLadderDropped => isDropped;
 

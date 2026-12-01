@@ -32,6 +32,7 @@ namespace Blocks.Gameplay.Core
             FixObstructions();
             EnsureObjectiveDirector();
             EnsureRespawnManager();
+            EnsureSoloPracticeManager();
         }
 
         private void Start()
@@ -93,6 +94,15 @@ namespace Blocks.Gameplay.Core
                 var respawnGo = new GameObject("PlayScene3_RespawnManager");
                 respawnGo.AddComponent<PlayScene3RespawnManager>();
                 Debug.Log("<color=green>[PlayScene3] Đã kích hoạt Quản Lý Điểm Hồi Sinh (Checkpoints & Fall Damage Zone)!</color>");
+            }
+        }
+
+        private void EnsureSoloPracticeManager()
+        {
+            if (FindAnyObjectByType<PlayScene3SoloPracticeManager>() == null)
+            {
+                var soloGo = new GameObject("PlayScene3_SoloPracticeManager");
+                soloGo.AddComponent<PlayScene3SoloPracticeManager>();
             }
         }
     }

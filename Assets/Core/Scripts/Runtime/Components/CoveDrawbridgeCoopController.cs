@@ -1,5 +1,5 @@
 using Unity.Netcode;
-﻿using System.Collections;
+using System.Collections;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -133,7 +133,7 @@ namespace Blocks.Gameplay.Core
             base.OnNetworkDespawn();
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void ReleasePinServerRpc()
         {
             netIsPinReleased.Value = true;
@@ -146,7 +146,7 @@ namespace Blocks.Gameplay.Core
             if (!isPinReleased) StartCoroutine(ReleasePinRoutine());
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void LowerBridgeServerRpc()
         {
             netIsBridgeOpened.Value = true;
@@ -159,7 +159,7 @@ namespace Blocks.Gameplay.Core
             if (!isBridgeOpened) LowerBridgeRoutine();
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void PressLatchServerRpc()
         {
             netIsLatchPressed.Value = true;
@@ -173,7 +173,7 @@ namespace Blocks.Gameplay.Core
             if (!isLatchPressed) StartCoroutine(PressLatchRoutine());
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void UpdateCrankProgressServerRpc(float delta)
         {
             float newProg = Mathf.Clamp01(netCrankProgress.Value + delta);
@@ -363,7 +363,7 @@ namespace Blocks.Gameplay.Core
 
         private void CachePlayers()
         {
-            cachedControllers = Object.FindObjectsByType<CharacterController>(FindObjectsSortMode.None);
+            cachedControllers = Object.FindObjectsByType<CharacterController>();
         }
 
         #endregion
@@ -741,7 +741,7 @@ namespace Blocks.Gameplay.Core
         private bool IsAnyPlayerInCoveZone()
         {
             if (cachedControllers == null || cachedControllers.Length == 0)
-                cachedControllers = FindObjectsOfType<CharacterController>();
+                cachedControllers = FindObjectsByType<CharacterController>();
             if (cachedControllers != null)
             {
                 foreach (var cc in cachedControllers)

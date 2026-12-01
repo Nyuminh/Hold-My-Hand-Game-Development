@@ -176,6 +176,20 @@ namespace Blocks.Gameplay.Core
             NetworkVariableReadPermission.Everyone,
             NetworkVariableWritePermission.Server);
 
+        private readonly NetworkVariable<bool> netIsGateClosed = new NetworkVariable<bool>(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server);
+
+        private bool isGateClosed = false;
+        private Transform gateFrontLeft, gateFrontRight;
+        private Transform gateBackLeft, gateBackRight;
+        private BoxCollider gateFrontCol, gateBackCol;
+        private Quaternion gateLeftTargetRot = Quaternion.Euler(0f, -90f, 0f);
+        private Quaternion gateRightTargetRot = Quaternion.Euler(0f, 90f, 0f);
+
+        public bool IsGateClosed => IsNetworkActive ? netIsGateClosed.Value : isGateClosed;
+
         public bool IsNetworkActive => NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsSpawned;
 
         public override void OnNetworkSpawn()
@@ -183,18 +197,22 @@ namespace Blocks.Gameplay.Core
             base.OnNetworkSpawn();
             netStage.OnValueChanged += OnStageNetworkChanged;
             netCrankProgress.OnValueChanged += OnCrankProgressNetworkChanged;
+            netIsGateClosed.OnValueChanged += OnGateNetworkChanged;
 
             if (IsServer)
             {
                 netStage.Value = currentStage;
                 netCrankProgress.Value = currentCrankProgress;
+                netIsGateClosed.Value = isGateClosed;
             }
             else
             {
                 currentStage = netStage.Value;
                 currentCrankProgress = netCrankProgress.Value;
+                isGateClosed = netIsGateClosed.Value;
                 ApplyStagePose(currentStage);
                 ApplyCrankVisuals(currentCrankProgress);
+                ApplySafetyGateVisuals(isGateClosed);
             }
         }
 
@@ -203,6 +221,13 @@ namespace Blocks.Gameplay.Core
             base.OnNetworkDespawn();
             netStage.OnValueChanged -= OnStageNetworkChanged;
             netCrankProgress.OnValueChanged -= OnCrankProgressNetworkChanged;
+            netIsGateClosed.OnValueChanged -= OnGateNetworkChanged;
+        }
+
+        private void OnGateNetworkChanged(bool oldVal, bool newVal)
+        {
+            isGateClosed = newVal;
+            ApplySafetyGateVisuals(newVal);
         }
 
         private void OnStageNetworkChanged(ElevatorStage oldVal, ElevatorStage newVal)
@@ -229,6 +254,7 @@ namespace Blocks.Gameplay.Core
             if (liftPlatform != null)
             {
                 liftPlatform.position = Vector3.Lerp(liftLowPosition, liftHighPosition, progress);
+                Physics.SyncTransforms();
             }
 
             if (progress >= 1f && pressurePlatePad != null)
@@ -236,6 +262,9 @@ namespace Blocks.Gameplay.Core
                 Vector3 lp = pressurePlatePad.localPosition;
                 lp.y = padPressedLocalY;
                 pressurePlatePad.localPosition = lp;
+
+                // Cập bến Zone 3 -> Tự động mở cổng then cài để Con bước ra ngay lập tức!
+                SetSafetyGateState(false);
             }
 
             UpdateCables();
@@ -278,7 +307,7 @@ namespace Blocks.Gameplay.Core
             UpdateCables();
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         public void UpdateCrankProgressServerRpc(float deltaProgress)
         {
             float newProg = Mathf.Clamp01(netCrankProgress.Value + deltaProgress);
@@ -289,7 +318,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         public void RequestRollBoulderServerRpc()
         {
             if (netStage.Value == ElevatorStage.ConAtZone3_NeedsBoulder && !IsMoving)
@@ -306,7 +335,7 @@ namespace Blocks.Gameplay.Core
             activeMotionRoutine = StartCoroutine(RollBoulderRoutine());
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         public void RequestDadReleaseClutchServerRpc()
         {
             if (netStage.Value == ElevatorStage.BoulderPlaced_WaitingDad && !IsMoving)
@@ -322,7 +351,7 @@ namespace Blocks.Gameplay.Core
             activeMotionRoutine = StartCoroutine(DadReleaseClutchRoutine());
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         public void RequestReturnToIsletServerRpc()
         {
             if (netStage.Value == ElevatorStage.BothUnlocked_ReadyReturn && !IsMoving)
@@ -339,7 +368,7 @@ namespace Blocks.Gameplay.Core
             activeMotionRoutine = StartCoroutine(ReturnToIsletRoutine());
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         public void RequestSecondRideServerRpc()
         {
             if (netStage.Value == ElevatorStage.ThangAtIslet_ReadyDad && !IsMoving)
@@ -356,7 +385,7 @@ namespace Blocks.Gameplay.Core
             activeMotionRoutine = StartCoroutine(SecondRideRoutine());
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         public void CompleteWirePuzzleServerRpc()
         {
             netStage.Value = ElevatorStage.BothUnlocked_ReadyReturn;
@@ -415,6 +444,7 @@ namespace Blocks.Gameplay.Core
         private void Start()
         {
             CacheInitialTransforms();
+            ConfigureLiftPlatformPhysicsAndGates();
             SetToInitialPose();
             UpdateCables();
         }
@@ -434,6 +464,7 @@ namespace Blocks.Gameplay.Core
                 }
             }
             CheckPlayerProximityAndInput();
+            HandleSafetyGateInteraction();
             UpdateCables();
         }
 
@@ -1154,7 +1185,7 @@ namespace Blocks.Gameplay.Core
             if (dad != null) return dad.transform;
             dad = GameObject.Find("Dad");
             if (dad != null) return dad.transform;
-            var managers = FindObjectsOfType<CorePlayerManager>();
+            var managers = FindObjectsByType<CorePlayerManager>();
             foreach (var m in managers)
             {
                 if (IsPlayerDad(m.transform))
@@ -2231,6 +2262,208 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        private void ConfigureLiftPlatformPhysicsAndGates()
+        {
+            if (liftPlatform == null)
+            {
+                var found = GameObject.Find("Crane_Lift_Platform");
+                if (found != null) liftPlatform = found.transform;
+            }
+            if (liftPlatform == null) return;
+
+            // Tắt Interpolate trên Kinematic Rigidbody để Collider luôn đồng bộ tức thì với transform.position
+            var rb = liftPlatform.GetComponent<Rigidbody>();
+            if (rb != null)
+            {
+                rb.isKinematic = true;
+                rb.interpolation = RigidbodyInterpolation.None;
+            }
+
+            // Đảm bảo có ElevatorPassengerCarrier ngay trên liftPlatform hoặc con của nó
+            if (liftPlatform.GetComponentInChildren<ElevatorPassengerCarrier>() == null)
+            {
+                var triggerGo = new GameObject("PassengerCarrierTrigger");
+                triggerGo.transform.SetParent(liftPlatform, false);
+                triggerGo.transform.localPosition = new Vector3(0f, 1.0f, 0f);
+                var box = triggerGo.AddComponent<BoxCollider>();
+                box.isTrigger = true;
+                triggerGo.AddComponent<ElevatorPassengerCarrier>();
+            }
+
+            // Tạo 2 cổng then cài 2 cánh đối xứng kiểu Minecraft ở 2 đầu lối vào Z+ và Z-
+            if (gateFrontLeft == null)
+            {
+                CreateDoubleFenceGate("Safety_Gate_Front", 1.18f, out gateFrontLeft, out gateFrontRight, out gateFrontCol);
+            }
+            if (gateBackLeft == null)
+            {
+                CreateDoubleFenceGate("Safety_Gate_Back", -1.18f, out gateBackLeft, out gateBackRight, out gateBackCol);
+            }
+
+            ApplySafetyGateVisuals(IsGateClosed, instant: true);
+        }
+
+        private void CreateDoubleFenceGate(string gateName, float zLocalPos, out Transform leftLeaf, out Transform rightLeaf, out BoxCollider gateCol)
+        {
+            var existing = liftPlatform.Find(gateName);
+            if (existing != null)
+            {
+                Destroy(existing.gameObject);
+            }
+
+            var rootGo = new GameObject(gateName);
+            rootGo.transform.SetParent(liftPlatform, false);
+            rootGo.transform.localPosition = new Vector3(0f, 0.09f, zLocalPos);
+
+            // Lấy đúng tông màu gỗ cổ xám-nâu của cabin Crane_Lift_Platform
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Material matWood = new Material(shader) { color = new Color(0.40f, 0.35f, 0.29f) };
+            Material matDarkWood = new Material(shader) { color = new Color(0.28f, 0.24f, 0.19f) };
+            matWood.SetFloat("_Smoothness", 0.15f);
+            matDarkWood.SetFloat("_Smoothness", 0.15f);
+
+            // Cánh trái: bản lề tại x = -1.12f, vươn về giữa (+1.10m)
+            var leftGo = new GameObject("Gate_Leaf_L");
+            leftGo.transform.SetParent(rootGo.transform, false);
+            leftGo.transform.localPosition = new Vector3(-1.12f, 0f, 0f);
+            BuildMinecraftGateLeaf(leftGo.transform, +1f, matWood, matDarkWood);
+            leftLeaf = leftGo.transform;
+
+            // Cánh phải: bản lề tại x = +1.12f, vươn về giữa (-1.10m)
+            var rightGo = new GameObject("Gate_Leaf_R");
+            rightGo.transform.SetParent(rootGo.transform, false);
+            rightGo.transform.localPosition = new Vector3(1.12f, 0f, 0f);
+            BuildMinecraftGateLeaf(rightGo.transform, -1f, matWood, matDarkWood);
+            rightLeaf = rightGo.transform;
+
+            // Collider chắn ngang khi cổng đang đóng (tắt hoàn toàn khi mở)
+            gateCol = rootGo.AddComponent<BoxCollider>();
+            gateCol.center = new Vector3(0f, 0.55f, 0f);
+            gateCol.size = new Vector3(2.24f, 0.95f, 0.16f);
+            gateCol.isTrigger = false;
+        }
+
+        private static void BuildMinecraftGateLeaf(Transform pivot, float dirSign, Material matWood, Material matDarkWood)
+        {
+            // Kiểu cổng then cài Minecraft: 2 thanh ngang song song + 1 thanh dọc bản lề + 1 thanh dọc chốt giữa
+            float leafWidth = 1.08f;
+            float midX = dirSign * (leafWidth * 0.5f);
+            float endX = dirSign * (leafWidth - 0.06f);
+
+            // Thanh dọc sát bản lề
+            CreateGatePart(pivot, "Side_Post", PrimitiveType.Cube, new Vector3(dirSign * 0.06f, 0.52f, 0f), new Vector3(0.12f, 0.92f, 0.11f), matDarkWood);
+            // Thanh dọc chốt ở giữa cổng
+            CreateGatePart(pivot, "Center_Latch", PrimitiveType.Cube, new Vector3(endX, 0.52f, 0f), new Vector3(0.12f, 0.72f, 0.11f), matDarkWood);
+            // Thanh ngang trên
+            CreateGatePart(pivot, "Top_Beam", PrimitiveType.Cube, new Vector3(midX, 0.76f, 0f), new Vector3(leafWidth, 0.15f, 0.09f), matWood);
+            // Thanh ngang dưới
+            CreateGatePart(pivot, "Bottom_Beam", PrimitiveType.Cube, new Vector3(midX, 0.34f, 0f), new Vector3(leafWidth, 0.15f, 0.09f), matWood);
+        }
+
+        private static Transform CreateGatePart(Transform parent, string name, PrimitiveType type, Vector3 localPos, Vector3 localScale, Material mat)
+        {
+            var go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = localScale;
+            var col = go.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            var rend = go.GetComponent<MeshRenderer>();
+            if (rend != null && mat != null) rend.sharedMaterial = mat;
+            return go.transform;
+        }
+
+        private void HandleSafetyGateInteraction()
+        {
+            if (liftPlatform == null) return;
+
+            // Xoay mượt 2 cánh cổng kiểu Minecraft (mở đôi đối xứng ±90 độ)
+            float t = Time.deltaTime * 10f;
+            if (gateFrontLeft != null) gateFrontLeft.localRotation = Quaternion.Slerp(gateFrontLeft.localRotation, gateLeftTargetRot, t);
+            if (gateFrontRight != null) gateFrontRight.localRotation = Quaternion.Slerp(gateFrontRight.localRotation, gateRightTargetRot, t);
+            if (gateBackLeft != null) gateBackLeft.localRotation = Quaternion.Slerp(gateBackLeft.localRotation, Quaternion.Inverse(gateLeftTargetRot), t);
+            if (gateBackRight != null) gateBackRight.localRotation = Quaternion.Slerp(gateBackRight.localRotation, Quaternion.Inverse(gateRightTargetRot), t);
+
+            bool nearPlatform = false;
+            var players = GetAllPlayerTransforms();
+            for (int i = 0; i < players.Count; i++)
+            {
+                if (players[i] == null) continue;
+                if (Vector3.Distance(players[i].position, liftPlatform.position) <= 3.8f)
+                {
+                    nearPlatform = true;
+                    break;
+                }
+            }
+
+            if (!nearPlatform) return;
+
+            bool closed = IsGateClosed;
+            if (string.IsNullOrEmpty(currentPrompt))
+            {
+                currentPrompt = closed
+                    ? "🔒 Cổng thang máy ĐANG ĐÓNG — Nhấn [F] để MỞ cổng đi ra"
+                    : "🚪 Cổng thang máy ĐANG MỞ — Nhấn [F] để ĐÓNG cổng gài lại";
+            }
+
+            bool pressedF = false;
+#if ENABLE_INPUT_SYSTEM
+            pressedF = Keyboard.current != null && Keyboard.current.fKey.wasPressedThisFrame;
+#else
+            pressedF = Input.GetKeyDown(KeyCode.F);
+#endif
+            if (pressedF)
+            {
+                SetSafetyGateState(!closed);
+                UISoundManager.PlayConfirm();
+            }
+        }
+
+        public void SetSafetyGateState(bool closed)
+        {
+            if (IsGateClosed == closed) return;
+            if (IsNetworkActive)
+            {
+                if (IsServer)
+                {
+                    netIsGateClosed.Value = closed;
+                }
+                else
+                {
+                    SetSafetyGateServerRpc(closed);
+                }
+            }
+            else
+            {
+                isGateClosed = closed;
+                ApplySafetyGateVisuals(closed);
+            }
+        }
+
+        [Rpc(SendTo.Server)]
+        private void SetSafetyGateServerRpc(bool closed)
+        {
+            netIsGateClosed.Value = closed;
+        }
+
+        private void ApplySafetyGateVisuals(bool closed, bool instant = false)
+        {
+            // Đóng: 0 độ (2 cánh khép khít ở giữa). Mở: 2 cánh mở đôi 90 độ ra phía ngoài cực gọn!
+            gateLeftTargetRot = closed ? Quaternion.identity : Quaternion.Euler(0f, -90f, 0f);
+            gateRightTargetRot = closed ? Quaternion.identity : Quaternion.Euler(0f, 90f, 0f);
+
+            if (instant)
+            {
+                if (gateFrontLeft != null) gateFrontLeft.localRotation = gateLeftTargetRot;
+                if (gateFrontRight != null) gateFrontRight.localRotation = gateRightTargetRot;
+                if (gateBackLeft != null) gateBackLeft.localRotation = Quaternion.Inverse(gateLeftTargetRot);
+                if (gateBackRight != null) gateBackRight.localRotation = Quaternion.Inverse(gateRightTargetRot);
+            }
+            if (gateFrontCol != null) gateFrontCol.enabled = closed;
+            if (gateBackCol != null) gateBackCol.enabled = closed;
+        }
+
         private void OnDrawGizmosSelected()
         {
             Gizmos.color = Color.yellow;
@@ -2249,6 +2482,7 @@ namespace Blocks.Gameplay.Core
     /// Trigger gắn trên sàn thang máy để di chuyển người chơi theo sàn thang máy.
     /// HOÀN TOÀN KHÔNG DÙNG SetParent() để tương thích 100% với Unity Netcode for GameObjects (tránh lỗi Invalid parenting).
     /// </summary>
+    [DefaultExecutionOrder(500)]
     public class ElevatorPassengerCarrier : MonoBehaviour
     {
         [Tooltip("Transform gốc của sàn thang máy để tính delta di chuyển")]
@@ -2256,7 +2490,12 @@ namespace Blocks.Gameplay.Core
 
         private readonly List<CharacterController> passengerCCs = new List<CharacterController>();
         private readonly List<Transform> nonCcPassengers = new List<Transform>();
+        private readonly Dictionary<CharacterController, Vector3> lockedLocalPositions = new Dictionary<CharacterController, Vector3>();
         private Vector3 lastPlatformPos;
+        private CharacterController[] cachedSceneCCs;
+        private float lastCacheTime;
+
+        private const float FloorTopLocalY = 0.12f; // Carriage_Floor có scale.y = 0.18 => mặt trên là +0.09f
 
         private void Awake()
         {
@@ -2265,6 +2504,16 @@ namespace Blocks.Gameplay.Core
                 platformRoot = transform.parent != null ? transform.parent : transform;
             }
             lastPlatformPos = platformRoot.position;
+
+            // Mở rộng trigger xuống sát mặt sàn để không bao giờ bị hụt chân (trước đây đáy trigger cao hơn mặt sàn 1m)
+            var box = GetComponent<BoxCollider>();
+            if (box != null && platformRoot != null)
+            {
+                box.isTrigger = true;
+                Vector3 localInPlatform = platformRoot.InverseTransformPoint(transform.position);
+                box.center = new Vector3(0f, 1.1f - localInPlatform.y, 0f);
+                box.size = new Vector3(2.8f, 3.0f, 2.8f);
+            }
         }
 
         public void OnEnable()
@@ -2277,24 +2526,16 @@ namespace Blocks.Gameplay.Core
 
         public void OnTriggerEnter(Collider other)
         {
-            // Kiểm tra CharacterController (Player Dad/Son)
-            CharacterController cc = other.GetComponent<CharacterController>();
-            if (cc == null)
-            {
-                cc = other.GetComponentInParent<CharacterController>();
-            }
-
+            CharacterController cc = other.GetComponent<CharacterController>() ?? other.GetComponentInParent<CharacterController>();
             if (cc != null)
             {
                 if (!passengerCCs.Contains(cc))
                 {
                     passengerCCs.Add(cc);
-                    Debug.Log($"<color=cyan>[Elevator] Người chơi '{cc.gameObject.name}' đã bước lên thang máy!</color>");
                 }
                 return;
             }
 
-            // Nếu vật thể khác không dùng CharacterController (ví dụ vật phẩm, companion)
             if (other.CompareTag("Player") || other.name.Contains("Dad") || other.name.Contains("Son"))
             {
                 Transform targetRoot = other.transform.root != null ? other.transform.root : other.transform;
@@ -2307,38 +2548,50 @@ namespace Blocks.Gameplay.Core
 
         private void OnTriggerExit(Collider other)
         {
-            CharacterController cc = other.GetComponent<CharacterController>();
-            if (cc == null)
-            {
-                cc = other.GetComponentInParent<CharacterController>();
-            }
-
+            CharacterController cc = other.GetComponent<CharacterController>() ?? other.GetComponentInParent<CharacterController>();
             if (cc != null)
             {
-                // Nếu thang máy đang bay qua vực, kiểm tra xem người chơi có thực sự ở ngoài không
-                // Tránh tình trạng trigger exit giả mid-air làm rơi người chơi
-                if (platformRoot != null)
+                if (platformRoot != null && IsInsidePlatformBounds(cc.transform.position, platformRoot.position))
                 {
-                    Vector3 localPos = platformRoot.InverseTransformPoint(cc.transform.position);
-                    bool isInsideCabin = Mathf.Abs(localPos.x) <= 1.5f && Mathf.Abs(localPos.z) <= 1.5f && localPos.y >= -0.5f && localPos.y <= 3.0f;
-                    if (isInsideCabin && CraneElevatorController.Instance != null && CraneElevatorController.Instance.IsMoving)
-                    {
-                        return; // Vẫn đang an toàn trong cabin khi đang di chuyển
-                    }
+                    return;
                 }
 
-                if (passengerCCs.Contains(cc))
-                {
-                    passengerCCs.Remove(cc);
-                    Debug.Log($"<color=gray>[Elevator] Người chơi '{cc.gameObject.name}' đã rời khỏi thang máy.</color>");
-                }
+                passengerCCs.Remove(cc);
                 return;
             }
 
             Transform targetRoot = other.transform.root != null ? other.transform.root : other.transform;
-            if (nonCcPassengers.Contains(targetRoot))
+            nonCcPassengers.Remove(targetRoot);
+        }
+
+        private static bool IsInsidePlatformBounds(Vector3 worldPos, Vector3 platformCenter)
+        {
+            Vector3 offset = worldPos - platformCenter;
+            return Mathf.Abs(offset.x) <= 1.65f &&
+                   Mathf.Abs(offset.z) <= 1.65f &&
+                   offset.y >= -0.5f &&
+                   offset.y <= 3.0f;
+        }
+
+        private void CollectStandingPassengers(Vector3 referencePlatformPos)
+        {
+            if (Time.unscaledTime - lastCacheTime > 0.5f || cachedSceneCCs == null)
             {
-                nonCcPassengers.Remove(targetRoot);
+                cachedSceneCCs = FindObjectsByType<CharacterController>();
+                lastCacheTime = Time.unscaledTime;
+            }
+
+            for (int i = 0; i < cachedSceneCCs.Length; i++)
+            {
+                var cc = cachedSceneCCs[i];
+                if (cc == null || !cc.enabled) continue;
+                if (IsInsidePlatformBounds(cc.transform.position, referencePlatformPos))
+                {
+                    if (!passengerCCs.Contains(cc))
+                    {
+                        passengerCCs.Add(cc);
+                    }
+                }
             }
         }
 
@@ -2349,51 +2602,130 @@ namespace Blocks.Gameplay.Core
             Vector3 currentPos = platformRoot.position;
             Vector3 delta = currentPos - lastPlatformPos;
 
-            if (delta.sqrMagnitude > 1e-8f)
-            {
-                bool isMovingAcross = CraneElevatorController.Instance != null && CraneElevatorController.Instance.IsMoving;
+            var ctrl = CraneElevatorController.Instance;
+            bool isMidAirOrMoving = ctrl != null &&
+                (ctrl.IsMoving ||
+                 (ctrl.CurrentCrankProgress > 0.005f && ctrl.CurrentCrankProgress < 0.995f));
+            bool isGateClosed = ctrl != null && ctrl.IsGateClosed;
+            bool shouldHoldPassengers = isMidAirOrMoving || isGateClosed || delta.sqrMagnitude > 1e-8f;
 
-                // Di chuyển tất cả CharacterController theo delta sàn
+            if (shouldHoldPassengers)
+            {
+                // Quét bổ sung các nhân vật đang đứng trên sàn tại vị trí frame trước
+                CollectStandingPassengers(lastPlatformPos);
+
+                bool isNetworked = NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening;
+                bool anyMoved = false;
+
                 for (int i = passengerCCs.Count - 1; i >= 0; i--)
                 {
                     var cc = passengerCCs[i];
-                    if (cc != null && cc.enabled)
-                    {
-                        // 1. Áp dụng delta di chuyển sàn chính xác
-                        cc.Move(delta);
-
-                        // 2. Nếu sàn đang bay ngang vực, giữ hành khách an toàn bên trong lồng cabin
-                        if (isMovingAcross)
-                        {
-                            Vector3 local = platformRoot.InverseTransformPoint(cc.transform.position);
-                            local.x = Mathf.Clamp(local.x, -0.95f, 0.95f);
-                            local.z = Mathf.Clamp(local.z, -0.90f, 0.90f);
-                            Vector3 clampedWorld = platformRoot.TransformPoint(local);
-                            cc.transform.position = new Vector3(clampedWorld.x, cc.transform.position.y, clampedWorld.z);
-
-                            // Giữ bám sàn ổn định
-                            cc.Move(Vector3.down * 0.02f);
-                        }
-                    }
-                    else if (cc == null)
+                    if (cc == null)
                     {
                         passengerCCs.RemoveAt(i);
+                        continue;
                     }
-                }
+                    if (!cc.enabled) continue;
 
-                // Di chuyển các transform khác
-                for (int i = nonCcPassengers.Count - 1; i >= 0; i--)
-                {
-                    var t = nonCcPassengers[i];
-                    if (t != null)
+                    // Nếu thang không ở giữa vực và cửa đang mở: cho phép hành khách rời khỏi thang tự do
+                    bool wasInside = IsInsidePlatformBounds(cc.transform.position, lastPlatformPos) ||
+                                     IsInsidePlatformBounds(cc.transform.position, currentPos);
+                    if (!wasInside)
                     {
-                        t.position += delta;
+                        if (!isMidAirOrMoving)
+                        {
+                            passengerCCs.RemoveAt(i);
+                            lockedLocalPositions.Remove(cc);
+                            continue;
+                        }
+                        // Nếu đang lơ lửng giữa vực mà đã khóa offset từ trước thì vẫn kéo về sàn
+                        if (!lockedLocalPositions.ContainsKey(cc))
+                        {
+                            passengerCCs.RemoveAt(i);
+                            continue;
+                        }
+                    }
+
+                    // Trong chế độ 2 người qua mạng: mỗi máy chỉ di chuyển nhân vật do máy đó sở hữu (IsOwner)
+                    if (isNetworked)
+                    {
+                        var netObj = cc.GetComponent<NetworkObject>() ?? cc.GetComponentInParent<NetworkObject>();
+                        if (netObj != null && netObj.IsSpawned && !netObj.IsOwner)
+                        {
+                            continue;
+                        }
+                    }
+
+                    bool isDummy = cc.GetComponent<SoloCompanionDummy>() != null;
+
+                    // Tính tọa độ cục bộ trên mặt sàn
+                    Vector3 local;
+                    if (isDummy && (isMidAirOrMoving || isGateClosed) && lockedLocalPositions.TryGetValue(cc, out var savedLocal))
+                    {
+                        // Dummy không tự đi lại => neo chặt tại vị trí cục bộ đã đứng trên sàn, không bao giờ trôi hay rơi
+                        local = savedLocal;
                     }
                     else
                     {
-                        nonCcPassengers.RemoveAt(i);
+                        Vector3 nextWorld = cc.transform.position + delta;
+                        local = platformRoot.InverseTransformPoint(nextWorld);
+                    }
+
+                    // Giữ hành khách gọn trong lòng sàn và LUÔN đứng TRÊN mặt sàn (y >= 0.12f, không lún vào collider sàn +0.09f)
+                    if (isMidAirOrMoving || isGateClosed)
+                    {
+                        local.x = Mathf.Clamp(local.x, -0.95f, 0.95f);
+                        local.z = Mathf.Clamp(local.z, -0.90f, 0.90f);
+                        if (local.y < FloorTopLocalY) local.y = FloorTopLocalY;
+                        lockedLocalPositions[cc] = local;
+                    }
+                    else
+                    {
+                        if (local.y < FloorTopLocalY) local.y = FloorTopLocalY;
+                    }
+
+                    Vector3 finalWorld = platformRoot.TransformPoint(local);
+
+                    cc.enabled = false;
+                    cc.transform.position = finalWorld;
+                    cc.enabled = true;
+                    anyMoved = true;
+
+                    // Triệt tiêu vận tốc rơi tích lũy khi đứng trên thang đang nâng/hạ hoặc đóng cửa
+                    if (isMidAirOrMoving || isGateClosed || delta.sqrMagnitude > 1e-8f)
+                    {
+                        var coreMove = cc.GetComponent<CoreMovement>();
+                        if (coreMove != null)
+                        {
+                            coreMove.ResetMovementForces();
+                        }
                     }
                 }
+
+                if (anyMoved)
+                {
+                    Physics.SyncTransforms();
+                }
+
+                if (delta.sqrMagnitude > 1e-8f)
+                {
+                    for (int i = nonCcPassengers.Count - 1; i >= 0; i--)
+                    {
+                        var t = nonCcPassengers[i];
+                        if (t != null)
+                        {
+                            t.position += delta;
+                        }
+                        else
+                        {
+                            nonCcPassengers.RemoveAt(i);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                lockedLocalPositions.Clear();
             }
 
             lastPlatformPos = currentPos;

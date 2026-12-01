@@ -146,13 +146,13 @@ namespace Blocks.Gameplay.Core.Validation
                     Check(gm != null && Vector3.Distance(player.transform.position, gm.GetSpawnPosition(net.LocalClientId)) < 3, "player arrives at level 3 start");
                     Check(Vector3.Distance(gm.GetSpawnPosition(0), gm.GetSpawnPosition(1)) > 1.2f, "two separate start spawn positions");
                     Check(Object.FindAnyObjectByType<TutorialManager>() == null && Object.FindAnyObjectByType<TutorialObjectiveDirector>() == null, "no tutorial session or objectives");
-                    Check(Object.FindObjectsByType<UIDocument>(FindObjectsSortMode.None).All(d => d.visualTreeAsset == null || d.visualTreeAsset.name != "TutorialHUD"), "no tutorial HUD");
-                    Check(Object.FindObjectsByType<NetworkManager>(FindObjectsSortMode.None).Length == 1, "only live NetworkManager remains");
+                    Check(Object.FindObjectsByType<UIDocument>().All(d => d.visualTreeAsset == null || d.visualTreeAsset.name != "TutorialHUD"), "no tutorial HUD");
+                    Check(Object.FindObjectsByType<NetworkManager>().Length == 1, "only live NetworkManager remains");
                     Check(actor.CoreMovement.enabled && actor.CoreMovement.IsMovementEnabled && actor.CoreInput.enabled, "movement and input unlocked");
                     var camera = actor.GetComponent<CoreCameraController>();
                     Check(camera.enabled && camera.ActiveCameraMode != null, "gameplay camera active");
-                    Check(CampaignProgress.Level("PlayScene4") == 3 && CampaignProgress.LastLevel == 3, "campaign correctly records level 3");
-                    foreach (var d in Object.FindObjectsByType<UIDocument>(FindObjectsSortMode.None))
+                    Check(CampaignProgress.Level("PlayScene3") == 3 && CampaignProgress.LastLevel == 3, "campaign correctly records level 3");
+                    foreach (var d in Object.FindObjectsByType<UIDocument>())
                         if (d.name == "LoadingScreenUI")
                         {
                             var root = d.rootVisualElement;

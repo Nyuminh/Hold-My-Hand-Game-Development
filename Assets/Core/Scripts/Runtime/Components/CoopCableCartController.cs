@@ -53,7 +53,9 @@ namespace Blocks.Gameplay.Core
         [Tooltip("Tốc độ quay trục tời (độ/giây) khi đang kéo")]
         [SerializeField] private float winchSpinSpeed = 240f;
         [Tooltip("Tốc độ quay cần tời (độ/giây)")]
+#pragma warning disable CS0414
         [SerializeField] private float leverSpinSpeed = 120f;
+#pragma warning restore CS0414
         [Tooltip("Ngưỡng coi là ĐÃ TỚI bờ B (mét)")]
         [SerializeField] private float arriveThreshold = 0.35f;
 
@@ -106,13 +108,13 @@ namespace Blocks.Gameplay.Core
             base.OnNetworkDespawn();
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void SetCrankingServerRpc(bool cranking)
         {
             netIsCranking.Value = cranking;
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void LockCableServerRpc()
         {
             netCableLocked.Value = true;
@@ -131,7 +133,9 @@ namespace Blocks.Gameplay.Core
         private bool m_LeverResolved;
         private string m_Prompt = "";
         private Transform m_LocalPlayer;
+#pragma warning disable CS0414
         private bool m_LatchPlayerInside;
+#pragma warning restore CS0414
 
         #region Unity Lifecycle
 

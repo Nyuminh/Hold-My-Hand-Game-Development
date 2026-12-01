@@ -144,7 +144,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void RemoveLockPinServerRpc()
         {
             netIsPinRemoved.Value = true;
@@ -163,7 +163,7 @@ namespace Blocks.Gameplay.Core
             ShowPrompt("✨ ĐÃ NHẢ CHỐT KHÓA! 🧔 Ba hãy quay cần tời bên bờ để xoay bánh răng đá!", Color.cyan, 4.0f);
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void UpdateCrankProgressServerRpc(float delta)
         {
             float newProg = Mathf.Clamp01(netCrankProgress.Value + delta);
@@ -332,7 +332,7 @@ namespace Blocks.Gameplay.Core
 
         private void CachePlayers()
         {
-            cachedControllers = FindObjectsOfType<CharacterController>();
+            cachedControllers = FindObjectsByType<CharacterController>();
         }
 
         #endregion

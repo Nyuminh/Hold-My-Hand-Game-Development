@@ -281,7 +281,9 @@ namespace Blocks.Gameplay.Shooter
                         instance.name += $"_{pool.Count.ToString()}_{prefab.name}";
                         HandleInstanceStateChange(instance);
                         var networkObject = instance.GetComponent<NetworkObject>();
+#pragma warning disable CS0618
                         networkObject.SetSceneObjectStatus();
+#pragma warning restore CS0618
 
                         if (extendedProperties)
                         {

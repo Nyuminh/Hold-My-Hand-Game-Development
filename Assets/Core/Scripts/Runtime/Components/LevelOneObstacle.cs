@@ -68,7 +68,7 @@ namespace Blocks.Gameplay.Core
         protected virtual void ServerTick() { }
         protected virtual void Present() { }
 
-        [Rpc(SendTo.Server, RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void InteractRpc(RpcParams rpcParams = default)
         {
             if (!NetworkManager.ConnectedClients.TryGetValue(rpcParams.Receive.SenderClientId, out var client) || client.PlayerObject == null) return;

@@ -94,7 +94,7 @@ namespace Blocks.Gameplay.Core
                     var visuals = childObject.GetComponent<PlayerRoleVisuals>();
                     if (visuals != null) ((NetworkVariable<bool>)typeof(PlayerRoleVisuals).GetField("m_IsDad", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(visuals)).Value = false;
                     childObject.GetComponent<CoreMovement>().SetPosition(dadObject.transform.position + Vector3.right * 1.5f);
-                    foreach (var actor in Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None))
+                    foreach (var actor in Object.FindObjectsByType<CorePlayerManager>())
                     { actor.CoreInput.enabled = false; actor.CoreMovement.enabled = false; }
                     Next(); return;
                 }
@@ -106,7 +106,7 @@ namespace Blocks.Gameplay.Core
                 {
                     Check(cp.Checkpoint == 2 && CampaignProgress.LastLevel == 2, "fresh session resumes saved Level 2 checkpoint, not Level 1");
                     Check(boat.HasCoopCrew && Vector3.Distance(boat.transform.position, CampaignCheckpointController.BoatPosition(2)) < 8, "both actors remounted beyond the sluice on resume");
-                    Check(Object.FindAnyObjectByType<SluiceGateObstacle>().Open && Object.FindObjectsByType<RiverSlalomGate>(FindObjectsSortMode.None).All(g => g.Passed), "resume restores solved sluice and all slalom gates");
+                    Check(Object.FindAnyObjectByType<SluiceGateObstacle>().Open && Object.FindObjectsByType<RiverSlalomGate>().All(g => g.Passed), "resume restores solved sluice and all slalom gates");
                     CampaignProgress.Save(1, 2); NextPhase(3); return;
                 }
                 if (phase == 3 && step == 2 && elapsed > 7)
@@ -114,13 +114,13 @@ namespace Blocks.Gameplay.Core
                     Check(boss.CheckpointIndex == 2 && boss.State == ChaseState.Chasing, "Level 1 resumes saved checkpoint and chase");
                     Check(Vector3.Distance(dad.transform.position, boss.checkpoints[2].dad.position) < 2, "Level 1 Dad restored to checkpoint");
                     Check(Vector3.Distance(child.transform.position, boss.checkpoints[2].child.position) < 2, "Level 1 Child restored to checkpoint");
-                    Check(Object.FindObjectsByType<LevelOneObstacle>(FindObjectsSortMode.None).Where(o => o.checkpointAfter <= 2).All(o => o.Solved), "Level 1 prior puzzles restored");
+                    Check(Object.FindObjectsByType<LevelOneObstacle>().Where(o => o.checkpointAfter <= 2).All(o => o.Solved), "Level 1 prior puzzles restored");
                     cp.RequestRestart(true); Next(); return;
                 }
                 if (phase == 3 && step == 3 && elapsed > 5)
                 {
                     Check(cp.Checkpoint == 0 && boss.CheckpointIndex == 0 && CampaignProgress.SavedCheckpoint(1) == 0, "Level 1 restart clears active checkpoint");
-                    Check(Object.FindObjectsByType<LevelOneObstacle>(FindObjectsSortMode.None).All(o => !o.Solved), "Level 1 restart resets every puzzle");
+                    Check(Object.FindObjectsByType<LevelOneObstacle>().All(o => !o.Solved), "Level 1 restart resets every puzzle");
                     Finish(); return;
                 }
                 if (phase != 1) return;
@@ -128,7 +128,7 @@ namespace Blocks.Gameplay.Core
                 if (step == 2 && elapsed > 3)
                 {
                     foreach (var actor in new[] { dad, child }) { actor.CoreInput.enabled = false; actor.CoreMovement.enabled = false; }
-                    foreach (var gate in Object.FindObjectsByType<RiverSlalomGate>(FindObjectsSortMode.None)) gate.RestoreCheckpoint(true);
+                    foreach (var gate in Object.FindObjectsByType<RiverSlalomGate>()) gate.RestoreCheckpoint(true);
                     dad.CoreMovement.SetPosition(new Vector3(110.5f, 1.15f, 70));
                     child.CoreMovement.SetPosition(new Vector3(109.5f, 1.15f, 70.5f));
                     Check(sluice.TryPushRock(dad), "Dad pushes rock after slalom");
@@ -177,9 +177,9 @@ namespace Blocks.Gameplay.Core
                 if (step == 8 && elapsed > 1)
                 {
                     Check(cp.Checkpoint == 0 && CampaignProgress.SavedCheckpoint(2) == 0, "replay from beginning resets persistent active checkpoint");
-                    Check(!sluice.Open && Object.FindObjectsByType<RiverSlalomGate>(FindObjectsSortMode.None).All(g => !g.Passed), "replay closes sluice and clears gates");
+                    Check(!sluice.Open && Object.FindObjectsByType<RiverSlalomGate>().All(g => !g.Passed), "replay closes sluice and clears gates");
                     Check(!boat.HasCoopCrew && dad.GetComponent<CharacterController>().enabled && child.GetComponent<CharacterController>().enabled, "replay dismounts and restores both character controllers");
-                    foreach (var gate in Object.FindObjectsByType<RiverSlalomGate>(FindObjectsSortMode.None)) gate.RestoreCheckpoint(true);
+                    foreach (var gate in Object.FindObjectsByType<RiverSlalomGate>()) gate.RestoreCheckpoint(true);
                     sluice.RestoreCheckpoint(true); Next(); return;
                 }
                 if (step == 9 && elapsed > 1)

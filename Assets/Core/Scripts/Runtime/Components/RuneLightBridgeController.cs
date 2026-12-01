@@ -118,7 +118,7 @@ namespace Blocks.Gameplay.Core
             // Offline PlayerRoleVisuals instances are not registered in AllPlayers.
             if (activeCount == 0)
             {
-                PlayerRoleVisuals[] players = FindObjectsByType<PlayerRoleVisuals>(FindObjectsSortMode.None);
+                PlayerRoleVisuals[] players = FindObjectsByType<PlayerRoleVisuals>();
                 foreach (PlayerRoleVisuals player in players)
                 {
                     if (player == null || !player.isActiveAndEnabled) continue;

@@ -68,7 +68,9 @@ namespace Blocks.Gameplay.Core
         public bool IsChildOnPad => isChildOnPad;
 
         private CharacterController[] m_CachedPlayers;
+#pragma warning disable CS0414
         private float m_VictoryTimer = 6.0f;
+#pragma warning restore CS0414
         private bool m_ShowVictoryScreen = false;
         private string m_VictoryStatusText = "";
 
@@ -104,7 +106,7 @@ namespace Blocks.Gameplay.Core
 
         private void RefreshPlayers()
         {
-            m_CachedPlayers = Object.FindObjectsByType<CharacterController>(FindObjectsSortMode.None);
+            m_CachedPlayers = Object.FindObjectsByType<CharacterController>();
         }
 
         private void CheckPlayersOnPads()

@@ -145,7 +145,7 @@ namespace Blocks.Gameplay.Core
             hasCompletedRide = newVal;
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void UnlockWinchServerRpc()
         {
             netIsWinchUnlocked.Value = true;
@@ -164,7 +164,7 @@ namespace Blocks.Gameplay.Core
             ShowPrompt("✨ ĐÃ GỠ KẸT BÁNH RĂNG ĐÁ! Ba hãy lên quay tời trên sàn cất cánh để kích hoạt Zipline!", Color.green, 5.0f);
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void UpdateWinchProgressServerRpc(float delta)
         {
             float newProg = Mathf.Clamp01(netWinchProgress.Value + delta);
@@ -190,7 +190,7 @@ namespace Blocks.Gameplay.Core
             ShowPrompt("⚓ ZIPLINE ĐÃ SẴN SÀNG! Tiến lại gần và nhấn [E] để cùng Con đu sang Tàu Đắm!", Color.green, 5.0f);
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void StartZiplineRideServerRpc()
         {
             if (isRiding || hasCompletedRide) return;
@@ -350,9 +350,9 @@ namespace Blocks.Gameplay.Core
         private void CachePlayers()
         {
 #if UNITY_2023_1_OR_NEWER
-            cachedControllers = Object.FindObjectsByType<CharacterController>(FindObjectsSortMode.None);
+            cachedControllers = Object.FindObjectsByType<CharacterController>();
 #else
-            cachedControllers = Object.FindObjectsOfType<CharacterController>();
+            cachedControllers = Object.FindObjectsByType<CharacterController>();
 #endif
         }
 

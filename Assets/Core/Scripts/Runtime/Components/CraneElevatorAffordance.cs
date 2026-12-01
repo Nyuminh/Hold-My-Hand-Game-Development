@@ -41,7 +41,7 @@ namespace Blocks.Gameplay.Core
                 craneController = GetComponent<CraneElevatorController>();
                 if (craneController == null)
                 {
-                    craneController = FindFirstObjectByType<CraneElevatorController>();
+                    craneController = FindAnyObjectByType<CraneElevatorController>();
                 }
             }
 

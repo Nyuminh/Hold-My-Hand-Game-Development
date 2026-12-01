@@ -340,7 +340,7 @@ namespace Blocks.Gameplay.Core
             // Fallback: CoreStatsHandler được gắn vào nhân vật người chơi
             if (m_Players.Count == 0)
             {
-                foreach (var stats in FindObjectsByType<CoreStatsHandler>(FindObjectsSortMode.None))
+                foreach (var stats in FindObjectsByType<CoreStatsHandler>())
                     m_Players.Add(stats.transform);
             }
         }

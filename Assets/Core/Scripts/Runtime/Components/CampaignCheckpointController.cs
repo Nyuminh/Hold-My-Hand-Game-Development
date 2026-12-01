@@ -30,8 +30,8 @@ namespace Blocks.Gameplay.Core
             sluice = FindAnyObjectByType<SluiceGateObstacle>();
             mill = FindAnyObjectByType<GiantWatermillObstacle>();
             climax = FindAnyObjectByType<LevelTwoClimaxManager>();
-            gates = FindObjectsByType<RiverSlalomGate>(FindObjectsSortMode.None);
-            beacons = FindObjectsByType<MarshBeaconTrigger>(FindObjectsSortMode.None);
+            gates = FindObjectsByType<RiverSlalomGate>();
+            beacons = FindObjectsByType<MarshBeaconTrigger>();
             checkpoint.OnValueChanged += SaveCheckpoint;
             if (IsServer) StartCoroutine(StartAtCheckpoint());
             else SaveCheckpoint(0, checkpoint.Value);

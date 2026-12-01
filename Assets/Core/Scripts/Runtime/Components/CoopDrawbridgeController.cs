@@ -321,7 +321,7 @@ namespace Blocks.Gameplay.Core
             ApplyLeverVisual(isLeft, newPulled, true);
         }
 
-        [ServerRpc(RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void ToggleLeverServerRpc(bool isLeft)
         {
             if (isLeft) netIsLeftPulled.Value = !netIsLeftPulled.Value;

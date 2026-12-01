@@ -20,7 +20,9 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private float killPlaneY = -3.5f;
 
         [Tooltip("Thời gian chờ hồi sinh giữa các lần (giây) để tránh trigger liên tục")]
+#pragma warning disable CS0414
         [SerializeField] private float respawnCooldown = 0.5f;
+#pragma warning restore CS0414
 
         [Header("Checkpoints Configuration")]
         [Tooltip("Danh sách các điểm kiểm tra cố định trong PlayScene3")]
@@ -135,7 +137,7 @@ namespace Blocks.Gameplay.Core
             }
 
             // 2. Tìm tất cả CharacterController trong màn
-            var ccs = FindObjectsOfType<CharacterController>();
+            var ccs = FindObjectsByType<CharacterController>();
             foreach (var cc in ccs)
             {
                 if (cc != null && !list.Contains(cc.transform)) list.Add(cc.transform);
@@ -340,7 +342,9 @@ namespace Blocks.Gameplay.Core
     public class PlayScene3FallDamageZone : MonoBehaviour
     {
         [Tooltip("Tên khu vực rơi vực hiển thị trên thông báo")]
+#pragma warning disable CS0414
         [SerializeField] private string hazardZoneName = "Vực Thẳm";
+#pragma warning restore CS0414
 
         private Collider triggerCollider;
 

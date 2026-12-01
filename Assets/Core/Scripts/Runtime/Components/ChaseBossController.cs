@@ -71,7 +71,7 @@ namespace Blocks.Gameplay.Core
         private void RefreshPlayers()
         {
             players.Clear();
-            foreach (var player in FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None))
+            foreach (var player in FindObjectsByType<CorePlayerManager>())
                 if (player.IsSpawned && player.GetComponent<SoloCompanionDummy>() == null) players.Add(player);
             refreshAt = Time.unscaledTime + 0.5f;
         }

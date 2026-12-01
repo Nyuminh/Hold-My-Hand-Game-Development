@@ -107,12 +107,12 @@ namespace Blocks.Gameplay.Core
                 return role != null && role.IsDad ? player.GetComponent<CoopBoostThrowAbility>() : null;
             }
 
-            foreach (var ability in FindObjectsByType<CoopBoostThrowAbility>(FindObjectsSortMode.None))
+            foreach (var ability in FindObjectsByType<CoopBoostThrowAbility>())
                 if (ability != null && ability.GetComponent<SoloCompanionDummy>() == null && ability.IsDad) return ability;
             return null;
         }
 
-        [Rpc(SendTo.Server, RequireOwnership = false)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void RequestSlamRpc(RpcParams rpc = default)
         {
             if (!IsServer || m_Launched.Value || !HasReferences()) return;
@@ -139,7 +139,7 @@ namespace Blocks.Gameplay.Core
         private void TryOfflineLaunch(CoopBoostThrowAbility dad)
         {
             if (m_OfflineLaunched || !HasReferences()) return;
-            foreach (var child in FindObjectsByType<CoopBoostThrowAbility>(FindObjectsSortMode.None))
+            foreach (var child in FindObjectsByType<CoopBoostThrowAbility>())
             {
                 if (child == null || child == dad || child.IsDad || !Near(child.transform, childSeatPoint, childSeatRadius)) continue;
                 CalculateLaunch(child.transform.position, child.GetComponent<CoreMovement>(), out var direction, out var vertical, out var horizontal);

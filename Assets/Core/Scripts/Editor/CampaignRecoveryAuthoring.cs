@@ -43,7 +43,7 @@ namespace Blocks.Gameplay.Core
                 EditorSceneManager.MarkSceneDirty(scene); EditorSceneManager.SaveScene(scene);
             }
             var lobby = EditorSceneManager.OpenScene("Assets/Core/Scenes/Lobby.unity");
-            var canvas = Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None).First(c => c.name == "LobbyCanvas");
+            var canvas = Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include).First(c => c.name == "LobbyCanvas");
             var existing = canvas.transform.Find("campaign-selection-panel");
             if (existing == null)
             {
