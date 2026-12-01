@@ -65,6 +65,7 @@ namespace Blocks.Gameplay.Core
                 PlayerPrefs.SetInt("HMH.Level2.Completed", 1);
                 PlayerPrefs.SetInt("HMH.Level2.Checkpoint", 3);
                 CampaignProgress.Save(2, 6);
+                MatchTracker.ChapterCompleted(2);
                 GetComponent<LevelTwoFeedback>().Play();
             }
         }

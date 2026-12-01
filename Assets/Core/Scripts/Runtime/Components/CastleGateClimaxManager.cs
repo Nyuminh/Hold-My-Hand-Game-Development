@@ -159,6 +159,8 @@ namespace Blocks.Gameplay.Core
             PlayerPrefs.SetInt("HMH.Level1.Completed",1);
             PlayerPrefs.SetInt("HMH.Level1.Checkpoint",checkpointAfter);
             PlayerPrefs.Save();
+            CampaignProgress.MarkCompleted(1); // Unlocks Level 2 on the backend for this account.
+            MatchTracker.ChapterCompleted(1);
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
             if (boss != null && boss.Players != null)
             {

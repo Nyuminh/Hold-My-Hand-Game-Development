@@ -42,7 +42,8 @@ namespace Blocks.Gameplay.Core
         {
             objective.text = value < 0 ? "Đang chờ đủ Ba và Con…" : Objectives[value];
             if (value < 0) return;
-            if (value == 4) PlayerPrefs.SetInt("HMH.Level3.Completed", 1);
+            // Progress only reaches 4 when the altar is lit (restores cap at 3), so this is a real victory.
+            if (value == 4) { PlayerPrefs.SetInt("HMH.Level3.Completed", 1); MatchTracker.ChapterCompleted(3); }
             CampaignProgress.Save(3, value);
         }
         void Update()

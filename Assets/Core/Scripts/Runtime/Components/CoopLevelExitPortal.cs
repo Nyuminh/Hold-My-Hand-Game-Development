@@ -270,6 +270,7 @@ namespace Blocks.Gameplay.Core
             {
                 PlayerPrefs.SetInt("HMH.Level3.Completed", 1);
                 PlayerPrefs.Save();
+                CampaignProgress.MarkCompleted(3);
                 m_VictoryStatusText = "Hai cha con đã hoàn thành hành trình.";
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;

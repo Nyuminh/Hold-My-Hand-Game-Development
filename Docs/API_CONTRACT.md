@@ -194,7 +194,11 @@ Chỉ role `Admin` được dùng (Player và Moderator nhận 403). Mọi thay 
 
 ### Game Session — kết thúc trận và thời gian hoàn thành màn
 
-Unity client gọi các endpoint sau sau khi `POST /api/game/lobby/{code}/ready` trả `sessionId`. Chỉ 2 người chơi của session được gọi (người khác nhận 403). Session không còn `Active` trả 409.
+> Hướng dẫn gọi API cho web portal (Admin dashboard, stats, ranking): xem [WEB_PORTAL_API_GUIDE.md](WEB_PORTAL_API_GUIDE.md).
+
+Game hiện dùng Unity Lobby nên không gọi `/api/game/lobby/*`. Thay vào đó, khi vào màn chơi mỗi máy tự gọi `POST /api/game/sessions/join` với body `{"lobbyCode":"<mã Unity Lobby>","role":"Dad|Child","scene":"PlayScene1"}`. Hai máy cùng `lobbyCode` dùng chung một session `Active`. Gọi lại khi sang màn mới sẽ trả về đúng session đó và cập nhật màn hiện tại. Nếu vai đã có người khác, API trả 409. Session cùng mã nhưng im lặng quá 10 phút được coi là trận cũ. Khi về Lobby giữa chừng, client gọi `POST /api/game/sessions/{id}/leave` để chuyển trận sang `Abandoned` (trận `Completed` giữ nguyên). Phía Unity, `MatchTracker.cs` tự làm toàn bộ việc này.
+
+Unity client gọi các endpoint sau với `sessionId` lấy từ `join` (hoặc từ `POST /api/game/lobby/{code}/ready` ở luồng lobby backend cũ). Chỉ 2 người chơi của session được gọi (người khác nhận 403). Session không còn `Active` trả 409.
 
 | Method và endpoint | JSON gửi lên | Kết quả |
 |---|---|---|
@@ -217,6 +221,22 @@ Unity client gọi các endpoint sau sau khi `POST /api/game/lobby/{code}/ready`
 | GET /api/game/me/matches/{id} | Chi tiết: `players`, `chapters[]` (scene, durationSec, completedAt, stats), `totals` (chapterTimeSec, chapterStats cộng dồn, sessionStats), `quests[]`. |
 
 `totalOnlineSec` là tổng thời gian trong trận: `endedAt − startedAt`. Với trận chưa kết thúc, mốc cuối là heartbeat gần nhất.
+
+### Tiến trình campaign (lưu theo tài khoản)
+
+| Method và endpoint | Kết quả |
+|---|---|
+| GET /api/game/me/campaign | `{"lastScene":"PlayScene2","chapters":[{"chapterId":"<id>","scene":"PlayScene1","name":"Forest Chase","orderIndex":1,"checkpoint":4,"completed":true,"completedAt":"...","unlocked":true},{"scene":"PlayScene2","checkpoint":2,"completed":false,"unlocked":true},{"scene":"PlayScene4","checkpoint":0,"completed":false,"unlocked":false}]}` |
+| PUT /api/game/me/campaign | Body `{"scene":"PlayScene1","checkpoint":2,"completed":false}` → trả về giống GET. 400 nếu `scene`/`checkpoint` (0–100)/`completed` sai kiểu, 404 nếu màn không tồn tại hoặc đang tắt. |
+
+- Màn chỉ `unlocked` khi mọi màn đứng trước (theo `orderIndex`, chỉ tính màn đang bật) đã `completed`. Màn đầu luôn mở.
+- `completed` là cờ một chiều: chơi lại từ đầu (checkpoint 0) không làm mất trạng thái hoàn thành.
+- PUT không chặn màn đang khóa, vì người vào phòng vẫn chơi màn chủ phòng chọn. Khóa được áp dụng khi chủ phòng chọn màn trong lobby. Màn khóa không được dùng làm `lastScene`.
+- Unity (`CampaignProgress`) tải tiến trình khi vào lobby, ghi lần lượt theo thứ tự. Nếu lưu chiến thắng thất bại, client sẽ gửi lại ở lần tải sau.
+
+### Sắp xếp danh sách quản trị
+
+Các API GET danh sách của Admin/Moderator sắp theo tên, không theo id (không phân biệt hoa thường, theo thứ tự tiếng Việt): `/api/admin/store/skins` và `/api/admin/coin-packages` theo `name`, `/api/admin/accounts` theo `username`, `/api/mod/chapters`, `/api/mod/quests` (khi không lọc `chapterId`), `/api/mod/characters`, `/api/mod/bosses`, `/tools`, `/puzzles`, `/minigames`, `/collectibles`, `/achievements` theo `name`. `/api/mod/quests?chapterId=` vẫn theo `orderIndex` (thứ tự quest trong màn). Danh sách log, giao dịch, phiên chơi vẫn sắp theo thời gian, mới nhất trước.
 
 ### Ranking (web portal)
 

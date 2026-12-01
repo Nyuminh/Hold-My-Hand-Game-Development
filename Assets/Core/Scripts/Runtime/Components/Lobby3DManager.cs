@@ -963,7 +963,13 @@ namespace Blocks.Gameplay.Core
         private async void ChooseCampaign(int choice)
         {
             if (m_StartingGame || (!string.IsNullOrEmpty(m_CurrentLobbyId) && !m_IsHost)) return;
-            if (!CampaignProgress.Available(choice == 0 ? CampaignProgress.LastLevel : choice)) return;
+            int target = choice == 0 ? CampaignProgress.LastLevel : choice;
+            if (!CampaignProgress.Unlocked(target))
+            {
+                UISoundManager.PlayError();
+                if (CampaignProgress.Available(target)) ShowToast(LockedMessage(target));
+                return;
+            }
             m_LevelChoice = choice;
             RefreshCampaignSelection();
             if (string.IsNullOrEmpty(m_CurrentLobbyId)) return;
@@ -978,12 +984,20 @@ namespace Blocks.Gameplay.Core
         private void RefreshCampaignSelection()
         {
             bool canChoose = !m_StartingGame && (string.IsNullOrEmpty(m_CurrentLobbyId) || m_IsHost);
-            if (m_ContinueCampaign != null) m_ContinueCampaign.interactable = canChoose && CampaignProgress.Available(CampaignProgress.LastLevel);
-            if (m_LevelOne != null) m_LevelOne.interactable = canChoose && CampaignProgress.Available(1);
-            if (m_LevelTwo != null) m_LevelTwo.interactable = canChoose && CampaignProgress.Available(2);
-            if (m_LevelThree != null) m_LevelThree.interactable = canChoose && CampaignProgress.Available(3);
+            // Levels unlock in order from the host's account progress stored on the backend.
+            if (m_ContinueCampaign != null) m_ContinueCampaign.interactable = canChoose && CampaignProgress.Unlocked(CampaignProgress.LastLevel);
+            if (m_LevelOne != null) m_LevelOne.interactable = canChoose && CampaignProgress.Unlocked(1);
+            if (m_LevelTwo != null) m_LevelTwo.interactable = canChoose && CampaignProgress.Unlocked(2);
+            if (m_LevelThree != null) m_LevelThree.interactable = canChoose && CampaignProgress.Unlocked(3);
             if (m_LevelSelectionLabel != null && canChoose)
-                m_LevelSelectionLabel.text = !CampaignProgress.Available(SelectedLevel) ? "Màn đã chọn chưa khả dụng." : (m_LevelChoice == 0 ? "Tiếp tục: " : "Chơi từ đầu: ") + CampaignProgress.Description(SelectedLevel, SelectedCheckpoint);
+                m_LevelSelectionLabel.text = !CampaignProgress.Available(SelectedLevel) ? "Màn đã chọn chưa khả dụng."
+                    : !CampaignProgress.Unlocked(SelectedLevel) ? LockedMessage(SelectedLevel)
+                    : (m_LevelChoice == 0 ? "Tiếp tục: " : "Chơi từ đầu: ") + CampaignProgress.Description(SelectedLevel, SelectedCheckpoint);
+        }
+        private static string LockedMessage(int level)
+        {
+            int required = CampaignProgress.RequiredBefore(level);
+            return "Màn " + level + " đang khóa. " + (required > 0 ? "Hãy vượt qua Màn " + required + " trước." : "Chưa tải được tiến trình.");
         }
         private void ReadCampaignSelection(Lobby lobby)
         {
@@ -1019,6 +1033,8 @@ namespace Blocks.Gameplay.Core
                 int level = SelectedLevel, checkpoint = SelectedCheckpoint;
                 if (!CampaignProgress.Available(level))
                     throw new InvalidOperationException("Màn đã được tắt. Vui lòng chọn màn khác.");
+                if (!CampaignProgress.Unlocked(level))
+                    throw new InvalidOperationException(LockedMessage(level));
                 var data = CampaignLobbyData();
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "InGame");
                 var options = new UpdateLobbyOptions { Data = data };
@@ -1527,7 +1543,7 @@ namespace Blocks.Gameplay.Core
             RefreshCampaignSelection();
             if (m_PlayButton != null)
             {
-                m_PlayButton.interactable = canPlay && CampaignProgress.Available(SelectedLevel);
+                m_PlayButton.interactable = canPlay && CampaignProgress.Unlocked(SelectedLevel);
                 if (canPlay)
                 {
                     SetButtonColor(m_PlayButton, new Color(0.90f, 0.66f, 0.16f)); // Vàng hoàng kim
