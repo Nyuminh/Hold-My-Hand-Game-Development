@@ -66,6 +66,15 @@ namespace Blocks.Gameplay.Core
             float dist = Vector3.Distance(transform.position, localPlayerTransform.position);
             isPlayerNearby = dist <= interactionDistance;
 
+            if (isPlayerNearby && GameplayHudRouter.IsUnifiedHudActive)
+            {
+                var quest = CastleCourtyardQuestManager.Instance;
+                if (quest == null || quest.CurrentStep >= CourtyardQuestStep.FindKey)
+                {
+                    GameplayHudRouter.SetContextPrompt(this, 25, "[E] Nhặt Chìa Khóa Cổng Sau", HudNoticeKind.Action);
+                }
+            }
+
             bool interactPressed = (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
                 || (Gamepad.current != null && (Gamepad.current.buttonWest.wasPressedThisFrame || Gamepad.current.buttonSouth.wasPressedThisFrame));
 
@@ -139,7 +148,7 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
-            if (isCollected || !isPlayerNearby) return;
+            if (GameplayHudRouter.IsUnifiedHudActive || isCollected || !isPlayerNearby) return;
 
             var quest = CastleCourtyardQuestManager.Instance;
             if (quest != null && quest.CurrentStep < CourtyardQuestStep.FindKey) return;

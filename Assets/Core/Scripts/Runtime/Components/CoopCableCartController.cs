@@ -336,6 +336,13 @@ namespace Blocks.Gameplay.Core
         {
             if (string.IsNullOrEmpty(m_Prompt)) return;
 
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                string pct = $" ({Mathf.RoundToInt(cartProgress * 100f)}%)";
+                GameplayHudRouter.SetContextPrompt(this, 22, m_Prompt + pct, HudNoticeKind.Action);
+                return;
+            }
+
             // Thanh tiến trình giỏ A → B
             float bw = 320f, bh = 10f;
             float bx = (Screen.width - bw) / 2f, by = Screen.height - 170f;

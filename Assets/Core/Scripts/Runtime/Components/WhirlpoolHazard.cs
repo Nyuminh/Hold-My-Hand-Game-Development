@@ -39,7 +39,13 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (boat == null || Vector3.Distance(boat.transform.position, transform.position) > radius + 2) return;
-            GUI.Box(new Rect(20, 155, 650, 60), "XOÁY NƯỚC! Ba: nhấn Space liên tục.\nCon: bẻ lái ngược chiều xoáy, hướng mũi thuyền chéo 45° ra ngoài.");
+            string msg = "XOÁY NƯỚC! Ba: nhấn Space liên tục.\nCon: bẻ lái ngược chiều xoáy, hướng mũi thuyền chéo 45° ra ngoài.";
+            if (GameplayHudRouter.IsAlertBannerActive)
+            {
+                GameplayHudRouter.SetContinuousRedAlert(this, 90, msg);
+                return;
+            }
+            GUI.Box(new Rect(20, 155, 650, 60), msg);
         }
     }
 }

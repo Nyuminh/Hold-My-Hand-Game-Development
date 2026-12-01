@@ -47,6 +47,14 @@ namespace Blocks.Gameplay.Core
         }
         void Update()
         {
+            if (IsSpawned && GameplayHudRouter.IsUnifiedHudActive && objective != null)
+            {
+                var legacyCanvas = objective.GetComponentInParent<Canvas>();
+                if (legacyCanvas != null && legacyCanvas.enabled) legacyCanvas.enabled = false;
+                string detail = progress.Value < 0 ? "Đang chờ đủ Ba và Con…" : Objectives[Mathf.Clamp(progress.Value, 0, Objectives.Length - 1)];
+                GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 3 · PHÁO ĐÀI", "Chinh Phục Pháo Đài", detail);
+            }
+
             if (!IsServer || !IsSpawned) return;
             if (!ready)
             {

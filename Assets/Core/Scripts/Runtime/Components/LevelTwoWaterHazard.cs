@@ -191,6 +191,18 @@ namespace Blocks.Gameplay.Core
             string text = m_CanClimbOut ? "[SPACE] Leo lên bờ"
                 : Time.time < m_MessageUntil ? "Rơi xuống nước! Giữ [SPACE] để ngoi lên"
                 : "Đang bơi... Giữ [SPACE] để ngoi lên, bơi vào bờ để leo lên";
+            if (GameplayHudRouter.IsAlertBannerActive)
+            {
+                if (m_CanClimbOut && GameplayHudRouter.IsUnifiedHudActive)
+                {
+                    GameplayHudRouter.SetContextPrompt(this, 30, text, HudNoticeKind.Action);
+                }
+                else
+                {
+                    GameplayHudRouter.SetContinuousRedAlert(this, 80, text);
+                }
+                return;
+            }
             var style = new GUIStyle(GUI.skin.box) { fontSize = 20, alignment = TextAnchor.MiddleCenter };
             GUI.Box(new Rect(Screen.width * 0.5f - 230, Screen.height * 0.2f, 460, 44), text, style);
         }

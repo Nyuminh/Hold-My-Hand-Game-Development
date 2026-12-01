@@ -50,6 +50,13 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (Passed || (previous != null && !previous.Passed) || boat == null || !boat.HasCoopCrew) return;
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.SetContinuousQuest(this, 30, "MÀN 2 · CỔNG PHAO",
+                    "Vượt Cổng Phao " + gateNumber + "/3",
+                    "Ba: nhấn Space để chèo. Con: A/D bẻ cần lái ngược hướng rẽ.");
+                return;
+            }
             GUI.Box(new Rect(20, 20, 590, 58), "Cổng phao " + gateNumber + "/3\nBa: nhấn Space để chèo. Con: A/D bẻ cần lái ngược hướng rẽ.");
         }
     }

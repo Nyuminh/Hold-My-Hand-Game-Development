@@ -404,14 +404,26 @@ namespace Blocks.Gameplay.Core
 
         private void ShowDeathNoticeLocal(string message, float duration)
         {
+            if (GameplayHudRouter.IsAlertBannerActive)
+            {
+                GameplayHudRouter.PushRedAlert(message, duration);
+                return;
+            }
             activeDeathNotice = message;
             noticeTimer = duration;
         }
 
         private void ShowDeathNotice(string message, float duration)
         {
-            activeDeathNotice = message;
-            noticeTimer = duration;
+            if (GameplayHudRouter.IsAlertBannerActive)
+            {
+                GameplayHudRouter.PushRedAlert(message, duration);
+            }
+            else
+            {
+                activeDeathNotice = message;
+                noticeTimer = duration;
+            }
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsServer)
             {
                 ShowDeathNoticeRpc(message, duration);
@@ -421,13 +433,18 @@ namespace Blocks.Gameplay.Core
         [Rpc(SendTo.Everyone)]
         private void ShowDeathNoticeRpc(string message, float duration)
         {
+            if (GameplayHudRouter.IsAlertBannerActive)
+            {
+                GameplayHudRouter.PushRedAlert(message, duration);
+                return;
+            }
             activeDeathNotice = message;
             noticeTimer = duration;
         }
 
         private void OnGUI()
         {
-            if (string.IsNullOrEmpty(activeDeathNotice)) return;
+            if (GameplayHudRouter.IsAlertBannerActive || string.IsNullOrEmpty(activeDeathNotice)) return;
 
             float boxWidth = 520f;
             float boxHeight = 75f;

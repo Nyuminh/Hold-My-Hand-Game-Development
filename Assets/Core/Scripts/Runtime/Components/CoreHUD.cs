@@ -24,6 +24,28 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private NotificationEvent onNotification;
         [SerializeField] private RespawnStatusEvent onRespawnStatusChanged;
 
+        public static CoreHUD LocalInstance { get; private set; }
+
+        public bool IsUnifiedQuestCardEnabled
+        {
+            get
+            {
+                if (!IsSpawned || !IsOwner || !enabled) return false;
+                string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLower();
+                return !sceneName.Contains("lobby") && !sceneName.Contains("login") && !sceneName.Contains("tutorial");
+            }
+        }
+
+        public bool IsAlertBannerEnabled
+        {
+            get
+            {
+                if (!IsSpawned || !IsOwner || !enabled) return false;
+                string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLower();
+                return !sceneName.Contains("lobby") && !sceneName.Contains("login");
+            }
+        }
+
         // UI Element References
         private Label m_MessageLabel;
         private Label m_CountdownLabel;
@@ -37,6 +59,23 @@ namespace Blocks.Gameplay.Core
         private VisualElement m_PlayerStaminaBarFill;
         private VisualElement m_HealthInfoContainer;
         private VisualElement m_NotificationContainer;
+
+        // Unified Top-Right Quest Card & Top-Center Critical Red Alert
+        private VisualElement m_CriticalAlertBanner;
+        private Label m_CriticalAlertLabel;
+        private VisualElement m_QuestHudCard;
+        private Label m_QuestStageBadge;
+        private Label m_QuestTitleLabel;
+        private Label m_QuestDetailLabel;
+        private Label m_QuestSubnoteLabel;
+        private Label m_QuestFooterLabel;
+        private VisualElement m_QuestNoticeDivider;
+        private VisualElement m_QuestPromptBox;
+        private Label m_QuestPromptLabel;
+        private VisualElement m_QuestNoticeBox;
+        private Label m_QuestNoticeLabel;
+        private WaitRoomManager m_CachedWaitRoom;
+        private float m_NextWaitRoomCheck;
 
         // Notification System
         private readonly List<NotificationData> m_ActiveNotifications = new List<NotificationData>();
@@ -82,6 +121,7 @@ namespace Blocks.Gameplay.Core
 
             if (!ValidateComponents()) return;
 
+            LocalInstance = this;
             CreateHUD();
             Initialize();
             RegisterEventListeners();
@@ -101,6 +141,7 @@ namespace Blocks.Gameplay.Core
         /// </summary>
         public override void OnNetworkDespawn()
         {
+            if (LocalInstance == this) LocalInstance = null;
             if (IsOwner)
             {
                 UnregisterEventListeners();
@@ -283,6 +324,20 @@ namespace Blocks.Gameplay.Core
             m_PlayerHealthBar = root.Q<ProgressBar>("player-health-bar");
             m_PlayerStaminaBar = root.Q<ProgressBar>("player-stamina-bar");
             m_NotificationContainer = root.Q<VisualElement>("notification-container");
+
+            m_CriticalAlertBanner = root.Q<VisualElement>("critical-alert-banner");
+            m_CriticalAlertLabel = root.Q<Label>("critical-alert-label");
+            m_QuestHudCard = root.Q<VisualElement>("quest-hud-card");
+            m_QuestStageBadge = root.Q<Label>("quest-stage-badge");
+            m_QuestTitleLabel = root.Q<Label>("quest-title-label");
+            m_QuestDetailLabel = root.Q<Label>("quest-detail-label");
+            m_QuestSubnoteLabel = root.Q<Label>("quest-subnote-label");
+            m_QuestFooterLabel = root.Q<Label>("quest-footer-label");
+            m_QuestNoticeDivider = root.Q<VisualElement>("quest-notice-divider");
+            m_QuestPromptBox = root.Q<VisualElement>("quest-prompt-box");
+            m_QuestPromptLabel = root.Q<Label>("quest-prompt-label");
+            m_QuestNoticeBox = root.Q<VisualElement>("quest-notice-box");
+            m_QuestNoticeLabel = root.Q<Label>("quest-notice-label");
         }
 
         /// <summary>
@@ -371,6 +426,12 @@ namespace Blocks.Gameplay.Core
         /// <param name="message">The message text to display.</param>
         private void AddNotification(string message)
         {
+            if (IsUnifiedQuestCardEnabled)
+            {
+                GameplayHudRouter.PushNotice(message, k_NotificationDuration, HudNoticeKind.Info);
+                return;
+            }
+
             if (m_NotificationContainer == null) return;
 
             // Remove the oldest notification if at capacity
@@ -613,6 +674,146 @@ namespace Blocks.Gameplay.Core
                 }
             }
             return $"Player-{playerId}";
+        }
+
+        private void LateUpdate()
+        {
+            if (!IsSpawned || !IsOwner) return;
+            UpdateUnifiedHud();
+        }
+
+        private bool ShouldSuppressOverlayHud()
+        {
+            if (TutorialIntroCutscene.IsAnyPlaying) return true;
+            if (InGameEscapeMenuManager.Instance != null && InGameEscapeMenuManager.Instance.IsOpen) return true;
+
+            if (m_CachedWaitRoom == null && Time.unscaledTime >= m_NextWaitRoomCheck)
+            {
+                m_CachedWaitRoom = FindFirstObjectByType<WaitRoomManager>();
+                m_NextWaitRoomCheck = Time.unscaledTime + 1.0f;
+            }
+            if (m_CachedWaitRoom != null && m_CachedWaitRoom.IsWaiting) return true;
+
+            return false;
+        }
+
+        private void UpdateUnifiedHud()
+        {
+            bool suppressAll = ShouldSuppressOverlayHud();
+            bool showRedBanner = !suppressAll && IsAlertBannerEnabled;
+            bool showQuestCard = !suppressAll && IsUnifiedQuestCardEnabled;
+
+            if (m_NotificationContainer != null)
+            {
+                m_NotificationContainer.style.display = IsUnifiedQuestCardEnabled ? DisplayStyle.None : DisplayStyle.Flex;
+            }
+
+            // 1. Top-Center Critical Red Alert Banner
+            if (m_CriticalAlertBanner != null && m_CriticalAlertLabel != null)
+            {
+                string alert = showRedBanner ? GameplayHudRouter.GetRedAlert() : null;
+                if (string.IsNullOrEmpty(alert))
+                {
+                    m_CriticalAlertBanner.style.display = DisplayStyle.None;
+                }
+                else
+                {
+                    m_CriticalAlertLabel.text = alert;
+                    m_CriticalAlertBanner.style.display = DisplayStyle.Flex;
+                }
+            }
+
+            // 2. Top-Right Unified Ongoing Quest & Notice Card
+            if (m_QuestHudCard == null) return;
+
+            if (!showQuestCard)
+            {
+                m_QuestHudCard.style.display = DisplayStyle.None;
+                return;
+            }
+
+            var quest = GameplayHudRouter.GetBestQuest();
+            var notices = GameplayHudRouter.GetNoticeSnapshot();
+
+            bool hasAnyContent = quest.hasQuest || notices.hasPrompt || notices.hasNotice;
+            if (!hasAnyContent)
+            {
+                m_QuestHudCard.style.display = DisplayStyle.None;
+                return;
+            }
+
+            m_QuestHudCard.style.display = DisplayStyle.Flex;
+
+            if (m_QuestStageBadge != null)
+            {
+                bool hasStage = !string.IsNullOrEmpty(quest.stageTag);
+                m_QuestStageBadge.text = hasStage ? quest.stageTag : string.Empty;
+                m_QuestStageBadge.style.display = hasStage ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (m_QuestTitleLabel != null)
+            {
+                bool hasTitle = !string.IsNullOrEmpty(quest.title);
+                m_QuestTitleLabel.text = hasTitle ? quest.title : string.Empty;
+                m_QuestTitleLabel.style.display = hasTitle ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (m_QuestDetailLabel != null)
+            {
+                bool hasDetail = !string.IsNullOrEmpty(quest.detail);
+                m_QuestDetailLabel.text = hasDetail ? quest.detail : string.Empty;
+                m_QuestDetailLabel.style.display = hasDetail ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (m_QuestSubnoteLabel != null)
+            {
+                bool hasSub = !string.IsNullOrEmpty(quest.subNote);
+                m_QuestSubnoteLabel.text = hasSub ? quest.subNote : string.Empty;
+                m_QuestSubnoteLabel.style.display = hasSub ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (m_QuestFooterLabel != null)
+            {
+                bool hasFooter = !string.IsNullOrEmpty(quest.footerStatus);
+                m_QuestFooterLabel.text = hasFooter ? quest.footerStatus : string.Empty;
+                m_QuestFooterLabel.style.display = hasFooter ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            bool hasNoticeSection = notices.hasPrompt || notices.hasNotice;
+            if (m_QuestNoticeDivider != null)
+            {
+                m_QuestNoticeDivider.style.display = (quest.hasQuest && hasNoticeSection) ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (m_QuestPromptBox != null && m_QuestPromptLabel != null)
+            {
+                if (notices.hasPrompt)
+                {
+                    m_QuestPromptLabel.text = notices.promptText;
+                    m_QuestPromptBox.style.display = DisplayStyle.Flex;
+                }
+                else
+                {
+                    m_QuestPromptBox.style.display = DisplayStyle.None;
+                }
+            }
+
+            if (m_QuestNoticeBox != null && m_QuestNoticeLabel != null)
+            {
+                if (notices.hasNotice)
+                {
+                    m_QuestNoticeLabel.text = notices.noticeText;
+                    m_QuestNoticeBox.RemoveFromClassList("notice-action");
+                    m_QuestNoticeBox.RemoveFromClassList("notice-warning");
+                    if (notices.noticeKind == HudNoticeKind.Action) m_QuestNoticeBox.AddToClassList("notice-action");
+                    else if (notices.noticeKind == HudNoticeKind.Warning) m_QuestNoticeBox.AddToClassList("notice-warning");
+                    m_QuestNoticeBox.style.display = DisplayStyle.Flex;
+                }
+                else
+                {
+                    m_QuestNoticeBox.style.display = DisplayStyle.None;
+                }
+            }
         }
 
         #endregion

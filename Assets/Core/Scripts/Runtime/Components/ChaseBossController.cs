@@ -150,6 +150,32 @@ namespace Blocks.Gameplay.Core
                 UpdateThreatFeedback();
                 UpdateBossAnimation();
             }
+
+            if (GameplayHudRouter.IsUnifiedHudActive &&
+                (state.Value == ChaseState.Waiting || state.Value == ChaseState.Chasing || state.Value == ChaseState.Caught))
+            {
+                string title = state.Value == ChaseState.Waiting ? "Chuẩn Bị Xuất Phát" : "Chạy Trốn Quái Vật";
+                string detail = state.Value == ChaseState.Waiting
+                    ? "Chờ đủ 2 người chơi (Ba & Con) sẵn sàng."
+                    : "Vượt qua chướng ngại vật cùng nhau và chạy về phía Lâu Đài!";
+                GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 1 · RỪNG SÂU", title, detail);
+            }
+
+            if (GameplayHudRouter.IsAlertBannerActive)
+            {
+                if (state.Value == ChaseState.Caught)
+                {
+                    GameplayHudRouter.SetContinuousRedAlert(this, 100, "BOSS ĐÃ BẮT ĐƯỢC!\nBa và Con đang trở về checkpoint...");
+                }
+                else if (localOffRouteSince >= 0f)
+                {
+                    float left = offRouteGrace - (Time.time - localOffRouteSince);
+                    string alertMsg = left > 0f
+                        ? $"BẠN ĐANG RA KHỎI ĐƯỜNG CHẠY!\nQuay lại ngay ({left:0.0}s)"
+                        : "BẠN ĐANG MẤT MÁU!\nQuay lại đường chạy trước khi kiệt sức!";
+                    GameplayHudRouter.SetContinuousRedAlert(this, 90, alertMsg);
+                }
+            }
         }
 
         /// <summary>
@@ -379,7 +405,7 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
-            if (!IsSpawned) return;
+            if (!IsSpawned || GameplayHudRouter.IsAlertBannerActive) return;
             if (state.Value == ChaseState.Caught)
             {
                 GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.3f, 460, 65),
