@@ -1,0 +1,51 @@
+{
+  "id": "TASK-002",
+  "title": "Implement Level 3 Ending Sequence Triggered by Stepping Through AnimatedPortal in PlayScene4",
+  "description": "Implement the synchronized 2-player Ending sequence triggered when Dad and Child step through the existing AnimatedPortal (LVL3_Castle/Clocktower Summit/Twin Altars/Portal of Light/AnimatedPortal) at the end of Level 3 (PlayScene4) after DualAltarPortal.Lit becomes true. Must preserve the manually placed AnimatedPortal in PlayScene4.unity, add a portal entry detection zone and rear safety backstop collider so players cannot fall off Altar Terrace, and run: full-screen whiteout flash -> smooth eyelid close -> seamless swap to in-scene black starry Memory Void -> eyelid open with blink -> multiple glowing framed memory screens playing Father & Child memories with captions and cinematic camera glide -> credits & Return to Lobby.",
+  "owner": "codex",
+  "status": "READY_FOR_DEV",
+  "dependencies": [],
+  "context_files": [
+    "Docs/tasks/TASK_LEVEL3_ENDING_CODEX.md",
+    "Assets/Core/Scenes/PlayScene4.unity",
+    "Assets/Core/Scripts/Runtime/Components/DualAltarPortal.cs",
+    "Assets/Core/Scripts/Runtime/Components/LevelThreeManager.cs",
+    "Assets/Core/Scripts/Runtime/Components/CoopTetherChain.cs",
+    "Assets/Core/Scripts/Runtime/Components/CampaignStoryCutscene.cs",
+    "Assets/Core/Scripts/Runtime/Components/InGameEscapeMenuManager.cs",
+    "Assets/Core/Scripts/Editor/LevelThreeSceneBuilder.cs",
+    "Assets/Core/Scripts/Editor/LevelThreeTransitionValidation.cs"
+  ],
+  "acceptance_criteria": [
+    "Existing AnimatedPortal under LVL3_Castle/Clocktower Summit/Twin Altars/Portal of Light/AnimatedPortal in PlayScene4.unity is 100% preserved (do NOT destructively rebuild LVL3_Castle).",
+    "After DualAltarPortal.Lit == true, stepping into AnimatedPortal tracks Dad/Child entry with an objective prompt while waiting for the partner and a rear safety backstop collider preventing accidental falls off Altar Terrace.",
+    "When both players enter AnimatedPortal (or 1 player in solo test), LevelThreeEndingDirector triggers BeginEndingClientRpc across Host and Client.",
+    "Both players see: Portal light flare + full-screen whiteout flash -> eyelid close (URP UI shader with uGUI fallback) -> seamless swap to black starry Memory Void -> eyelid open with natural blink -> multiple glowing white-framed memory screens with captions -> credits & Return to Lobby.",
+    "CoopTetherChain and AbyssFallTrigger are safely disabled on Server when the ending starts.",
+    "Non-destructive Editor MenuItems are provided to wire EndingDirector into PlayScene4 and to test the ending sequence directly in Play Mode."
+  ],
+  "test_command": "Unity Editor MenuItem: 'Hold My Hand/Level 3/Wire Ending Director (Keep AnimatedPortal)' then Play Mode 'Hold My Hand/Level 3/Test Ending Sequence (Play Mode)'",
+  "token_budget": {
+    "max_input_tokens": 12288,
+    "max_output_tokens": 8192
+  },
+  "max_retries": 2,
+  "result_summary": "",
+  "files_changed": [
+    "Assets/Core/Shaders/EyelidTransition.shader",
+    "Assets/Core/Scripts/Runtime/Components/Ending/EndingTransitionOverlay.cs",
+    "Assets/Core/Scripts/Runtime/Components/Ending/MemoryScreenNode.cs",
+    "Assets/Core/Scripts/Runtime/Components/Ending/MemoryVoidStage.cs",
+    "Assets/Core/Scripts/Runtime/Components/Ending/LevelThreeEndingDirector.cs",
+    "Assets/Core/Scripts/Runtime/Components/DualAltarPortal.cs",
+    "Assets/Core/Scripts/Runtime/Components/LevelThreeManager.cs",
+    "Assets/Core/Scripts/Editor/LevelThreeSceneBuilder.cs",
+    "Assets/Core/Scenes/PlayScene4.unity"
+  ],
+  "risks": [
+    "CRITICAL: Do NOT run destructive LevelThreeSceneBuilder.Build() on PlayScene4.unity or AnimatedPortal (GUID e87eba5448f1dbb45b5ff74b452fec2a) will be destroyed.",
+    "Portal of Light (z=429) is only 2m from the rear edge of Altar Terrace (z=431); rear safety backstop collider is mandatory so players stepping into AnimatedPortal do not fall into the abyss.",
+    "Ensure UI/HMH/EyelidTransition shader has a pure uGUI fallback in case the shader is stripped in builds.",
+    "Do not break existing DualAltarPortal.Lit or LevelThreeManager.Checkpoint == 4 checks used by LevelThreePeerValidation."
+  ]
+}

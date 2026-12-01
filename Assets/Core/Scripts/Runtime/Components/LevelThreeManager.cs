@@ -12,6 +12,7 @@ namespace Blocks.Gameplay.Core
         public LevelThreeCryptCrawlGate gate;
         public CollapsingPlatform[] pillars;
         public DualAltarPortal altar;
+        public LevelThreeEndingDirector endingDirector;
         public Transform[] checkpoints;
         public Text objective;
         readonly NetworkVariable<int> progress = new(-1);
@@ -29,6 +30,15 @@ namespace Blocks.Gameplay.Core
         };
         public override void OnNetworkSpawn()
         {
+            if (endingDirector == null) endingDirector = GetComponent<LevelThreeEndingDirector>();
+            if (endingDirector == null) endingDirector = FindAnyObjectByType<LevelThreeEndingDirector>();
+            if (endingDirector != null)
+            {
+                endingDirector.campaign = this;
+                endingDirector.tether = tether;
+                endingDirector.altar = altar;
+                altar.endingDirector = endingDirector;
+            }
             progress.OnValueChanged += Present;
             if (IsServer) { start = Mathf.Min(3, CampaignProgress.ConsumeStart(3)); tether.CrewFell += Recover; }
             Present(-1, progress.Value);
@@ -47,6 +57,7 @@ namespace Blocks.Gameplay.Core
         }
         void Update()
         {
+            PresentPortalObjective();
             if (!IsServer || !IsSpawned) return;
             if (!ready)
             {
@@ -66,6 +77,16 @@ namespace Blocks.Gameplay.Core
                 case 3: if (altar.Lit) progress.Value = 4; break;
             }
         }
+        void PresentPortalObjective()
+        {
+            if (objective == null || altar == null || !altar.Lit || (endingDirector != null && endingDirector.HasStarted)) return;
+            if (altar.DadEnteredPortal && !altar.ChildEnteredPortal)
+                objective.text = "Ba đã bước vào Cổng! Đang chờ Con bước vào cùng...";
+            else if (!altar.DadEnteredPortal && altar.ChildEnteredPortal)
+                objective.text = "Con đã bước vào Cổng! Đang chờ Ba bước vào cùng...";
+            else
+                objective.text = "Cổng Ánh Sáng đã mở! Hai cha con hãy cùng bước qua cánh cổng.";
+        }
         static bool BothBeyond(Transform marker)
         {
             bool dad = false, child = false;
@@ -76,12 +97,16 @@ namespace Blocks.Gameplay.Core
                 }
             return dad && child;
         }
-        void Recover() { if (ready && Time.time >= recoverAfter) Restore(progress.Value); }
+        void Recover()
+        {
+            if (endingDirector != null && endingDirector.HasStarted) return;
+            if (ready && Time.time >= recoverAfter) Restore(progress.Value);
+        }
         public void RequestRestart(bool fromBeginning) => RestartRpc(fromBeginning);
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         void RestartRpc(bool fromBeginning, RpcParams rpc = default)
         {
-            if (!ready || tether.CrewIsFalling || Time.time < recoverAfter || !LevelTwoActors.Sender(NetworkManager, rpc.Receive.SenderClientId)) return;
+            if (!ready || (endingDirector != null && endingDirector.HasStarted) || tether.CrewIsFalling || Time.time < recoverAfter || !LevelTwoActors.Sender(NetworkManager, rpc.Receive.SenderClientId)) return;
             Restore(fromBeginning ? 0 : Mathf.Min(progress.Value, 3));
         }
         static int NextStage(int index)
