@@ -25,6 +25,12 @@ namespace Blocks.Gameplay.Core
             try
             {
                 var roots = scene.GetRootGameObjects();
+                var preservedPortal = roots.SelectMany(o => o.GetComponentsInChildren<Transform>(true))
+                    .FirstOrDefault(t => t.name == "AnimatedPortal" &&
+                        t.GetComponentsInParent<DualAltarPortal>(true).Length > 0);
+                if (preservedPortal != null)
+                    throw new InvalidOperationException("PlayScene4 already contains the hand-positioned AnimatedPortal. " +
+                        "Use 'Wire Ending Director (Keep AnimatedPortal)' instead of rebuilding the map.");
                 foreach (var go in roots.Where(o => o.name == RootName || o.name == "LVL1_Encounter" ||
                     o.name == "Environment" || o.name.StartsWith("Pfb_SpawnPad", StringComparison.Ordinal) ||
                     o.name == "Day-Night-Manager" || o.name == "DamageArea"))
@@ -106,6 +112,52 @@ namespace Blocks.Gameplay.Core
             finally { if (previous.isLoaded) SceneManager.SetActiveScene(previous); }
         }
 
+        [MenuItem("Hold My Hand/Level 3/Wire Ending Director (Keep AnimatedPortal)")]
+        public static void WireEndingDirector()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play Mode first.");
+            var previous = SceneManager.GetActiveScene();
+            var scene = SceneManager.GetSceneByPath(ScenePath);
+            if (!scene.isLoaded) scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Additive);
+            SceneManager.SetActiveScene(scene);
+            try
+            {
+                var manager = scene.GetRootGameObjects().SelectMany(o => o.GetComponentsInChildren<LevelThreeManager>(true)).Single();
+                var altar = manager.altar != null ? manager.altar : scene.GetRootGameObjects()
+                    .SelectMany(o => o.GetComponentsInChildren<DualAltarPortal>(true)).Single();
+                if (altar.portal == null) throw new InvalidOperationException("DualAltarPortal.portal is not assigned.");
+                var animatedPortal = altar.portal.transform.Find("AnimatedPortal");
+                if (animatedPortal == null) throw new InvalidOperationException("AnimatedPortal is missing. No scene changes were made.");
+
+                var director = manager.GetComponent<LevelThreeEndingDirector>();
+                if (director == null) director = Undo.AddComponent<LevelThreeEndingDirector>(manager.gameObject);
+                Undo.RecordObjects(new Object[] { manager, altar, director }, "Wire Level 3 Ending");
+                manager.endingDirector = director;
+                director.campaign = manager;
+                director.tether = manager.tether;
+                director.altar = altar;
+                director.portalLight = altar.portal.GetComponent<Light>();
+                altar.endingDirector = director;
+                EditorUtility.SetDirty(manager); EditorUtility.SetDirty(altar); EditorUtility.SetDirty(director);
+                EditorSceneManager.MarkSceneDirty(scene);
+                if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("Could not save PlayScene4.");
+                Debug.Log("[Level3 Ending] Wired without replacing or moving AnimatedPortal: " + AnimationUtility.CalculateTransformPath(animatedPortal, null));
+            }
+            finally { if (previous.isLoaded) SceneManager.SetActiveScene(previous); }
+        }
+
+        [MenuItem("Hold My Hand/Level 3/Test Ending Sequence (Play Mode)")]
+        public static void TestEndingSequence()
+        {
+            if (!EditorApplication.isPlaying) throw new InvalidOperationException("Enter Play Mode in PlayScene4 first.");
+            var director = Object.FindAnyObjectByType<LevelThreeEndingDirector>();
+            if (director == null) throw new InvalidOperationException("No LevelThreeEndingDirector found. Run the wire command first.");
+            director.BeginEditorTest();
+        }
+
+        [MenuItem("Hold My Hand/Level 3/Test Ending Sequence (Play Mode)", true)]
+        static bool CanTestEndingSequence() => EditorApplication.isPlaying;
+
         static void Ascent(Transform root, string name, float startZ, float startY, float endZ, float endY,
             float bend, int flights)
         {
@@ -154,6 +206,11 @@ namespace Blocks.Gameplay.Core
             campaign.bridge = root.GetComponentInChildren<LevelThreeDrawbridgePulley>();
             campaign.gate = root.GetComponentInChildren<LevelThreeCryptCrawlGate>();
             campaign.altar = root.GetComponentInChildren<DualAltarPortal>();
+            campaign.endingDirector = campaign.gameObject.AddComponent<LevelThreeEndingDirector>();
+            campaign.endingDirector.campaign = campaign;
+            campaign.endingDirector.tether = tether;
+            campaign.endingDirector.altar = campaign.altar;
+            campaign.altar.endingDirector = campaign.endingDirector;
             campaign.pillars = root.GetComponentsInChildren<CollapsingPlatform>();
             campaign.checkpoints = new Transform[10];
             float[] stations = { 0, 22, 126, 257, 425 };

@@ -6115,6 +6115,7 @@ MonoBehaviour:
   dadPad: {fileID: 1636952299}
   childPad: {fileID: 56067031}
   portal: {fileID: 1318559119}
+  endingDirector: {fileID: 2090000001}
 --- !u!1 &500605441
 GameObject:
   m_ObjectHideFlags: 0
@@ -22940,6 +22941,7 @@ GameObject:
   - component: {fileID: 1694315148}
   - component: {fileID: 1694315149}
   - component: {fileID: 1694315150}
+  - component: {fileID: 2090000001}
   m_Layer: 0
   m_Name: Level 3 Campaign
   m_TagString: Untagged
@@ -23022,6 +23024,7 @@ MonoBehaviour:
   - {fileID: 566895816}
   - {fileID: 1342745796}
   altar: {fileID: 498910802}
+  endingDirector: {fileID: 2090000001}
   checkpoints:
   - {fileID: 576888784}
   - {fileID: 1267592055}
@@ -23034,6 +23037,22 @@ MonoBehaviour:
   - {fileID: 570447696}
   - {fileID: 1580979512}
   objective: {fileID: 1525995107}
+--- !u!114 &2090000001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1694315147}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6a4ac5ed936facb4fbc236ab7b55550e, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.LevelThreeEndingDirector
+  tether: {fileID: 474975207}
+  altar: {fileID: 498910802}
+  campaign: {fileID: 1694315150}
+  portalLight: {fileID: 1318559121}
 --- !u!1 &1695981519
 GameObject:
   m_ObjectHideFlags: 0
