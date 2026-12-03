@@ -178,9 +178,7 @@ namespace Blocks.Gameplay.Core
                 string code = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId);
                 if (generation != m_Generation) return;
                 var data = allocation.ToRelayServerData(ConnectionType);
-                var settings = new NetworkSettings(Allocator.Temp);
-                settings.WithRelayParameters(ref data);
-                m_Driver = NetworkDriver.Create(settings);
+                m_Driver = CreateRelayDriver(ref data);
                 if (m_Driver.Bind(NetworkEndpoint.AnyIpv4) != 0 || m_Driver.Listen() != 0)
                     throw new InvalidOperationException("Không bind/listen được Relay voice.");
                 HostJoinCode = code;
@@ -202,9 +200,7 @@ namespace Blocks.Gameplay.Core
                 var join = await RelayService.Instance.JoinAllocationAsync(code);
                 if (generation != m_Generation || code != m_TargetCode) return;
                 var data = join.ToRelayServerData(ConnectionType);
-                var settings = new NetworkSettings(Allocator.Temp);
-                settings.WithRelayParameters(ref data);
-                m_Driver = NetworkDriver.Create(settings);
+                m_Driver = CreateRelayDriver(ref data);
                 if (m_Driver.Bind(NetworkEndpoint.AnyIpv4) != 0)
                     throw new InvalidOperationException("Không bind được Relay voice.");
                 m_Peers.Add(m_Driver.Connect(data.Endpoint));
@@ -216,6 +212,25 @@ namespace Blocks.Gameplay.Core
                 if (generation == m_Generation) { Debug.LogWarning($"[VoiceRelay] Join failed: {ex.Message}"); Fail(); }
             }
             finally { if (generation == m_Generation) m_Busy = false; }
+        }
+
+        /// <summary>
+        /// Code này chạy sau <c>await</c> (ngoài phạm vi frame), nên không được dùng Allocator.Temp:
+        /// bộ nhớ Temp cấp phát ở đây không được giải phóng và Unity báo "ALLOC_TEMP_TLS has unfreed allocations".
+        /// Dùng Persistent và tự Dispose sau khi driver đã copy cấu hình.
+        /// </summary>
+        private static NetworkDriver CreateRelayDriver(ref RelayServerData data)
+        {
+            var settings = new NetworkSettings(Allocator.Persistent);
+            try
+            {
+                settings.WithRelayParameters(ref data);
+                return NetworkDriver.Create(settings);
+            }
+            finally
+            {
+                settings.Dispose();
+            }
         }
 
         private void Fail()
