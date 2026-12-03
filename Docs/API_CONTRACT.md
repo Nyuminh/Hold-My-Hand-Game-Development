@@ -190,7 +190,20 @@ Chỉ role `Admin` được dùng (Player và Moderator nhận 403). Mọi thay 
 | 403 `Sandbox payments are disabled.` | Môi trường không bật nạp thử | Ẩn nút nạp khi `sandboxEnabled` là `false` |
 | 409 | requestId đã dùng cho gói khác | Lỗi code: tạo requestId mới cho lần mua mới |
 
-> Hiện tại đây là nạp **sandbox**, chưa có cổng thanh toán thật: gọi topup là coin được cộng ngay. Khi tích hợp cổng thanh toán (VNPay, MoMo...), luồng sẽ đổi thành tạo đơn rồi chờ callback, và frontend không gọi `/api/wallet/topup` trực tiếp nữa.
+> `POST /api/wallet/topup` là nạp **sandbox** (cộng coin ngay), chỉ chạy khi `STORE_SANDBOX_ENABLED` khác `false`. Nạp thật dùng luồng SePay bên dưới.
+
+### Nạp coin thật qua chuyển khoản (SePay + VietQR)
+
+Bật khi server có đủ `SEPAY_API_KEY`, `SEPAY_BANK_ACCOUNT`, `SEPAY_BANK_CODE`; khi đó `GET /api/wallet/packages` và `/balance` trả `"paymentEnabled": true`.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| POST /api/wallet/orders (JWT) | `{"packageId":"vnd_50000"}` | 201 `{"orderId","orderCode":"HMHAB23CD45","packageId","amountVnd":50000,"coins":550,"status":"PENDING","expiresAt","transferContent":"HMHAB23CD45","qrUrl":"https://qr.sepay.vn/img?...","bank":{"code","accountNumber","accountName"}}`. Bấm lại cùng gói khi đơn cũ còn hạn trả lại đơn cũ. 503 nếu chưa cấu hình SePay. |
+| GET /api/wallet/orders/{orderCode} (JWT) | — | Như trên, `status` là `PENDING`, `PAID` hoặc `EXPIRED`. Khi `PAID` có thêm `balance` (số dư mới). |
+| GET /api/wallet/orders (JWT) | — | `{"orders":[...]}`, 20 đơn mới nhất. |
+| POST /api/wallet/sepay/webhook | Payload SePay | Chỉ SePay gọi, header `Authorization: Apikey <SEPAY_API_KEY>`. Trả `{"success":true}`. |
+
+Luồng frontend: tạo đơn → hiện ảnh `qrUrl` kèm số tài khoản, số tiền và nội dung `transferContent` → poll `GET /api/wallet/orders/{orderCode}` mỗi 3–5 giây cho tới khi `PAID` (cập nhật số dư) hoặc `EXPIRED` (cho tạo đơn mới). Webhook chỉ cộng coin khi nội dung chứa đúng mã đơn và số tiền ≥ giá đơn; một giao dịch SePay chỉ cộng coin một lần, chuyển khoản trùng cho đơn đã trả được ghi lại trong `payment_orders.payments` để Admin xử lý tay. Giao dịch cộng coin là `TOPUP` có `provider: "SEPAY"`, nên báo cáo doanh thu hiện có tự tính vào.
 
 ### Game Session — kết thúc trận và thời gian hoàn thành màn
 
