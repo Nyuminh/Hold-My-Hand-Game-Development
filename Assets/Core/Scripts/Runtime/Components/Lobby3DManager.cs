@@ -183,18 +183,8 @@ namespace Blocks.Gameplay.Core
 
             try
             {
-                if (UnityServices.State == ServicesInitializationState.Uninitialized)
-                {
-                    var initOptions = new InitializationOptions();
-#if !UNITY_EDITOR
-                    initOptions.SetProfile($"Player_{System.Diagnostics.Process.GetCurrentProcess().Id}");
-#endif
-                    await UnityServices.InitializeAsync(initOptions);
-                }
-                
-                if (!AuthenticationService.Instance.IsSignedIn)
-                    await AuthenticationService.Instance.SignInAnonymouslyAsync();
-                
+                await EnsureUnityServicesReadyAsync();
+
                 Debug.Log($"[Lobby3D] Signed in to Unity Services: {AuthenticationService.Instance.PlayerId}");
 
                 // Tự động khôi phục phòng chờ nếu vừa từ trận đấu trở về sảnh
@@ -210,6 +200,60 @@ namespace Blocks.Gameplay.Core
             {
                 Debug.LogError($"[Lobby3D] Unity Services Error: {ex.Message}");
                 ShowToast("Lỗi kết nối máy chủ Unity!");
+            }
+        }
+
+        private Task m_UgsReadyTask;
+
+        /// <summary>
+        /// Khởi tạo Unity Services + đăng nhập ẩn danh (dùng chung 1 task). Các nút Tạo/Vào phòng phải chờ
+        /// task này: nếu bấm trước khi sign-in xong, Lobby Service nhận request không có token và trả 401.
+        /// </summary>
+        private Task EnsureUnityServicesReadyAsync()
+        {
+            if (m_UgsReadyTask == null || m_UgsReadyTask.IsFaulted || m_UgsReadyTask.IsCanceled
+                || (m_UgsReadyTask.IsCompleted && !AuthenticationService.Instance.IsSignedIn))
+                m_UgsReadyTask = InitializeUnityServicesAsync();
+            return m_UgsReadyTask;
+        }
+
+        private static async Task InitializeUnityServicesAsync()
+        {
+            if (UnityServices.State == ServicesInitializationState.Uninitialized)
+            {
+                var initOptions = new InitializationOptions();
+#if !UNITY_EDITOR
+                initOptions.SetProfile($"Player_{System.Diagnostics.Process.GetCurrentProcess().Id}");
+#endif
+                await UnityServices.InitializeAsync(initOptions);
+            }
+            else if (UnityServices.State == ServicesInitializationState.Initializing)
+            {
+                while (UnityServices.State == ServicesInitializationState.Initializing) await Task.Yield();
+            }
+
+            if (!AuthenticationService.Instance.IsSignedIn)
+                await AuthenticationService.Instance.SignInAnonymouslyAsync();
+        }
+
+        /// <summary>
+        /// Chạy một lệnh Lobby Service; nếu bị 401 (token Unity Services hết hạn/chưa có) thì đăng nhập lại và thử lại 1 lần.
+        /// </summary>
+        private async Task<T> RunLobbyCallAsync<T>(Func<Task<T>> call)
+        {
+            await EnsureUnityServicesReadyAsync();
+            try
+            {
+                return await call();
+            }
+            catch (LobbyServiceException ex) when (ex.Reason == LobbyExceptionReason.Unauthorized || ex.ErrorCode == 401)
+            {
+                Debug.LogWarning($"[Lobby3D] Lobby Service trả 401, đăng nhập lại Unity Services và thử lại: {ex.Message}");
+                if (AuthenticationService.Instance.IsSignedIn)
+                    AuthenticationService.Instance.SignOut();
+                m_UgsReadyTask = null;
+                await EnsureUnityServicesReadyAsync();
+                return await call();
             }
         }
 
@@ -784,6 +828,7 @@ namespace Blocks.Gameplay.Core
 
             try
             {
+                await EnsureUnityServicesReadyAsync();
                 var options = new CreateLobbyOptions {
                     IsPrivate = false,
                     Player = LocalLobbyPlayer(),
@@ -793,7 +838,7 @@ namespace Blocks.Gameplay.Core
                         { "status", new DataObject(DataObject.VisibilityOptions.Public, "Waiting") }
                     }
                 };
-                var lobby = await LobbyService.Instance.CreateLobbyAsync("HoldMyHand", 2, options);
+                var lobby = await RunLobbyCallAsync(() => LobbyService.Instance.CreateLobbyAsync("HoldMyHand", 2, options));
                 
                 m_CurrentLobbyId = lobby.Id;
                 m_CurrentLobbyCode = lobby.LobbyCode;
@@ -855,7 +900,8 @@ namespace Blocks.Gameplay.Core
                     try { await LobbyService.Instance.RemovePlayerAsync(m_CurrentLobbyId, AuthenticationService.Instance.PlayerId); } catch { }
                 }
 
-                var lobby = await LobbyService.Instance.JoinLobbyByCodeAsync(code, new JoinLobbyByCodeOptions { Player = LocalLobbyPlayer() });
+                await EnsureUnityServicesReadyAsync();
+                var lobby = await RunLobbyCallAsync(() => LobbyService.Instance.JoinLobbyByCodeAsync(code, new JoinLobbyByCodeOptions { Player = LocalLobbyPlayer() }));
                 
                 m_CurrentLobbyId = lobby.Id;
                 m_CurrentLobbyCode = lobby.LobbyCode;
