@@ -15,18 +15,17 @@
     height: 100%;
 }
 
-/* Health Info Container */
 /* Health Info Container - Compact & Minimal */
 #health-info-container {
     position: absolute;
     bottom: 16px;
     left: 16px;
     right: auto;
-    background-color: rgba(10, 12, 16, 0.70);
+    background-color: rgba(10, 12, 16, 0.78);
     padding: 6px 10px;
     border-radius: 6px;
     border-width: 1px;
-    border-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.10);
     width: 180px;
 }
 
@@ -101,7 +100,148 @@
     display: none;
 }
 
-/* Notification Styles */
+/* Top-Center Critical Red Alert Banner */
+#critical-alert-banner {
+    position: absolute;
+    top: 16px;
+    align-self: center;
+    min-width: 320px;
+    max-width: 520px;
+    background-color: rgba(145, 18, 24, 0.92);
+    border-width: 1.5px;
+    border-color: rgba(255, 110, 110, 0.88);
+    border-radius: 6px;
+    padding: 8px 18px;
+    justify-content: center;
+    align-items: center;
+}
+
+#critical-alert-label {
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: rgb(255, 242, 130);
+    -unity-text-align: middle-center;
+    white-space: normal;
+    text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* Top-Right Unified Ongoing Quest & Notice Card */
+#quest-hud-card {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    width: 315px;
+    background-color: rgba(10, 12, 16, 0.80);
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.12);
+    padding: 9px 12px;
+    flex-direction: column;
+}
+
+#quest-header-row {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+}
+
+#quest-header-label {
+    font-size: 9px;
+    -unity-font-style: bold;
+    letter-spacing: 0.8px;
+    color: rgb(255, 195, 65);
+}
+
+#quest-stage-badge {
+    font-size: 8px;
+    -unity-font-style: bold;
+    color: rgba(200, 220, 255, 0.9);
+    background-color: rgba(255, 255, 255, 0.10);
+    padding: 1px 6px;
+    border-radius: 3px;
+}
+
+#quest-title-label {
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: rgb(255, 255, 255);
+    white-space: normal;
+    margin-bottom: 3px;
+    text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+#quest-detail-label {
+    font-size: 10px;
+    color: rgba(226, 232, 240, 0.92);
+    white-space: normal;
+    line-height: 14px;
+}
+
+#quest-subnote-label {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: rgb(255, 195, 70);
+    white-space: normal;
+    margin-top: 4px;
+}
+
+#quest-footer-label {
+    font-size: 9px;
+    color: rgba(160, 205, 255, 0.85);
+    white-space: normal;
+    margin-top: 4px;
+}
+
+#quest-notice-divider {
+    height: 1px;
+    background-color: rgba(255, 255, 255, 0.12);
+    margin-top: 6px;
+    margin-bottom: 6px;
+}
+
+#quest-prompt-box {
+    background-color: rgba(245, 185, 50, 0.16);
+    border-left-width: 2px;
+    border-left-color: rgb(255, 200, 65);
+    border-radius: 3px;
+    padding: 4px 7px;
+    margin-bottom: 4px;
+}
+
+#quest-prompt-label {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: rgb(255, 230, 120);
+    white-space: normal;
+}
+
+#quest-notice-box {
+    background-color: rgba(65, 165, 245, 0.15);
+    border-left-width: 2px;
+    border-left-color: rgb(90, 190, 255);
+    border-radius: 3px;
+    padding: 4px 7px;
+}
+
+#quest-notice-box.notice-action {
+    background-color: rgba(245, 185, 50, 0.16);
+    border-left-color: rgb(255, 200, 65);
+}
+
+#quest-notice-box.notice-warning {
+    background-color: rgba(245, 130, 50, 0.18);
+    border-left-color: rgb(255, 145, 65);
+}
+
+#quest-notice-label {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: rgb(235, 242, 255);
+    white-space: normal;
+}
+
+/* Notification Styles (Fallback when Quest HUD is off) */
 .notification-container {
     position: absolute;
     top: 20px;

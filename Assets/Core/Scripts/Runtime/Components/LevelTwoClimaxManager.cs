@@ -65,6 +65,7 @@ namespace Blocks.Gameplay.Core
                 PlayerPrefs.SetInt("HMH.Level2.Completed", 1);
                 PlayerPrefs.SetInt("HMH.Level2.Checkpoint", 3);
                 CampaignProgress.Save(2, 6);
+                MatchTracker.ChapterCompleted(2);
                 GetComponent<LevelTwoFeedback>().Play();
             }
         }
@@ -117,9 +118,17 @@ namespace Blocks.Gameplay.Core
             {
                 var local = LevelTwoActors.Local;
                 if (Docked || (local != null && Vector3.Distance(local.transform.position, altar.position) < 14f))
-                    GUI.Box(new Rect(20, 85, 650, 60), !west.Lit || !east.Lit ? "Hãy thắp sáng đủ hai hải đăng trước khi hoàn thành màn." :
+                {
+                    string msg = !west.Lit || !east.Lit ? "Hãy thắp sáng đủ hai hải đăng trước khi hoàn thành màn." :
                         !watermill.Passed ? "Chưa ghi nhận vượt cối xay. Cả hai cùng chèo thuyền qua lúc cửa mở." :
-                        "Haven Harbor: cả hai bấm [E] lên bờ.\nCùng tới Bàn Thờ Ký Ức, đứng sát và giữ [H] nắm tay để hoàn thành.");
+                        "Haven Harbor: cả hai bấm [E] lên bờ.\nCùng tới Bàn Thờ Ký Ức, đứng sát và giữ [H] nắm tay để hoàn thành.";
+                    if (GameplayHudRouter.IsUnifiedHudActive)
+                    {
+                        GameplayHudRouter.SetContinuousQuest(this, 35, "MÀN 2 · BẾN BỜ", "Bàn Thờ Ký Ức", msg);
+                        return;
+                    }
+                    GUI.Box(new Rect(20, 85, 650, 60), msg);
+                }
                 return;
             }
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;

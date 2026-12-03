@@ -19,3 +19,12 @@ MonoBehaviour:
   - skinId: child_skin_01
     role: Child
     model: {fileID: 919132149155446097, guid: 490d0a1b8d1f523438bb9416da529a3c, type: 3}
+  - skinId: dad_skin_02
+    role: Dad
+    model: {fileID: 919132149155446097, guid: 47090fc34f7dc4b4ca8cf6bf1e9d8ac0, type: 3}
+  - skinId: child_skin_03
+    role: Child
+    model: {fileID: 919132149155446097, guid: 55c06229de3e1fb488a6af1afa28e834, type: 3}
+  - skinId: child_skin_02
+    role: Child
+    model: {fileID: 919132149155446097, guid: e463a707c83e5e24e8e2a3ce7599b3a3, type: 3}

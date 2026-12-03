@@ -398,6 +398,12 @@ namespace Blocks.Gameplay.Core
         {
             if (!string.IsNullOrEmpty(currentPrompt))
             {
+                if (GameplayHudRouter.IsUnifiedHudActive)
+                {
+                    GameplayHudRouter.SetContextPrompt(this, 22, currentPrompt, HudNoticeKind.Action);
+                    return;
+                }
+
                 GUIStyle style = new GUIStyle(GUI.skin.box);
                 style.fontSize = 20;
                 style.fontStyle = FontStyle.Bold;

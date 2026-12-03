@@ -88,9 +88,15 @@ namespace Blocks.Gameplay.Core
         {
             var local = LevelTwoActors.Local;
             if (local == null || Vector3.Distance(local.transform.position, winch.position) > 20) return;
-            GUI.Box(new Rect(20, 85, 620, 38), Open ? "Thủy môn đã mở. Cùng trở lại thuyền." :
+            string msg = Open ? "Thủy môn đã mở. Cùng trở lại thuyền." :
                 Phase == 0 ? "Ba đến gần tảng đá trước lối chui và nhấn [F] để đẩy sang bên." :
-                "Con chui qua lỗ, đến van bên kia và nhấn [F] để mở thủy môn.");
+                "Con chui qua lỗ, đến van bên kia và nhấn [F] để mở thủy môn.";
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.SetContinuousQuest(this, 30, "MÀN 2 · THỦY MÔN", "Mở Thủy Môn", msg);
+                return;
+            }
+            GUI.Box(new Rect(20, 85, 620, 38), msg);
         }
     }
 }

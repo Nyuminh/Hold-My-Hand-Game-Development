@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -599,6 +599,27 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                if (IsAnyPlayerInCoveZone())
+                {
+                    string checklist =
+                        (isPinReleased ? "[X] " : "[ ] ") + "1. Con chui khe hẹp -> nhổ chốt chiến\n" +
+                        (isLatchPressed ? "[X] " : "[ ] ") + "2. Cha giữ tời -> Con đạp chốt giữ";
+                    GameplayHudRouter.SetContinuousQuest(this, 25, "CẦU CỬA VỊNH", "Mục Tiêu Cầu Cửa Vịnh", checklist);
+                }
+
+                if (!string.IsNullOrEmpty(currentPrompt) && promptTimer > 0f)
+                {
+                    bool isDanger = promptColor.r > 0.7f && promptColor.g < 0.45f && promptColor.b < 0.45f;
+                    if (isDanger)
+                        GameplayHudRouter.SetContinuousRedAlert(this, 80, currentPrompt);
+                    else
+                        GameplayHudRouter.SetContextPrompt(this, 22, currentPrompt, HudNoticeKind.Action);
+                }
+                return;
+            }
+
             DrawObjectivePanel();
 
             if (string.IsNullOrEmpty(currentPrompt) || promptTimer <= 0f) return;

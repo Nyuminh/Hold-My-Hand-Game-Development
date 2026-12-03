@@ -309,6 +309,11 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (string.IsNullOrEmpty(m_Prompt)) return;
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.SetContextPrompt(this, 22, m_Prompt, HudNoticeKind.Action);
+                return;
+            }
             GUIStyle style = new GUIStyle(GUI.skin.box)
             {
                 fontSize = 20,

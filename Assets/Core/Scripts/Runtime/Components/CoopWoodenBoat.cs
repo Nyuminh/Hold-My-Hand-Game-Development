@@ -1569,6 +1569,40 @@ namespace Blocks.Gameplay.Core
 
             float dist = GetDistanceToPlayer(localPlayer.transform.position);
 
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                if (isMeOnBoat && Time.time < m_DismountBlockedUntil)
+                {
+                    GameplayHudRouter.SetContinuousRedAlert(this, 85, "Nước sâu! Hãy chèo thuyền lại gần bờ để xuống.");
+                }
+
+                if (!isMeOnBoat && dist <= boardInteractionRadius)
+                {
+                    bool isDad = IsPlayerDad(localPlayer);
+                    string seatName = isDad ? "Ba (Chèo - Space)" : "Con (Lái - A/D)";
+                    bool isSeatFree = isDad ? (m_DadPlayer == null) : (m_ChildPlayer == null);
+                    string prompt = isSeatFree
+                        ? $"[E] Lên thuyền · {seatName}"
+                        : $"Vị trí {seatName} đã có người ngồi!";
+                    GameplayHudRouter.SetContextPrompt(this, 18, prompt, HudNoticeKind.Action);
+                }
+                else if (isMeOnBoat)
+                {
+                    string roleTitle = isMeDadOnBoat ? "Chèo Thuyền (Ba)" : "Bẻ Cần Lái (Con)";
+                    string guide = isMeDadOnBoat
+                        ? "[Space/↑] Chèo tới · [Ctrl/↓] Chèo lùi · [E] Xuống thuyền"
+                        : "[A/D] Bẻ cần lái · [E] Xuống thuyền";
+                    GameplayHudRouter.SetContinuousQuest(this, 15, "MÀN 2 · THUYỀN CO-OP", roleTitle, guide,
+                        $"Tốc độ: {m_CurrentSpeed:F1} m/s");
+
+                    if (m_IsGroundedOnLand)
+                    {
+                        GameplayHudRouter.SetContinuousRedAlert(this, 60, "THUYỀN ĐÃ MẮC CẠN TRÊN BỜ! Nhấn [E] để xuống thuyền.");
+                    }
+                }
+                return;
+            }
+
             if (isMeOnBoat && Time.time < m_DismountBlockedUntil)
             {
                 var hintStyle = new GUIStyle(GUI.skin.box) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };

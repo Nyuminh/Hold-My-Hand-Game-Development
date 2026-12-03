@@ -68,6 +68,15 @@ namespace Blocks.Gameplay.Core
                 }
             }
 
+            if (!string.IsNullOrEmpty(m_CurrentWarning) && GameplayHudRouter.IsAlertBannerActive)
+            {
+                GameplayHudRouter.SetContinuousRedAlert(this, 75, m_CurrentWarning);
+            }
+            else if (m_ChildIsCrawling && GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.SetContextPrompt(this, 10, "Bé đang bò chui qua khe hẹp...", HudNoticeKind.Info);
+            }
+
             // Mượt mà điều chỉnh tỷ lệ cơ thể khi bò qua khe
             for (int i = m_ActiveCrawlers.Count - 1; i >= 0; i--)
             {
@@ -241,6 +250,9 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
+            if (GameplayHudRouter.IsAlertBannerActive && (!string.IsNullOrEmpty(m_CurrentWarning) || GameplayHudRouter.IsUnifiedHudActive))
+                return;
+
             var boxStyle = new GUIStyle(GUI.skin.box)
             {
                 fontSize = 17,

@@ -270,6 +270,7 @@ namespace Blocks.Gameplay.Core
             {
                 PlayerPrefs.SetInt("HMH.Level3.Completed", 1);
                 PlayerPrefs.Save();
+                CampaignProgress.MarkCompleted(3);
                 m_VictoryStatusText = "Hai cha con đã hoàn thành hành trình.";
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
@@ -361,38 +362,42 @@ namespace Blocks.Gameplay.Core
 
         private void DrawApproachPrompt()
         {
+            string msg;
+            if (isDadOnPad && isChildOnPad)
+            {
+                msg = "HAI CHA CON ĐANG TRÊN BỆ! Hãy nắm chặt tay nhau [H] để bước vào cổng!";
+            }
+            else if (isDadOnPad)
+            {
+                msg = "Cha đã đứng vào Bệ Trái! Đang đợi Con bước lên Bệ Phải...";
+            }
+            else if (isChildOnPad)
+            {
+                msg = "Con đã đứng vào Bệ Phải! Đang đợi Cha bước lên Bệ Trái...";
+            }
+            else
+            {
+                msg = "CỔNG DI TÍCH: Hai Cha Con hãy cùng bước lên hai bệ đá phong ấn!";
+            }
+
+            if (GameplayHudRouter.IsUnifiedHudActive)
+            {
+                GameplayHudRouter.SetContinuousQuest(this, 35, "CỔNG THOÁT", "Kích Hoạt Cổng Di Tích", msg);
+                return;
+            }
+
             GUI.depth = -110;
             var boxStyle = new GUIStyle(GUI.skin.box);
             boxStyle.alignment = TextAnchor.MiddleCenter;
             boxStyle.fontSize = 20;
             boxStyle.fontStyle = FontStyle.Bold;
-            boxStyle.normal.textColor = Color.yellow;
+            boxStyle.normal.textColor = (isDadOnPad && isChildOnPad) ? new Color(0.4f, 1f, 0.5f) : Color.yellow;
 
             float w = 920f, h = 64f;
             float x = (Screen.width - w) * 0.5f;
             float y = Screen.height - 120f;
 
             GUI.backgroundColor = new Color(0.04f, 0.04f, 0.08f, 0.92f);
-
-            string msg;
-            if (isDadOnPad && isChildOnPad)
-            {
-                boxStyle.normal.textColor = new Color(0.4f, 1f, 0.5f);
-                msg = "🤝 HAI CHA CON ĐANG TRÊN BỆ! HÃY NẮM CHẶT TAY NHAU [H] ĐỂ BƯỚC VÀO CỔNG!";
-            }
-            else if (isDadOnPad)
-            {
-                msg = "🧔 Cha đã đứng vào Bệ Trái! Đang đợi Con bước lên Bệ Phải...";
-            }
-            else if (isChildOnPad)
-            {
-                msg = "👶 Con đã đứng vào Bệ Phải! Đang đợi Cha bước lên Bệ Trái...";
-            }
-            else
-            {
-                msg = "🏛️ CỔNG DI TÍCH SANG MÀN 1: Hai Cha Con hãy cùng bước lên hai bệ đá phong ấn!";
-            }
-
             GUI.Box(new Rect(x, y, w, h), msg, boxStyle);
         }
 
