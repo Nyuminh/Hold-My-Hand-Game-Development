@@ -5,6 +5,7 @@ Tài liệu cho agent/dev frontend dựng web portal Hold My Hand. Mọi respons
 - Base URL production: `https://hold-my-hand-backend.vercel.app/api`
 - Local: `http://localhost:<PORT>/api`
 - Swagger (thử API trực tiếp): `<host>/swagger`, spec JSON `<host>/swagger/v1/swagger.json`
+- Nạp coin bằng chuyển khoản (SePay): xem [WEB_PORTAL_PAYMENT_GUIDE.md](WEB_PORTAL_PAYMENT_GUIDE.md)
 - CORS: origin của portal phải nằm trong biến môi trường `CORS_ORIGINS` của backend (mặc định chỉ có `http://localhost:3000`, `:5173`, `:8080`). Domain deploy thật phải báo team backend thêm vào.
 
 ---
