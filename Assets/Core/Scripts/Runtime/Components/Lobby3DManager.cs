@@ -44,6 +44,9 @@ namespace Blocks.Gameplay.Core
         [Tooltip("Tên scene game sẽ load khi bấm PLAY")]
         [SerializeField] private string gameSceneName = "[BB] Core MultiplayerSession";
 
+        [Tooltip("Scene trang chủ (màn hình đăng nhập) khi bấm nút TRANG CHỦ")]
+        [SerializeField] private string homeSceneName = "LoginScene";
+
         [Header("Polling")]
         [Tooltip("Khoảng cách giữa các lần poll lobby state (giây)")]
         [SerializeField] private float pollInterval = 3f;
@@ -141,6 +144,8 @@ namespace Blocks.Gameplay.Core
         private TextMeshProUGUI m_LevelSelectionLabel;
         private CancellationTokenSource m_PollCts;
         private StoreUIController m_StoreUIController;
+        private Button m_BackToHomeButton;
+        private bool m_GoingHome;
 
         public static Lobby3DManager Instance { get; private set; }
         public GameObject Player1Preview => player1Preview;
@@ -448,7 +453,43 @@ namespace Blocks.Gameplay.Core
                 m_StoreUIController = lobbyCanvas.gameObject.AddComponent<StoreUIController>();
             }
 
+            // Góc trên phải, bên trái ô Coins (-410) và nút CỬA HÀNG (-235) của StoreUIController.
+            m_BackToHomeButton = MenuButtonFactory.CreateAnchored(lobbyCanvas.transform, "back-to-home-button", "← TRANG CHỦ",
+                new Vector2(165f, 42f), new Vector2(1f, 1f), new Vector2(-585f, -20f));
+            m_BackToHomeButton.onClick.RemoveListener(OnBackToHomeClicked);
+            m_BackToHomeButton.onClick.AddListener(OnBackToHomeClicked);
+
             ShowMainButtons();
+        }
+
+        /// <summary>Rời phòng (nếu đang ở trong phòng) rồi quay về màn hình trang chủ / đăng nhập.</summary>
+        private async void OnBackToHomeClicked()
+        {
+            if (m_GoingHome || m_StartingGame) return;
+            m_GoingHome = true;
+            if (m_BackToHomeButton != null) m_BackToHomeButton.interactable = false;
+            UISoundManager.PlayCancel();
+            StopPolling();
+
+            if (!string.IsNullOrEmpty(m_CurrentLobbyId))
+            {
+                try
+                {
+                    await LobbyService.Instance.RemovePlayerAsync(m_CurrentLobbyId, AuthenticationService.Instance.PlayerId);
+                }
+                catch (Exception ex)
+                {
+                    // Không chặn việc về trang chủ: phòng Unity sẽ tự dọn khi người chơi mất heartbeat.
+                    Debug.LogWarning($"[Lobby3D] Leave before going home failed: {ex.Message}");
+                }
+            }
+
+            LobbySessionContext.Clear();
+            VoiceChatManager.Instance?.LeaveLobby();
+            m_CurrentLobbyId = null;
+            m_CurrentLobbyCode = null;
+
+            SceneManager.LoadScene(homeSceneName);
         }
 
         private void SetupPreview()
