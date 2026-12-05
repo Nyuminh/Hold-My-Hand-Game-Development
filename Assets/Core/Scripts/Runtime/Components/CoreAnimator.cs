@@ -1,4 +1,5 @@
 using UnityEngine;
+using Unity.Netcode;
 using Unity.Netcode.Components;
 
 namespace Blocks.Gameplay.Core
@@ -21,6 +22,12 @@ namespace Blocks.Gameplay.Core
         [Header("Sound Effects")]
         [Tooltip("Sound definition for footstep sounds.")]
         [SerializeField] private SoundDef soundDefFootstep;
+        [Tooltip("Âm thanh khi nhảy (để trống = không phát).")]
+        [SerializeField] private SoundDef soundDefJump;
+        [Tooltip("Âm thanh khi tiếp đất (để trống = dùng tiếng bước chân).")]
+        [SerializeField] private SoundDef soundDefLand;
+        [Tooltip("Lệch cao độ giọng (cents) cho nhân vật này, vd Son +300 để giọng trẻ hơn Dad.")]
+        [SerializeField] private float voicePitchCents;
 
         private readonly int m_AnimIDSpeed = Animator.StringToHash("Speed");
         private readonly int m_AnimIDGrounded = Animator.StringToHash("Grounded");
@@ -32,6 +39,7 @@ namespace Blocks.Gameplay.Core
         private readonly int m_AnimIDIsPullingRope = Animator.StringToHash("IsPullingRope");
 
         private CoopHoldHandAbility m_HoldHandAbility;
+        private JumpAbility m_JumpAbility;
         private CharacterController m_CharacterController;
         private Vector3 m_LastRootPosition;
         private float m_SmoothedSpeed = 0f;
@@ -56,6 +64,10 @@ namespace Blocks.Gameplay.Core
 
             m_CharacterController = GetComponentInParent<CharacterController>() ?? GetComponent<CharacterController>();
             m_HoldHandAbility = GetComponentInParent<CoopHoldHandAbility>() ?? GetComponent<CoopHoldHandAbility>();
+
+            m_JumpAbility = GetComponentInParent<JumpAbility>();
+            if (m_JumpAbility == null && coreMovement != null) m_JumpAbility = coreMovement.GetComponentInChildren<JumpAbility>(true);
+            if (m_JumpAbility != null) m_JumpAbility.Jumped += HandleJumped;
 
             Transform rootT = coreMovement != null ? coreMovement.transform : transform.root;
             m_LastRootPosition = rootT.position;
@@ -99,6 +111,37 @@ namespace Blocks.Gameplay.Core
         private void Update()
         {
             UpdateLocomotionParameters();
+        }
+
+        public override void OnDestroy()
+        {
+            if (m_JumpAbility != null) m_JumpAbility.Jumped -= HandleJumped;
+            base.OnDestroy();
+        }
+
+        #endregion
+
+        #region Jump Audio
+
+        // Owner: phát ngay (không trễ mạng) rồi báo cho các client khác phát tiếng nhảy của nhân vật này.
+        private void HandleJumped()
+        {
+            PlayJumpSfx();
+            if (IsSpawned) PlayJumpSfxRpc();
+        }
+
+        [Rpc(SendTo.NotMe)]
+        private void PlayJumpSfxRpc() => PlayJumpSfx();
+
+        private void PlayJumpSfx()
+        {
+            var director = CoreDirector.GetInstance();
+            if (soundDefJump == null || director == null || !director.IsSoundSystemReady) return;
+
+            CoreDirector.RequestAudio(soundDefJump)
+                .AttachedTo(transform)
+                .WithOverrides(new SoundEmitter.SoundDefOverrideData(soundDefJump) { BasePitchInCents = soundDefJump.basePitchInCents + voicePitchCents })
+                .Play();
         }
 
         #endregion
@@ -152,9 +195,10 @@ namespace Blocks.Gameplay.Core
         public void OnLand(AnimationEvent animationEvent)
         {
             var director = CoreDirector.GetInstance();
-            if (soundDefFootstep == null || director == null || !director.IsSoundSystemReady) return;
+            var landDef = soundDefLand != null ? soundDefLand : soundDefFootstep;
+            if (landDef == null || director == null || !director.IsSoundSystemReady) return;
 
-            CoreDirector.RequestAudio(soundDefFootstep)
+            CoreDirector.RequestAudio(landDef)
                 .AttachedTo(transform)
                 .AsReserved(SoundEmitter.ReservedInfo.ReservedEmitterAndAudioSources)
                 .Play();

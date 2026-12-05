@@ -289,16 +289,24 @@ namespace Blocks.Gameplay.Core
         private void UpdateThreatFeedback()
         {
             if (state.Value != ChaseState.Chasing || Time.time < nextFootstep) return;
-            float nearestLocal = float.PositiveInfinity;
-            foreach (var player in players)
-                if (player != null && player.IsOwner && LevelOnePlayer.IsAlive(player))
-                    nearestLocal = Mathf.Min(nearestLocal, Vector3.Distance(player.transform.position, bossVisual.position));
+            float nearestLocal = NearestLocalPlayerDistance();
             nextFootstep = Time.time + (obstacles.Count > 0 ? 0.85f : 0.55f);
             if (nearestLocal >= dangerRadius) return;
             float intensity = Mathf.Clamp01(1f - nearestLocal / dangerRadius);
             if (footsteps != null && footsteps.clip != null) footsteps.PlayOneShot(footsteps.clip, Mathf.Lerp(0.25f, 1f, intensity));
             if (CoreDirector.Instance != null)
                 CoreDirector.RequestCameraShake().WithDuration(0.2f).WithVelocity(0.08f + intensity * 0.65f).Execute();
+        }
+
+        /// <summary>Khoảng cách từ boss tới người chơi cục bộ (còn sống) gần nhất; +Infinity nếu không có.</summary>
+        public float NearestLocalPlayerDistance()
+        {
+            float nearest = float.PositiveInfinity;
+            if (bossVisual == null) return nearest;
+            foreach (var player in players)
+                if (player != null && player.IsOwner && LevelOnePlayer.IsAlive(player))
+                    nearest = Mathf.Min(nearest, Vector3.Distance(player.transform.position, bossVisual.position));
+            return nearest;
         }
 
         public void SetObstacleActive(UnityEngine.Object source, bool active)
