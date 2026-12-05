@@ -83,6 +83,9 @@ namespace Blocks.Gameplay.Core
 
         private void Start()
         {
+            // Quay về Lobby từ level: tắt dần nhạc level (MusicDirector) để không phát chồng.
+            if (MusicDirector.Instance != null) MusicDirector.Instance.Stop(fadeDuration);
+
             if (autoPlay && tracks != null && tracks.Length > 0)
             {
                 PlayPlaylist();

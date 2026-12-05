@@ -252,6 +252,13 @@ namespace Blocks.Gameplay.Core
 
         public bool IsDadMounted => m_DadPlayer != null;
         public bool IsChildMounted => m_ChildPlayer != null;
+        // Moderator level params (LevelTuning) override the Inspector values below when present.
+        private float MaxRowSpeed => LevelTuning.Get("boatMaxRowSpeed", maxRowSpeed);
+        private float MinStrokeSpeed => LevelTuning.Get("boatMinStrokeSpeed", minStrokeSpeed);
+        private float SpeedBoostPerSpam => LevelTuning.Get("boatSpeedBoostPerSpam", speedBoostPerSpam);
+        private float WaterDrag => LevelTuning.Get("boatWaterDrag", waterDrag);
+        private float TillerTurnSpeed => LevelTuning.Get("boatTillerTurnSpeed", tillerTurnSpeed);
+        private float BoatTurnSensitivity => LevelTuning.Get("boatTurnSensitivity", boatTurnSensitivity);
         public float CurrentSpeed => m_CurrentSpeed;
         public float CurrentTillerAngle => m_CurrentTillerAngle;
         public bool IsRowing => m_IsDadRowing;
@@ -934,8 +941,8 @@ namespace Blocks.Gameplay.Core
                 m_IsStrokeActive = false;
                 m_StrokePhase = 1f;
                 m_ChildSteerInput = 0f;
-                m_CurrentSpeed = Mathf.MoveTowards(m_CurrentSpeed, 0f, waterDrag * Time.deltaTime * 4f);
-                m_CurrentTillerAngle = Mathf.MoveTowards(m_CurrentTillerAngle, 0f, tillerTurnSpeed * Time.deltaTime);
+                m_CurrentSpeed = Mathf.MoveTowards(m_CurrentSpeed, 0f, WaterDrag * Time.deltaTime * 4f);
+                m_CurrentTillerAngle = Mathf.MoveTowards(m_CurrentTillerAngle, 0f, TillerTurnSpeed * Time.deltaTime);
                 return;
             }
 
@@ -1029,7 +1036,7 @@ namespace Blocks.Gameplay.Core
 
                 // Client prediction góc cần lái để Con thấy phản hồi mượt mà ngay lập tức
                 float targetAngle = m_ChildSteerInput * maxTillerAngle;
-                m_CurrentTillerAngle = Mathf.MoveTowards(m_CurrentTillerAngle, targetAngle, tillerTurnSpeed * Time.deltaTime);
+                m_CurrentTillerAngle = Mathf.MoveTowards(m_CurrentTillerAngle, targetAngle, TillerTurnSpeed * Time.deltaTime);
 
             }
         }
@@ -1056,11 +1063,11 @@ namespace Blocks.Gameplay.Core
             m_LastStrokeAt = Time.time;
             StartStrokeAnimation(reverse);
             float direction = reverse ? -1f : 1f;
-            float impulsePerMass = m_CurrentSpeed == 0f ? minStrokeSpeed : speedBoostPerSpam;
+            float impulsePerMass = m_CurrentSpeed == 0f ? MinStrokeSpeed : SpeedBoostPerSpam;
             // A stroke against the current motion brakes the hull before reversing it.
             float alongStroke = direction * m_CurrentSpeed;
-            if (alongStroke < maxRowSpeed)
-                m_CurrentSpeed = direction * Mathf.Min(maxRowSpeed, alongStroke + impulsePerMass);
+            if (alongStroke < MaxRowSpeed)
+                m_CurrentSpeed = direction * Mathf.Min(MaxRowSpeed, alongStroke + impulsePerMass);
 
             if (CanWriteNetVars)
             {
@@ -1168,7 +1175,7 @@ namespace Blocks.Gameplay.Core
             if (!IsSpawned || IsServer)
             {
                 float targetTillerAngle = m_ChildSteerInput * maxTillerAngle;
-                m_CurrentTillerAngle = Mathf.MoveTowards(m_CurrentTillerAngle, targetTillerAngle, tillerTurnSpeed * dt);
+                m_CurrentTillerAngle = Mathf.MoveTowards(m_CurrentTillerAngle, targetTillerAngle, TillerTurnSpeed * dt);
             }
 
             // Nếu không bị mắc cạn trên đất và có góc cần lái -> Quay thuyền
@@ -1178,8 +1185,8 @@ namespace Blocks.Gameplay.Core
                 float turnDirection = invertTillerSteering ? -tillerRatio : tillerRatio;
 
                 // Thuyền chuyển hướng nhạy khi đang có đà lướt nước
-                float speedFactor = Mathf.Clamp01(Mathf.Abs(m_CurrentSpeed) / maxRowSpeed);
-                float effectiveTurnRate = boatTurnSensitivity * (0.35f + 0.65f * speedFactor);
+                float speedFactor = Mathf.Clamp01(Mathf.Abs(m_CurrentSpeed) / MaxRowSpeed);
+                float effectiveTurnRate = BoatTurnSensitivity * (0.35f + 0.65f * speedFactor);
 
                 float yawDelta = turnDirection * effectiveTurnRate * dt;
                 transform.Rotate(Vector3.up, yawDelta, Space.World);
@@ -1205,8 +1212,8 @@ namespace Blocks.Gameplay.Core
 
                 // Quadratic drag: integrate dv/dt = -k*v² over this frame.
                 // A small residual resistance lets the hull settle at low speed.
-                float referenceSpeed = Mathf.Max(.1f, maxRowSpeed);
-                float drag = Mathf.Max(0f, waterDrag);
+                float referenceSpeed = Mathf.Max(.1f, MaxRowSpeed);
+                float drag = Mathf.Max(0f, WaterDrag);
                 float k = 1.8f * drag / (referenceSpeed * referenceSpeed);
                 m_CurrentSpeed /= 1f + k * Mathf.Abs(m_CurrentSpeed) * dt;
                 m_CurrentSpeed = Mathf.MoveTowards(m_CurrentSpeed, 0f, .25f * drag * dt);

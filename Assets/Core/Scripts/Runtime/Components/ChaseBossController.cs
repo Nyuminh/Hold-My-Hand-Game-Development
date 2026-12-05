@@ -77,8 +77,22 @@ namespace Blocks.Gameplay.Core
         public float TravelDistance => distance.Value;
         public float CurrentSpeed => obstacles.Count > 0 ? slowdownSpeed : baseSpeed;
 
+        // Moderator level params (LevelTuning). Written into the fields only when the server sent a
+        // value, so the Inspector values stay the fallback and validation scripts keep their overrides.
+        private void ApplyTuning()
+        {
+            Tune("bossBaseSpeed", ref baseSpeed);
+            Tune("bossSlowdownSpeed", ref slowdownSpeed);
+            Tune("bossDangerRadius", ref dangerRadius);
+            Tune("bossCatchDistance", ref catchDistance);
+            Tune("bossStartGrace", ref startGrace);
+            Tune("bossOffRouteDamagePerSecond", ref offRouteDamagePerSecond);
+        }
+        private static void Tune(string key, ref float field) { if (LevelTuning.Has(key)) field = LevelTuning.Get(key, field); }
+
         public override void OnNetworkSpawn()
         {
+            LevelTuning.Bind(ApplyTuning);
             displayDistance = distance.Value;
             obstacleZones = null; // re-collected lazily once obstacles exist
             state.OnValueChanged += StateChanged;
@@ -88,6 +102,7 @@ namespace Blocks.Gameplay.Core
         public override void OnNetworkDespawn()
         {
             state.OnValueChanged -= StateChanged;
+            LevelTuning.Unbind(ApplyTuning);
             if (respawnRoutine != null) StopCoroutine(respawnRoutine);
             obstacles.Clear();
             players.Clear();

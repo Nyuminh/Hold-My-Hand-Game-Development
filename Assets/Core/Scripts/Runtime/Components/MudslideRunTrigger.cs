@@ -44,7 +44,8 @@ namespace Blocks.Gameplay.Core
                 }
                 return delta;
             }
-            return new Vector3(delta.x * childSpeedMultiplier, delta.y, delta.z * childSpeedMultiplier);
+            float slow = LevelTuning.Get("childSpeedMultiplier", childSpeedMultiplier);
+            return new Vector3(delta.x * slow, delta.y, delta.z * slow);
         }
 
         protected override void Cleanup()

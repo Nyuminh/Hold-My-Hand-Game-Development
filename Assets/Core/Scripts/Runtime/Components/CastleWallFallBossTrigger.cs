@@ -328,7 +328,7 @@ namespace Blocks.Gameplay.Core
                     visual.rotation = Quaternion.Slerp(visual.rotation, Quaternion.LookRotation(dir.normalized), Time.deltaTime * 14f);
                 }
 
-                visual.position = Vector3.MoveTowards(visual.position, targetPos, bossChargeSpeed * Time.deltaTime);
+                visual.position = Vector3.MoveTowards(visual.position, targetPos, LevelTuning.Get("castleBossChargeSpeed", bossChargeSpeed) * Time.deltaTime);
 
                 // Elimination check (Server authoritatively verifies distance to victim)
                 Vector3 victimPos = victim != null ? victim.transform.position : targetPos;

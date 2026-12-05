@@ -111,6 +111,22 @@ namespace Blocks.Gameplay.Core
             await ApiClient.DeleteAsync($"/mod/quests/{id}");
         }
 
+        // ─── Level params (tham số màn chơi / quest) ────────────────
+
+        /// <summary>Lưu tham số màn. Chỉ gửi key cần đổi; value bằng mặc định thì backend xoá override.</summary>
+        public static async Task<ChapterDto> UpdateChapterParamsAsync(string chapterId, LevelParamValue[] values)
+        {
+            var json = await ApiClient.PutAsync($"/mod/chapters/{chapterId}", JsonUtility.ToJson(new UpdateParamsRequest { @params = values }));
+            return JsonUtility.FromJson<ChapterDto>(json);
+        }
+
+        /// <summary>Lưu tham số quest. Chỉ gửi key cần đổi; value bằng mặc định thì backend xoá override.</summary>
+        public static async Task<QuestDto> UpdateQuestParamsAsync(string questId, LevelParamValue[] values)
+        {
+            var json = await ApiClient.PutAsync($"/mod/quests/{questId}", JsonUtility.ToJson(new UpdateParamsRequest { @params = values }));
+            return JsonUtility.FromJson<QuestDto>(json);
+        }
+
         // ─── Characters & Stats CRUD ────────────────────────────────
 
         public static async Task<CharacterDto[]> GetCharactersAsync()
@@ -166,10 +182,40 @@ namespace Blocks.Gameplay.Core
 
         // ─── DTOs & Models ──────────────────────────────────────────
 
+        /// <summary>Một tham số chỉnh được (GET /mod/chapters, /mod/quests trả kèm).</summary>
+        [Serializable]
+        public class LevelParamDto
+        {
+            public string key;
+            public string label;
+            public string unit;
+            public string description;
+            public float @default;
+            public float min;
+            public float max;
+            public float value;
+            public bool overridden;
+        }
+
+        [Serializable]
+        public class LevelParamValue
+        {
+            public string key;
+            public float value;
+        }
+
+        [Serializable]
+        public class UpdateParamsRequest
+        {
+            public LevelParamValue[] @params;
+        }
+
         [Serializable]
         public class ChapterDto
         {
             public string id;
+            public string scene;
+            public LevelParamDto[] @params;
             public string name;
             public string theme;
             public int orderIndex;
@@ -203,6 +249,8 @@ namespace Blocks.Gameplay.Core
         {
             public string id;
             public string chapterId;
+            public string questKey;
+            public LevelParamDto[] @params;
             public string name;
             public string questType;
             public string description;

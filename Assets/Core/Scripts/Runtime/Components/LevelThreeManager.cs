@@ -1,5 +1,6 @@
 using System.Linq;
 using UnityEngine.UI;
+using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -16,6 +17,8 @@ namespace Blocks.Gameplay.Core
         public Transform[] checkpoints;
         public Text objective;
         readonly NetworkVariable<int> progress = new(-1);
+        // Moderator level params chosen by the host (see LevelTuning); replicated so both peers agree.
+        readonly NetworkVariable<FixedString4096Bytes> tuning = new();
         bool ready;
         float recoverAfter;
         int start;
@@ -24,7 +27,7 @@ namespace Blocks.Gameplay.Core
         static readonly string[] Objectives = {
             "Ba giữ F để ném Con qua vực. Con nhấn E ở tời để hạ cầu.",
             "Con chui qua khe bên phải rồi nhấn E ở cần gạt để mở cổng cho Ba.",
-            "Cùng vượt năm cọc đá. Mỗi cọc sụp sau 1,5 giây.",
+            "Cùng vượt năm cọc đá. Mỗi cọc sụp sau {0} giây.",
             "Né bánh răng và con lắc. Ba đứng bệ trái, Con đứng bệ phải.",
             "Hai cha con đã mở Cổng Ánh Sáng. Hoàn thành Màn 3!"
         };
@@ -39,6 +42,9 @@ namespace Blocks.Gameplay.Core
                 endingDirector.altar = altar;
                 altar.endingDirector = endingDirector;
             }
+            tuning.OnValueChanged += ApplyTuning;
+            if (IsServer) tuning.Value = new FixedString4096Bytes(CampaignProgress.TuningSnapshot(3));
+            LevelTuning.Apply(tuning.Value.ToString());
             progress.OnValueChanged += Present;
             if (IsServer) { start = Mathf.Min(3, CampaignProgress.ConsumeStart(3)); tether.CrewFell += Recover; }
             Present(-1, progress.Value);
@@ -47,10 +53,23 @@ namespace Blocks.Gameplay.Core
         {
             progress.OnValueChanged -= Present;
             tether.CrewFell -= Recover;
+            tuning.OnValueChanged -= ApplyTuning;
+            LevelTuning.Clear();
+        }
+        void ApplyTuning(FixedString4096Bytes oldValue, FixedString4096Bytes value)
+        {
+            LevelTuning.Apply(value.ToString());
+            if (progress.Value >= 0 && objective != null && (altar == null || !altar.Lit)) objective.text = ObjectiveText(progress.Value);
+        }
+        string ObjectiveText(int value)
+        {
+            float delay = pillars != null && pillars.Length > 0 && pillars[0] != null ? pillars[0].Delay : 1.5f;
+            return string.Format(Objectives[Mathf.Clamp(value, 0, Objectives.Length - 1)],
+                delay.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture).Replace('.', ','));
         }
         void Present(int oldValue, int value)
         {
-            objective.text = value < 0 ? "Đang chờ đủ Ba và Con…" : Objectives[value];
+            objective.text = value < 0 ? "Đang chờ đủ Ba và Con…" : ObjectiveText(value);
             if (value < 0) return;
             // Progress only reaches 4 when the altar is lit (restores cap at 3), so this is a real victory.
             if (value == 4) { PlayerPrefs.SetInt("HMH.Level3.Completed", 1); MatchTracker.ChapterCompleted(3); }
@@ -63,7 +82,7 @@ namespace Blocks.Gameplay.Core
             {
                 var legacyCanvas = objective.GetComponentInParent<Canvas>();
                 if (legacyCanvas != null && legacyCanvas.enabled) legacyCanvas.enabled = false;
-                string detail = altar != null && altar.Lit ? objective.text : progress.Value < 0 ? "Đang chờ đủ Ba và Con…" : Objectives[Mathf.Clamp(progress.Value, 0, Objectives.Length - 1)];
+                string detail = altar != null && altar.Lit ? objective.text : progress.Value < 0 ? "Đang chờ đủ Ba và Con…" : ObjectiveText(progress.Value);
                 GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 3 · PHÁO ĐÀI", "Chinh Phục Pháo Đài", detail);
             }
 

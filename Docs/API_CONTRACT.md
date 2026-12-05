@@ -121,6 +121,58 @@ public static async Task<CloseLobbyResponse> CloseLobbyAsync(string lobbyCode, C
 - `GET /api/game/campaign` công khai trả `{"chapters":[{"scene":"PlayScene1","quests":["tree","chasm","mud"]}]}` với các màn và quest đang mở. Màn 1, 2, 3 lần lượt dùng PlayScene1, PlayScene2, PlayScene4.
 - Mod hoặc Admin gọi `PUT /api/mod/chapters/{id}` hoặc `PUT /api/mod/quests/{id}` với `{"isActive":false}` để tắt và `true` để bật lại. Dùng danh sách mod để lấy ID, kể cả nội dung đang tắt. Cấu hình màn được kiểm tra trước khi host bắt đầu hoặc chuyển màn. Quest được áp dụng khi vào màn.
 
+## Tham số màn chơi (level params, `TUNE-001`)
+
+Mod và Admin chỉnh được một số tham số gameplay theo **màn** (`chapter.params`) và theo **quest** (`quest.params`). Backend chỉ chấp nhận các key trong whitelist `HoldMyHand.Backend/src/utils/levelParams.js`. Mỗi key có tên tiếng Việt, đơn vị, mặc định, min và max. Database chỉ lưu những giá trị khác mặc định.
+
+| Method và endpoint | Gửi lên | Trả về (200) |
+|---|---|---|
+| GET /api/mod/level-params/schema (Admin, Moderator) | — | `{"chapters":[{"scene":"PlayScene2","chapterId":"<id>","params":[{"key":"boatMaxRowSpeed","label":"Tốc độ chèo thuyền tối đa","unit":"m/s","default":7.5,"min":6.5,"max":12,"description":"..."}]}],"quests":[{"questKey":"mill","questId":"<id>","scene":"PlayScene2","params":[...]}]}` |
+| GET /api/mod/chapters, /api/mod/chapters/{id}, /api/mod/quests, /api/mod/quests/{id} | — | Mỗi chapter và quest có thêm `params`: `[{key,label,unit,description,default,min,max,value,overridden}]`. `value` là giá trị đang áp dụng. `overridden` cho biết có khác mặc định hay không. Màn hoặc quest không có tham số trả `[]`. Quest có thêm `questKey`. |
+| PUT /api/mod/chapters/{id} và PUT /api/mod/quests/{id} (Admin, Moderator) | `{"params":{"bossBaseSpeed":5.5,"bossStartGrace":null}}` hoặc `{"params":[{"key":"bossBaseSpeed","value":5.5}]}` | Chapter hoặc quest sau khi lưu, cùng schema như GET. |
+| GET /api/game/campaign (công khai) | — | Mỗi chapter có thêm `params:[{key,value}]` và `questParams:[{quest,key,value}]`. Đây là giá trị đã ghép mặc định, chỉ tính quest đang bật. `quests` vẫn là mảng chuỗi như trước. |
+
+Quy tắc khi PUT:
+
+- Chỉ đổi các key được gửi lên. Các key khác giữ nguyên.
+- Gửi `null` hoặc gửi đúng giá trị mặc định thì key đó quay về mặc định (override bị xoá).
+- Lỗi 400 khi: key không thuộc màn hoặc quest đó, giá trị không phải số, giá trị ngoài `[min, max]`, hoặc vi phạm ràng buộc chéo:
+  - `bossSlowdownSpeed` ≤ `bossBaseSpeed`.
+  - `millOpeningSeconds` ≤ `millCycleSeconds` − 1.5.
+- Lỗi 409 khi một mod khác vừa đổi `params` của cùng mục đó. Tải lại rồi thử lại.
+- Player gọi PUT nhận 403. Mỗi lần lưu thành công ghi audit log (`mod_action_logs`, action `UPDATE`).
+- `params` có thể gửi chung với `isActive` và các trường khác trong cùng một request.
+
+Áp dụng trong game: host đọc `/game/campaign` trước khi bắt đầu hoặc chuyển màn, rồi đồng bộ bộ tham số cho người chơi còn lại qua Netcode (`LevelTuning`). Thay đổi chỉ có hiệu lực từ lần vào màn tiếp theo, không áp dụng cho trận đang chơi. Nếu không tải được, game dùng giá trị trong Inspector, vốn trùng với mặc định trong bảng dưới.
+
+| Màn | Mức | Key | Tên tiếng Việt | Đơn vị | Mặc định | Khoảng |
+|---|---|---|---|---|---|---|
+| 1 (PlayScene1) | chapter | `bossBaseSpeed` | Tốc độ chạy của boss | m/s | 4.5 | 2 – 9 |
+| 1 (PlayScene1) | chapter | `bossSlowdownSpeed` | Tốc độ boss khi bị chướng ngại cản | m/s | 1.8 | 0.5 – 9 |
+| 1 (PlayScene1) | chapter | `bossDangerRadius` | Bán kính cảnh báo boss đến gần | m | 8 | 4 – 15 |
+| 1 (PlayScene1) | chapter | `bossCatchDistance` | Khoảng cách boss bắt được người chơi | m | 2.2 | 1 – 4 |
+| 1 (PlayScene1) | chapter | `bossStartGrace` | Thời gian chờ trước khi boss xuất phát | giây | 5 | 0 – 15 |
+| 1 (PlayScene1) | chapter | `bossOffRouteDamagePerSecond` | Sát thương mỗi giây khi chạy lệch đường | HP/giây | 30 | 0 – 100 |
+| 1 (PlayScene1) | chapter | `castleBossChargeSpeed` | Tốc độ boss lao tới khi rơi khỏi tường thành | m/s | 16 | 8 – 30 |
+| 1 (PlayScene1) | quest `chasm` | `bridgeLowerDuration` | Thời gian hạ cầu qua vực | giây | 1.2 | 0.5 – 5 |
+| 1 (PlayScene1) | quest `mud` | `childSpeedMultiplier` | Hệ số tốc độ của Con trong bùn | lần | 0.4 | 0.05 – 1 |
+| 2 (PlayScene2) | chapter | `boatMaxRowSpeed` | Tốc độ chèo thuyền tối đa | m/s | 7.5 | 6.5 – 12 |
+| 2 (PlayScene2) | chapter | `boatMinStrokeSpeed` | Tốc độ khởi đầu mỗi nhịp chèo | m/s | 2.2 | 1 – 5 |
+| 2 (PlayScene2) | chapter | `boatSpeedBoostPerSpam` | Tốc độ cộng thêm mỗi lần nhấn Space | m/s | 1.2 | 0.3 – 3 |
+| 2 (PlayScene2) | chapter | `boatWaterDrag` | Lực cản của nước | — | 1.6 | 0.5 – 4 |
+| 2 (PlayScene2) | chapter | `boatTillerTurnSpeed` | Tốc độ bẻ lái của Con | °/giây | 75 | 30 – 150 |
+| 2 (PlayScene2) | chapter | `boatTurnSensitivity` | Độ nhạy quay mũi thuyền | — | 40 | 20 – 80 |
+| 2 (PlayScene2) | chapter | `riverCurrentMultiplier` | Hệ số sức mạnh dòng chảy | lần | 1 | 0 – 3 |
+| 2 (PlayScene2) | chapter | `whirlpoolPullMultiplier` | Hệ số lực hút của xoáy nước | lần | 1 | 0.5 – 2 |
+| 2 (PlayScene2) | quest `mill` | `millCycleSeconds` | Chu kỳ quay của cối xay nước | giây | 8 | 4 – 16 |
+| 2 (PlayScene2) | quest `mill` | `millOpeningSeconds` | Thời gian khoảng hở để thuyền qua cối xay | giây | 2.5 | 1.5 – 14.5 |
+| 3 (PlayScene4) | chapter | `gearRotationSpeed` | Tốc độ xoay của bánh răng | °/giây | 120 | 30 – 300 |
+| 3 (PlayScene4) | chapter | `pendulumAmplitude` | Biên độ lắc của con lắc | ° | 48 | 15 – 75 |
+| 3 (PlayScene4) | chapter | `pendulumFrequency` | Tốc độ lắc của con lắc | rad/giây | 1.8 | 0.5 – 4 |
+| 3 (PlayScene4) | chapter | `hazardKnockback` | Lực hất văng khi trúng bánh răng hoặc con lắc | — | 58 | 20 – 90 |
+| 3 (PlayScene4) | quest `drawbridge` | `drawbridgeLowerDuration` | Thời gian hạ cầu kéo lâu đài | giây | 1.2 | 0.5 – 5 |
+| 3 (PlayScene4) | quest `pillars` | `pillarCollapseDelay` | Thời gian trước khi cọc đá sụp | giây | 1.5 | 0.5 – 4 |
+
 ## Ví Coin và cửa hàng skin
 
 Các endpoint sau yêu cầu Bearer JWT và phiên đăng nhập còn hiệu lực. Account ID được lấy từ phiên. ID skin dùng 1–61 ký tự ASCII thường, chữ số, dấu gạch ngang hoặc gạch dưới và bắt đầu bằng chữ hoặc số. Giá và số dư là số nguyên Coin.

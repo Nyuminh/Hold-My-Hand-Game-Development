@@ -10,6 +10,7 @@ namespace Blocks.Gameplay.Core
         public Transform bridge;
         public BoxCollider fallZone;
         public float lowerDuration = 1.2f;
+        private float LowerDuration => LevelTuning.Get("bridgeLowerDuration", lowerDuration);
         private float lowered;
         protected override string QuestKey => "chasm";
         public override bool Solved => Phase == 2;
@@ -29,7 +30,7 @@ namespace Blocks.Gameplay.Core
             if (Phase == 1)
             {
                 lowered += Time.deltaTime;
-                if (lowered >= lowerDuration) phase.Value = 2;
+                if (lowered >= LowerDuration) phase.Value = 2;
             }
             if (boss.State != ChaseState.Chasing || fallZone == null) return;
             foreach (var player in boss.Players)
@@ -42,7 +43,7 @@ namespace Blocks.Gameplay.Core
             if (dad != null && dad.IsOwner && dad.TryGetComponent<CoopBoostThrowAbility>(out var boost))
                 boost.AssistedLandingTarget = !Solved && Near(dad, throwPad, 2f) ? landing : null;
             if (bridge == null) return;
-            bridge.localRotation = Quaternion.RotateTowards(bridge.localRotation, Quaternion.Euler(Phase == 0 ? -82f : 0f, 0f, 0f), Time.deltaTime * (82f / lowerDuration));
+            bridge.localRotation = Quaternion.RotateTowards(bridge.localRotation, Quaternion.Euler(Phase == 0 ? -82f : 0f, 0f, 0f), Time.deltaTime * (82f / LowerDuration));
         }
 
         protected override void Cleanup()

@@ -26,7 +26,8 @@ namespace Blocks.Gameplay.Core
             ChaptersAndQuests,
             CharactersAndStats,
             AuditLogs,
-            StoreAndSkins
+            StoreAndSkins,
+            LevelParams
         }
 
         private Tab m_CurrentTab = Tab.Accounts;
@@ -56,6 +57,13 @@ namespace Blocks.Gameplay.Core
         private string m_NewChapterTheme = "Forest";
         private string m_NewChapterDesc = "";
         private int m_SelectedChapterIndex = -1;
+
+        // Tab: Level Params (tham số màn chơi / quest)
+        private ModApiClient.ChapterDto[] m_ParamChapters;
+        private ModApiClient.QuestDto[] m_ParamQuests;
+        private readonly Dictionary<string, float> m_ParamDrafts = new Dictionary<string, float>();
+        private readonly HashSet<string> m_ParamFoldouts = new HashSet<string>();
+        private bool m_ParamsBusy;
 
         // Tab: Characters & Stats Data
         private ModApiClient.CharacterDto[] m_Characters;
@@ -122,6 +130,9 @@ namespace Blocks.Gameplay.Core
                     break;
                 case Tab.StoreAndSkins:
                     DrawStoreTab();
+                    break;
+                case Tab.LevelParams:
+                    DrawLevelParamsTab();
                     break;
             }
             EditorGUILayout.EndScrollView();
@@ -207,7 +218,8 @@ namespace Blocks.Gameplay.Core
                 "Màn & Nhiệm vụ (Mod)",
                 "Nhân vật & Stats (Mod)",
                 "Nhật ký Logs (Admin)",
-                "Store & Skins"
+                "Store & Skins",
+                "Tham số màn chơi (Mod)"
             };
             m_CurrentTab = (Tab)GUILayout.Toolbar((int)m_CurrentTab, tabNames, GUILayout.Height(28));
         }
@@ -628,6 +640,161 @@ namespace Blocks.Gameplay.Core
                 }
             }
         }
+
+        // ─── Tab: Level Params (tham số màn chơi / quest) ───────────
+
+        private void DrawLevelParamsTab()
+        {
+            if (!ApiClient.IsLoggedIn || (ApiClient.Role != "Admin" && ApiClient.Role != "Moderator"))
+            {
+                EditorGUILayout.HelpBox("Đăng nhập bằng tài khoản Moderator hoặc Admin để chỉnh tham số màn chơi.", MessageType.Info);
+                return;
+            }
+            using (new EditorGUI.DisabledScope(m_ParamsBusy))
+            {
+                if (GUILayout.Button("Tải tham số màn chơi (Refresh)", GUILayout.Height(26))) _ = FetchLevelParamsAsync();
+            }
+            EditorGUILayout.HelpBox(
+                "Giá trị mới áp dụng từ lần host bắt đầu hoặc chuyển sang màn đó. Ô có dấu ● đang khác mặc định. " +
+                "Nút ↺ đưa về mặc định (bấm Lưu để ghi lên server).", MessageType.None);
+            if (m_ParamChapters == null) return;
+
+            Array.Sort(m_ParamChapters, (a, b) => a.orderIndex.CompareTo(b.orderIndex));
+            foreach (var chapter in m_ParamChapters)
+            {
+                if (string.IsNullOrEmpty(chapter.scene)) continue;
+                var quests = Array.FindAll(m_ParamQuests ?? Array.Empty<ModApiClient.QuestDto>(),
+                    q => q.chapterId == chapter.id && q.@params != null && q.@params.Length > 0);
+                Array.Sort(quests, (a, b) => a.orderIndex.CompareTo(b.orderIndex));
+                bool hasParams = chapter.@params != null && chapter.@params.Length > 0;
+                if (!hasParams && quests.Length == 0) continue;
+
+                EditorGUILayout.Space(6);
+                EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+                string title = $"Màn {chapter.orderIndex} · {chapter.name} ({chapter.scene}){(chapter.isActive ? "" : " — ĐANG TẮT")}";
+                bool open = EditorGUILayout.Foldout(m_ParamFoldouts.Contains(chapter.id), title, true, EditorStyles.foldoutHeader);
+                if (open) m_ParamFoldouts.Add(chapter.id); else m_ParamFoldouts.Remove(chapter.id);
+                if (open)
+                {
+                    if (hasParams)
+                        DrawParamGroup("Tham số chung của màn", chapter.id, chapter.@params,
+                            values => SaveChapterParamsAsync(chapter.id, values));
+                    foreach (var quest in quests)
+                        DrawParamGroup($"Quest: {quest.name} [{quest.questKey}]{(quest.isActive ? "" : " — ĐANG TẮT")}", quest.id, quest.@params,
+                            values => SaveQuestParamsAsync(quest.id, values));
+                }
+                EditorGUILayout.EndVertical();
+            }
+        }
+
+        private void DrawParamGroup(string title, string ownerId, ModApiClient.LevelParamDto[] list, Func<ModApiClient.LevelParamValue[], Task> save)
+        {
+            EditorGUILayout.Space(4);
+            EditorGUILayout.BeginVertical(GUI.skin.box);
+            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
+            var changed = new List<ModApiClient.LevelParamValue>();
+            foreach (var p in list)
+            {
+                string draftKey = ownerId + "/" + p.key;
+                float value = m_ParamDrafts.TryGetValue(draftKey, out var draft) ? draft : p.value;
+                bool differsFromDefault = !Mathf.Approximately(value, p.@default);
+                string unit = string.IsNullOrEmpty(p.unit) ? "" : $" ({p.unit})";
+
+                EditorGUILayout.BeginHorizontal();
+                var label = new GUIContent((differsFromDefault ? "● " : "   ") + p.label + unit, $"{p.description}\nKey: {p.key}");
+                float next = EditorGUILayout.Slider(label, value, p.min, p.max);
+                next = Mathf.Round(next * 100f) / 100f;
+                using (new EditorGUI.DisabledScope(!differsFromDefault))
+                {
+                    if (GUILayout.Button(new GUIContent("↺", $"Về mặc định {p.@default}"), GUILayout.Width(26))) next = p.@default;
+                }
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.LabelField($"      Mặc định {p.@default} · khoảng {p.min} – {p.max} · {p.description}", EditorStyles.wordWrappedMiniLabel);
+
+                if (!Mathf.Approximately(next, p.value)) m_ParamDrafts[draftKey] = next;
+                else m_ParamDrafts.Remove(draftKey);
+                if (m_ParamDrafts.TryGetValue(draftKey, out var pending))
+                    changed.Add(new ModApiClient.LevelParamValue { key = p.key, value = pending });
+            }
+
+            // Watermill: show the resulting rotation speed so the moderator can picture it.
+            float cycle = DraftOrValue(ownerId, list, "millCycleSeconds"), opening = DraftOrValue(ownerId, list, "millOpeningSeconds");
+            if (cycle > 0 && opening > 0)
+            {
+                string spin = cycle - opening > 0.01f ? $"{360f / (cycle - opening):0.#} °/giây" : "—";
+                EditorGUILayout.HelpBox($"Tốc độ xoay cối xay ≈ {spin} (quay {cycle - opening:0.#} giây, dừng {opening:0.#} giây mỗi chu kỳ).", MessageType.None);
+            }
+
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            using (new EditorGUI.DisabledScope(changed.Count == 0 || m_ParamsBusy))
+            {
+                if (GUILayout.Button("Huỷ thay đổi", GUILayout.Width(110)))
+                    foreach (var p in list) m_ParamDrafts.Remove(ownerId + "/" + p.key);
+                if (GUILayout.Button(changed.Count == 0 ? "Lưu" : $"Lưu ({changed.Count})", GUILayout.Width(110)))
+                    _ = RunParamsAction(() => save(changed.ToArray()), ownerId, list);
+            }
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.EndVertical();
+        }
+
+        private float DraftOrValue(string ownerId, ModApiClient.LevelParamDto[] list, string key)
+        {
+            var p = Array.Find(list, x => x.key == key);
+            if (p == null) return 0f;
+            return m_ParamDrafts.TryGetValue(ownerId + "/" + key, out var draft) ? draft : p.value;
+        }
+
+        private async Task FetchLevelParamsAsync()
+        {
+            if (m_ParamsBusy) return;
+            m_ParamsBusy = true;
+            SetStatus("Đang tải tham số màn chơi...", MessageType.Info);
+            try
+            {
+                m_ParamChapters = await ModApiClient.GetChaptersAsync();
+                m_ParamQuests = await ModApiClient.GetQuestsAsync();
+                m_ParamDrafts.Clear();
+                SetStatus("Đã tải tham số màn chơi.", MessageType.Info);
+            }
+            catch (Exception ex) { SetStatus($"Lỗi tải tham số: {ApiErrorText(ex)}", MessageType.Error); }
+            finally { m_ParamsBusy = false; Repaint(); }
+        }
+
+        private async Task SaveChapterParamsAsync(string chapterId, ModApiClient.LevelParamValue[] values)
+        {
+            var updated = await ModApiClient.UpdateChapterParamsAsync(chapterId, values);
+            int index = Array.FindIndex(m_ParamChapters, c => c.id == chapterId);
+            if (index >= 0) m_ParamChapters[index] = updated;
+        }
+
+        private async Task SaveQuestParamsAsync(string questId, ModApiClient.LevelParamValue[] values)
+        {
+            var updated = await ModApiClient.UpdateQuestParamsAsync(questId, values);
+            int index = Array.FindIndex(m_ParamQuests, q => q.id == questId);
+            if (index >= 0) m_ParamQuests[index] = updated;
+        }
+
+        private async Task RunParamsAction(Func<Task> action, string ownerId, ModApiClient.LevelParamDto[] list)
+        {
+            if (m_ParamsBusy) return;
+            m_ParamsBusy = true;
+            try
+            {
+                await action();
+                foreach (var p in list) m_ParamDrafts.Remove(ownerId + "/" + p.key);
+                SetStatus("Đã lưu tham số. Áp dụng từ lần vào màn tiếp theo.", MessageType.Info);
+            }
+            catch (Exception ex)
+            {
+                string message = ApiErrorText(ex);
+                SetStatus($"Lỗi lưu tham số: {message}", MessageType.Error);
+                EditorUtility.DisplayDialog("Tham số màn chơi", message, "OK");
+            }
+            finally { m_ParamsBusy = false; Repaint(); }
+        }
+
+        private static string ApiErrorText(Exception ex) => ex is ApiException api ? $"{api.Message}\n{api.ResponseBody}" : ex.Message;
 
         // ─── Tab 4: Characters & Full Stats Tuning ──────────────────
 

@@ -12,7 +12,7 @@ namespace Blocks.Gameplay.Core
         private void OnTriggerStay(Collider other)
         {
             var boat = other.GetComponentInParent<CoopWoodenBoat>();
-            if (boat != null && boats.Add(boat)) boat.AddExternalDriftForce(acceleration, Time.fixedDeltaTime);
+            if (boat != null && boats.Add(boat)) boat.AddExternalDriftForce(acceleration * LevelTuning.Get("riverCurrentMultiplier", 1f), Time.fixedDeltaTime);
         }
     }
 }
