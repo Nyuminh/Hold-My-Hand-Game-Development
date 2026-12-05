@@ -160,6 +160,7 @@ namespace Blocks.Gameplay.Core
             PlayerPrefs.SetInt(CheckpointKey(level), checkpoint);
             if (completed) PlayerPrefs.SetInt("HMH.Level" + level + ".Completed", 1);
             PlayerPrefs.Save();
+            if (completed) AchievementTracker.NotifyChapterCompleted(level);
 
             // Optimistic local update so the lobby reflects the save before the server answers.
             var current = Current;

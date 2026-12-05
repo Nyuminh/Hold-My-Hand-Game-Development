@@ -299,9 +299,54 @@ Unity client gọi các endpoint sau với `sessionId` lấy từ `join` (hoặc
 - PUT không chặn màn đang khóa, vì người vào phòng vẫn chơi màn chủ phòng chọn. Khóa được áp dụng khi chủ phòng chọn màn trong lobby. Màn khóa không được dùng làm `lastScene`.
 - Unity (`CampaignProgress`) tải tiến trình khi vào lobby, ghi lần lượt theo thứ tự. Nếu lưu chiến thắng thất bại, client sẽ gửi lại ở lần tải sau.
 
+### Thành tựu (achievements)
+
+Thành tựu mở khóa theo **chỉ số (stat)**. Game client báo chỉ số lên, server cộng dồn và mở khóa những thành tựu đã đạt `target`. Thành tựu không có `stat` là loại **thủ công**: chỉ mở khi Moderator cấp.
+
+| Stat | Kiểu | Ý nghĩa |
+|---|---|---|
+| `hand_hold_count` | cộng dồn | Số lần nắm tay |
+| `hand_hold_seconds` | cộng dồn | Tổng số giây nắm tay |
+| `hand_hold_longest_seconds` | lớn nhất | Lần nắm tay liên tục lâu nhất (giây) |
+| `hand_hold_calm_fear` | cộng dồn | Số lần nắm tay khi Con đang sợ (`ChildFearHesitation`) |
+| `level_hold_percent` | lớn nhất | % thời gian nắm tay của màn vừa phá đảo (0–100) |
+| `boost_throw_count` | cộng dồn | Ba tung bổng / Con được tung bổng |
+| `chapter_1_completed` … `chapter_3_completed` | lớn nhất | 1 = đã hoàn thành màn |
+
+Danh mục stat nằm ở `HoldMyHand.Backend/src/utils/achievementStats.js`. Thêm stat mới thì Unity (`AchievementTracker.cs`) cũng phải báo stat đó.
+
+**Người chơi (cần đăng nhập)**
+
+| Method và endpoint | Kết quả |
+|---|---|
+| GET /api/game/me/achievements | `{"total":13,"unlockedCount":2,"achievements":[{"id":"<id>","code":"ACH_HAND_FIRST","name":"Đừng sợ, có Ba đây","description":"Nắm tay nhau lần đầu tiên.","hidden":false,"stat":"hand_hold_count","target":1,"progress":1,"unlocked":true,"unlockedAt":"..."}],"stats":{"hand_hold_count":3,"hand_hold_seconds":95.2}}` |
+| POST /api/game/me/achievements/progress | Body `{"stats":{"hand_hold_count":1,"hand_hold_seconds":12.5}}` → `{"unlocked":[{"id","code","name","description"}],"stats":{...},"ignored":["stat_la"]}`. 400 nếu `stats` không phải object hoặc có giá trị âm / không phải số. |
+
+- Stat cộng dồn: gửi **phần tăng thêm**. Stat lớn nhất: gửi **giá trị hiện tại**. Mỗi lần gửi bị giới hạn trên (vd. tối đa 3600 giây nắm tay mỗi lần).
+- Stat lạ bị bỏ qua và trả trong `ignored`.
+- Thành tựu ẩn (`hidden`) chưa mở khóa: tên là `???`, mô tả bị che, `stat`/`target`/`progress` = `null`.
+- Thành tựu đang tắt (`isActive=false`) không hiện cho người chơi.
+- Moderator tạo thành tựu mới mà người chơi đã đủ chỉ số thì lần GET kế tiếp sẽ tự mở khóa.
+
+**Moderator / Admin**
+
+| Method và endpoint | Kết quả |
+|---|---|
+| GET /api/mod/achievements/stats | `[{"key":"hand_hold_count","mode":"add","label":"Số lần nắm tay"}, ...]` |
+| GET /api/mod/achievements | Mọi thành tựu (kể cả đang tắt) + `unlockedCount` (số người đã mở khóa). |
+| GET /api/mod/achievements/{id} | Chi tiết 1 thành tựu. 404 nếu không có. |
+| POST /api/mod/achievements | Body `{"code":"ACH_HAND_TWO","name":"...","description":"...","stat":"hand_hold_count","target":2,"hidden":false,"orderIndex":20,"isActive":true}` → 201. Bắt buộc `code` (A-Z, 0-9, `_`, 3–64 ký tự, tự viết hoa, không trùng), `name`, `description`. Có `stat` thì bắt buộc `target > 0`. |
+| PUT /api/mod/achievements/{id} | Gửi field nào sửa field đó (vd. `{"isActive":false}` để tắt). `stat: null` → thành tựu thủ công. |
+| DELETE /api/mod/achievements/{id} | 204. Xóa luôn bản ghi mở khóa của người chơi. |
+| GET /api/mod/accounts/{accountId}/achievements | Thành tựu + chỉ số của 1 người chơi (không che thành tựu ẩn): `progress`, `unlocked`, `unlockedAt`, `grantedBy`, `revokedAt`. |
+| POST /api/mod/accounts/{accountId}/achievements/{achievementId} | Cấp thành tựu → trả về như GET ở trên. |
+| DELETE /api/mod/accounts/{accountId}/achievements/{achievementId} | Thu hồi → trả về như GET ở trên. Thành tựu đã thu hồi **không tự mở lại** dù chỉ số vẫn đạt, chỉ mở lại khi Moderator cấp. |
+
+Mọi thao tác của Moderator đều ghi `mod_action_logs` (`targetType` = `achievement` hoặc `player_achievement`). Seed tạo sẵn 13 thành tựu (nắm tay, tung bổng, hoàn thành màn) đúng một lần; Moderator sửa hay xóa thì seed không tạo lại.
+
 ### Sắp xếp danh sách quản trị
 
-Các API GET danh sách của Admin/Moderator sắp theo tên, không theo id (không phân biệt hoa thường, theo thứ tự tiếng Việt): `/api/admin/store/skins` và `/api/admin/coin-packages` theo `name`, `/api/admin/accounts` theo `username`, `/api/mod/chapters`, `/api/mod/quests` (khi không lọc `chapterId`), `/api/mod/characters`, `/api/mod/bosses`, `/tools`, `/puzzles`, `/minigames`, `/collectibles`, `/achievements` theo `name`. `/api/mod/quests?chapterId=` vẫn theo `orderIndex` (thứ tự quest trong màn). Danh sách log, giao dịch, phiên chơi vẫn sắp theo thời gian, mới nhất trước.
+Các API GET danh sách của Admin/Moderator sắp theo tên, không theo id (không phân biệt hoa thường, theo thứ tự tiếng Việt): `/api/admin/store/skins` và `/api/admin/coin-packages` theo `name`, `/api/admin/accounts` theo `username`, `/api/mod/chapters`, `/api/mod/quests` (khi không lọc `chapterId`), `/api/mod/characters`, `/api/mod/bosses`, `/tools`, `/puzzles`, `/minigames`, `/collectibles` theo `name`; `/api/mod/achievements` theo `orderIndex` rồi `name`. `/api/mod/quests?chapterId=` vẫn theo `orderIndex` (thứ tự quest trong màn). Danh sách log, giao dịch, phiên chơi vẫn sắp theo thời gian, mới nhất trước.
 
 ### Ranking (web portal)
 

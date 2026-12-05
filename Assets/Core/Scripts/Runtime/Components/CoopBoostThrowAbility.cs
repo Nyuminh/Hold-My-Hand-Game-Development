@@ -517,6 +517,7 @@ namespace Blocks.Gameplay.Core
             if (AssistedLandingTarget != null && m_PartnerBoostAbility != null)
                 AssistedLandingTarget.GetComponentInParent<MarshBeaconTrigger>()?.NotifyLaunch(m_PartnerBoostAbility.NetworkObject);
             SetPartnerPiggyback(false);
+            AchievementTracker.Add(AchievementTracker.BoostThrowCount, 1f);
 
             // Gửi lực phóng tới Con
             if (m_PartnerBoostAbility != null)
@@ -755,6 +756,7 @@ namespace Blocks.Gameplay.Core
 
             if (m_Motor == null) m_Motor = GetComponent<CoreMovement>();
             if (m_CharacterController == null) m_CharacterController = GetComponent<CharacterController>();
+            if (IsLocalPlayerCharacter) AchievementTracker.Add(AchievementTracker.BoostThrowCount, 1f);
 
             if (m_ActiveFlightCoroutine != null)
             {
