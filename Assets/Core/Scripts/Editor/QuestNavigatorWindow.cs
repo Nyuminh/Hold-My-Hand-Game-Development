@@ -28,6 +28,7 @@ namespace Blocks.Gameplay.Core.QuestTools
             public string kind;
             public string name;
             public Transform target;
+            public Transform approach;
             public int order;
         }
 
@@ -117,7 +118,7 @@ namespace Blocks.Gameplay.Core.QuestTools
                 {
                     var behaviour = component as Component;
                     if (behaviour == null || !behaviour.gameObject.scene.IsValid()) continue;
-                    Add(behaviour.transform, Kinds[k].label, behaviour.name, k * 100);
+                    Add(behaviour.transform, Kinds[k].label, behaviour.name, k * 100, Approach(behaviour));
                 }
             }
 
@@ -146,7 +147,24 @@ namespace Blocks.Gameplay.Core.QuestTools
             Repaint();
         }
 
-        private void Add(Transform target, string kind, string name, int order)
+        /// <summary>
+        /// Where players should stand to start a quest. The quest root is often the middle of the obstacle
+        /// (e.g. the bottom of a chasm), so obstacles with a known start marker teleport there instead.
+        /// </summary>
+        private static Transform Approach(Component quest)
+        {
+            switch (quest)
+            {
+                case BrokenChasmObstacle chasm: return chasm.throwPad;          // throw pad before the raised bridge
+                case FallenTreeObstacle tree: return tree.dadGrip;
+                case CastleGateClimaxManager gate: return gate.dadGrip;
+                case LevelThreeDrawbridgePulley pulley: return pulley.launch;
+                case DualAltarPortal altar: return altar.dadPad;
+                default: return null;
+            }
+        }
+
+        private void Add(Transform target, string kind, string name, int order, Transform approach = null)
         {
             if (target == null) return;
             m_Entries.Add(new QuestEntry
@@ -155,6 +173,7 @@ namespace Blocks.Gameplay.Core.QuestTools
                 kind = kind,
                 name = name,
                 target = target,
+                approach = approach != null ? approach : target,
                 order = order
             });
         }
@@ -267,7 +286,8 @@ namespace Blocks.Gameplay.Core.QuestTools
                 return;
             }
 
-            Vector3 landing = FindLanding(entry.target.position);
+            var point = entry.approach != null ? entry.approach : entry.target;
+            Vector3 landing = FindLanding(point.position);
             var movers = m_BringPartner ? LevelTwoActors.AllPlayers.Where(p => p != null && p.CoreMovement != null).ToList()
                                         : new List<CorePlayerManager> { local };
             if (!movers.Contains(local)) movers.Add(local);
@@ -275,7 +295,7 @@ namespace Blocks.Gameplay.Core.QuestTools
             foreach (var player in movers)
             {
                 float side = player == local ? 0f : (LevelOnePlayer.IsDad(player) ? -1.2f : 1.2f);
-                player.CoreMovement.SetPosition(FindLanding(entry.target.position + entry.target.right * side, landing.y));
+                player.CoreMovement.RequestTeleport(FindLanding(point.position + point.right * side, landing.y));
             }
             m_Status = "Đã teleport " + movers.Count + " player tới: " + entry.name;
         }

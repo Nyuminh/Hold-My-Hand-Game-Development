@@ -132,6 +132,9 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private float shoreLandingRadius = 7f;
         [Tooltip("Chỗ đặt chân khi xuống thuyền không được cao hơn mặt nước quá số mét này.")]
         [SerializeField] private float maxShoreHeight = 3f;
+        [Tooltip("Thể lực (Stamina) Ba mất cho mỗi nhịp chèo.")]
+        [SerializeField] private float rowStaminaCost = 5f;
+        private float m_StaminaWarnUntil = -10f;
         private float m_DismountBlockedUntil = -10f;
         private float m_LastStrokeAt = -10f;
         private float m_LastImpactAt = -10f;
@@ -670,6 +673,7 @@ namespace Blocks.Gameplay.Core
             if (motor != null)
             {
                 motor.SetMoveInput(Vector2.zero);
+                motor.ResetMovementForces();
                 motor.IsMovementEnabled = false;
             }
 
@@ -804,6 +808,8 @@ namespace Blocks.Gameplay.Core
             if (cc != null) cc.enabled = true;
             if (motor != null)
             {
+                // Bước xuống với vận tốc sạch: không mang theo trọng lực/lực đẩy tích lũy lúc ngồi thuyền.
+                motor.ResetMovementForces();
                 motor.IsMovementEnabled = true;
                 if (motor.IsOwner) motor.SetPosition(safePos, false);
             }
@@ -1002,7 +1008,12 @@ namespace Blocks.Gameplay.Core
 
             // 3. Phân quyền vai trò nghiêm ngặt:
             bool canRow = isMeDad || (isMeChild && soloTestMode && m_DadPlayer == null);
-            if (canRow && spacePressed != reversePressed && !m_IsGroundedOnLand)
+            if (canRow && spacePressed != reversePressed && !m_IsGroundedOnLand && !TryConsumeRowStamina(localPlayer))
+            {
+                // Hết thể lực: mái chèo không nhúc nhích, thuyền trôi theo quán tính cho tới khi hồi sức.
+                m_StaminaWarnUntil = Time.time + 1.5f;
+            }
+            else if (canRow && spacePressed != reversePressed && !m_IsGroundedOnLand)
             {
                 if (IsSpawned && !IsServer)
                 {
@@ -1049,6 +1060,20 @@ namespace Blocks.Gameplay.Core
         /// - Nếu thuyền đã mắc cạn trên bờ đất -> Không thể di chuyển được nữa!
         /// </summary>
         public void TriggerRowStroke() => ApplyRowStroke(false);
+
+        /// <summary>
+        /// Trừ thể lực của người chèo (chạy trên máy chủ sở hữu nhân vật, vì Stamina là owner-authoritative).
+        /// Nhân vật không có CoreStatsHandler (dummy) thì chèo miễn phí.
+        /// </summary>
+        private bool TryConsumeRowStamina(GameObject rower)
+        {
+            float cost = LevelTuning.Get("boatRowStaminaCost", rowStaminaCost);
+            if (rower == null || cost <= 0f) return true;
+            var stats = rower.GetComponent<CoreStatsHandler>();
+            if (stats == null || !stats.IsOwner) return true;
+            var owner = rower.GetComponent<NetworkObject>();
+            return stats.TryConsumeStat(StatKeys.Stamina, cost, owner != null ? owner.OwnerClientId : 0);
+        }
 
         private void ApplyRowStroke(bool reverse)
         {
@@ -1606,8 +1631,19 @@ namespace Blocks.Gameplay.Core
                     {
                         GameplayHudRouter.SetContinuousRedAlert(this, 60, "THUYỀN ĐÃ MẮC CẠN TRÊN BỜ! Nhấn [E] để xuống thuyền.");
                     }
+                    else if (Time.time < m_StaminaWarnUntil)
+                    {
+                        GameplayHudRouter.SetContinuousRedAlert(this, 55, "Ba hết thể lực! Nghỉ tay một chút rồi chèo tiếp.");
+                    }
                 }
                 return;
+            }
+
+            if (isMeOnBoat && Time.time < m_StaminaWarnUntil)
+            {
+                var staminaStyle = new GUIStyle(GUI.skin.box) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+                GUI.Box(new Rect((Screen.width - 380f) * 0.5f, Screen.height * 0.27f, 380f, 44f),
+                    "Ba hết thể lực! Nghỉ tay một chút rồi chèo tiếp.", staminaStyle);
             }
 
             if (isMeOnBoat && Time.time < m_DismountBlockedUntil)

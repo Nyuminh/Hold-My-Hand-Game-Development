@@ -19,9 +19,15 @@ namespace Blocks.Gameplay.Core
         readonly NetworkVariable<int> progress = new(-1);
         // Moderator level params chosen by the host (see LevelTuning); replicated so both peers agree.
         readonly NetworkVariable<FixedString4096Bytes> tuning = new();
+        // Server time at which a fallen Child is given up on and the crew restarts (-1: nobody is falling).
+        readonly NetworkVariable<double> hangDeadline = new(-1);
         bool ready;
         float recoverAfter;
+        float wipeAt = -1f;
+        float crewDownUntil;
         int start;
+        const float DefaultHangRescueSeconds = 15f;
+        static float HangRescueSeconds => LevelTuning.Get("childHangRescueSeconds", DefaultHangRescueSeconds);
         public int Checkpoint => progress.Value;
         static readonly string[] StageQuests = { "drawbridge", "crypt", "pillars" };
         static readonly string[] Objectives = {
@@ -85,6 +91,7 @@ namespace Blocks.Gameplay.Core
                 string detail = altar != null && altar.Lit ? objective.text : progress.Value < 0 ? "Đang chờ đủ Ba và Con…" : ObjectiveText(progress.Value);
                 GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 3 · PHÁO ĐÀI", "Chinh Phục Pháo Đài", detail);
             }
+            PresentCrewAlerts();
 
             if (!IsServer || !IsSpawned) return;
             if (!ready)
@@ -94,7 +101,18 @@ namespace Blocks.Gameplay.Core
                 Restore(start);
                 return;
             }
+            if (endingDirector != null && endingDirector.HasStarted) return;
+            // Co-op rule: if either player dies, the whole crew restarts together at the checkpoint
+            // (otherwise only the dead player respawns and the other one is left hanging on the chain).
+            if (LevelTwoActors.AllPlayers.Any(IsEliminated))
+            {
+                if (wipeAt < 0f) { wipeAt = Time.time + 2f; CrewDownRpc(); }
+                else if (Time.time >= wipeAt) { wipeAt = -1f; Restore(progress.Value); }
+                return;
+            }
+            wipeAt = -1f;
             if (tether.CrewIsFalling || Time.time < recoverAfter) return;
+            if (UpdateChildRescueTimer()) return;
             int enabledStage = NextStage(progress.Value);
             if (enabledStage != progress.Value) { Restore(enabledStage); return; }
             switch (progress.Value)
@@ -115,6 +133,58 @@ namespace Blocks.Gameplay.Core
             else
                 objective.text = "Cổng Ánh Sáng đã mở! Hai cha con hãy cùng bước qua cánh cổng.";
         }
+        static bool IsEliminated(CorePlayerManager actor) =>
+            actor != null && actor.PlayerState != null && actor.PlayerState.LifeState == PlayerLifeState.Eliminated;
+
+        /// <summary>
+        /// Con rơi (treo trên xích hoặc đã rơi xuống vực) quá thời hạn mà Ba chưa kéo lên được -> cả đội về checkpoint.
+        /// Returns true when it restarted the crew this frame.
+        /// </summary>
+        bool UpdateChildRescueTimer()
+        {
+            var child = LevelTwoActors.All.FirstOrDefault(p => !LevelOnePlayer.IsDad(p));
+            bool childFallen = tether.IsSuspended ||
+                (child != null && tether.abyss != null && tether.abyss.Below(child.transform));
+            double now = NetworkManager.ServerTime.Time;
+            if (!childFallen)
+            {
+                if (hangDeadline.Value >= 0) hangDeadline.Value = -1;
+                return false;
+            }
+            if (hangDeadline.Value < 0) { hangDeadline.Value = now + HangRescueSeconds; return false; }
+            if (now < hangDeadline.Value) return false;
+            hangDeadline.Value = -1;
+            Restore(progress.Value);
+            return true;
+        }
+
+        [Rpc(SendTo.Everyone)]
+        void CrewDownRpc() => crewDownUntil = Time.unscaledTime + 3f;
+
+        string CrewAlertText()
+        {
+            if (Time.unscaledTime < crewDownUntil) return "Một người đã ngã xuống! Cả đội quay lại checkpoint...";
+            if (!IsSpawned || hangDeadline.Value < 0) return null;
+            int left = Mathf.Max(0, Mathf.CeilToInt((float)(hangDeadline.Value - NetworkManager.ServerTime.Time)));
+            return $"Con đang rơi! Ba giữ [G] kéo Con lên — còn {left} giây";
+        }
+
+        void PresentCrewAlerts()
+        {
+            if (!GameplayHudRouter.IsUnifiedHudActive) return;
+            string text = CrewAlertText();
+            if (text != null) GameplayHudRouter.SetContinuousRedAlert(this, 90, text);
+        }
+
+        void OnGUI()
+        {
+            if (GameplayHudRouter.IsUnifiedHudActive) return;
+            string text = CrewAlertText();
+            if (text == null) return;
+            var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), text, style);
+        }
+
         static bool BothBeyond(Transform marker)
         {
             bool dad = false, child = false;
@@ -146,6 +216,8 @@ namespace Blocks.Gameplay.Core
         {
             index = NextStage(index);
             recoverAfter = Time.time + 1;
+            wipeAt = -1f;
+            hangDeadline.Value = -1;
             progress.Value = index;
             tether.ResetForCheckpoint();
             bridge.Restore(index >= 1 || CampaignProgress.SkipQuest(3, "drawbridge"));
@@ -158,7 +230,8 @@ namespace Blocks.Gameplay.Core
         [Rpc(SendTo.Everyone)]
         void PlaceCrewRpc(int index)
         {
-            foreach (var actor in LevelTwoActors.All)
+            // AllPlayers (not All): an eliminated player must be revived here too, together with the other one.
+            foreach (var actor in LevelTwoActors.AllPlayers)
             {
                 if (!actor.IsOwner) continue;
                 LevelOnePlayer.ReleaseCoop(actor);

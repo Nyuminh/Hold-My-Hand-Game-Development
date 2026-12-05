@@ -347,17 +347,23 @@ namespace Blocks.Gameplay.Core
             {
                 // If movement is disabled, we still want to apply gravity and ground checks to prevent floating.
                 GroundedCheck();
-                if (m_VerticalVelocity < m_TerminalVelocity)
+                if (m_CharacterController == null || !m_CharacterController.enabled)
+                {
+                    // Seated / scripted (boat seat, carried...): nothing moves this body, so gravity must not
+                    // pile up. Otherwise the first Move after release carries hundreds of m/s and tunnels
+                    // through thin platforms and the terrain.
+                    m_VerticalVelocity = 0f;
+                    return;
+                }
+                if (IsGrounded && m_VerticalVelocity < 0f) m_VerticalVelocity = -2f;
+                if (m_VerticalVelocity > -m_TerminalVelocity)
                 {
                     m_VerticalVelocity += gravity * Time.deltaTime;
                 }
-                if (m_CharacterController.enabled)
+                Vector3 verticalMove = new Vector3(0, m_VerticalVelocity, 0) * Time.deltaTime;
+                if (!float.IsNaN(verticalMove.y))
                 {
-                    Vector3 verticalMove = new Vector3(0, m_VerticalVelocity, 0) * Time.deltaTime;
-                    if (!float.IsNaN(verticalMove.x) && !float.IsNaN(verticalMove.y) && !float.IsNaN(verticalMove.z))
-                    {
-                        m_CharacterController.Move(verticalMove);
-                    }
+                    m_CharacterController.Move(verticalMove);
                 }
                 return;
             }
@@ -551,6 +557,24 @@ namespace Blocks.Gameplay.Core
             {
                 Teleport(position, transform.rotation, transform.localScale);
             }
+        }
+
+        /// <summary>
+        /// Teleports this player from any peer. With owner-authoritative movement only the owner can commit
+        /// a new position, so a non-owner caller forwards the request to the owner. Debug/editor tooling only.
+        /// </summary>
+        public void RequestTeleport(Vector3 position)
+        {
+            if (!Debug.isDebugBuild) return;
+            if (!IsSpawned || CanCommitToTransform) SetPosition(position);
+            else DebugTeleportRpc(position);
+        }
+
+        [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Everyone)]
+        private void DebugTeleportRpc(Vector3 position)
+        {
+            if (!Debug.isDebugBuild) return;
+            SetPosition(position);
         }
 
         /// <summary>
@@ -789,8 +813,8 @@ namespace Blocks.Gameplay.Core
 
             if (!finalModifier.OverrideGravity)
             {
-                // Accelerate due to gravity, respecting terminal velocity
-                if (m_VerticalVelocity < m_TerminalVelocity)
+                // Accelerate due to gravity, respecting terminal velocity (gravity is negative: cap the fall speed)
+                if (m_VerticalVelocity > -m_TerminalVelocity)
                 {
                     m_VerticalVelocity += gravity * Time.deltaTime;
                 }
