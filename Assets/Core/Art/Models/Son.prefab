@@ -293,6 +293,11 @@ MonoBehaviour:
   soundDefJump: {fileID: 11400000, guid: f9773604d7283524ab79a80ca97a7d78, type: 2}
   soundDefLand: {fileID: 11400000, guid: 33249fc76749aeb479a44ce2cde00150, type: 2}
   voicePitchCents: 250
+  fallWindLoop: {fileID: 8300000, guid: 07248dfbf5ddbc74ab838774225a7561, type: 3}
+  fallWindMixerGroup: {fileID: 24300004, guid: fddb343a82968524eb1e9a6f65433d7e, type: 2}
+  fallWindStartSpeed: 7
+  fallWindFullSpeed: 22
+  fallWindMaxVolume: 0.8
 --- !u!95 &6410531274625911027 stripped
 Animator:
   m_CorrespondingSourceObject: {fileID: 5866666021909216657, guid: 28c6c55e0c73ac64682b71a72dae4def, type: 3}

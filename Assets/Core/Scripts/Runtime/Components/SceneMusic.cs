@@ -18,6 +18,15 @@ namespace Blocks.Gameplay.Core
         [Tooltip("Intensity ban đầu cho nhạc thích ứng.")]
         [Range(0f, 1f)] [SerializeField] private float startIntensity;
 
+        [Tooltip("Tắt dần nhạc khi rời scene (để nhạc không lan sang scene chưa có SceneMusic).")]
+        [SerializeField] private bool stopOnSceneExit = true;
+
+        private void OnDestroy()
+        {
+            var director = MusicDirector.Instance;
+            if (stopOnSceneExit && director != null && cue != null && director.CurrentCue == cue) director.Stop(2f);
+        }
+
         private void Start()
         {
             var director = MusicDirector.EnsureInstance();

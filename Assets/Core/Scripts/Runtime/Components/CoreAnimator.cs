@@ -29,6 +29,18 @@ namespace Blocks.Gameplay.Core
         [Tooltip("Lệch cao độ giọng (cents) cho nhân vật này, vd Son +300 để giọng trẻ hơn Dad.")]
         [SerializeField] private float voicePitchCents;
 
+        [Header("Fall Wind (chỉ người chơi cục bộ)")]
+        [Tooltip("Gió rít loop khi rơi nhanh. Để trống = tắt.")]
+        [SerializeField] private AudioClip fallWindLoop;
+        [SerializeField] private UnityEngine.Audio.AudioMixerGroup fallWindMixerGroup;
+        [Tooltip("Tốc độ rơi (m/s) bắt đầu nghe gió.")]
+        [SerializeField] private float fallWindStartSpeed = 7f;
+        [Tooltip("Tốc độ rơi (m/s) gió to nhất.")]
+        [SerializeField] private float fallWindFullSpeed = 22f;
+        [Range(0f, 1f)] [SerializeField] private float fallWindMaxVolume = 0.8f;
+        private AudioSource m_FallWind;
+        private float m_FallWindLevel;
+
         private readonly int m_AnimIDSpeed = Animator.StringToHash("Speed");
         private readonly int m_AnimIDGrounded = Animator.StringToHash("Grounded");
         private readonly int m_AnimIDJump = Animator.StringToHash("Jump");
@@ -111,6 +123,45 @@ namespace Blocks.Gameplay.Core
         private void Update()
         {
             UpdateLocomotionParameters();
+            UpdateFallWind();
+        }
+
+        // Gió rít khi rơi: chỉ người đang điều khiển nhân vật này nghe (2D, như gió bên tai).
+        private void UpdateFallWind()
+        {
+            if (fallWindLoop == null || coreMovement == null) return;
+            bool local = !IsSpawned || IsOwner;
+            if (!local && m_FallWind == null) return;
+
+            float fallSpeed = (local && !coreMovement.IsGrounded) ? -coreMovement.VerticalVelocity : 0f;
+            float target = Mathf.Clamp01((fallSpeed - fallWindStartSpeed) / Mathf.Max(0.1f, fallWindFullSpeed - fallWindStartSpeed));
+            // Lên nhanh, tắt nhanh hơn khi chạm đất / respawn.
+            m_FallWindLevel = Mathf.MoveTowards(m_FallWindLevel, target, Time.deltaTime * (target > m_FallWindLevel ? 1.5f : 4f));
+
+            if (m_FallWind == null)
+            {
+                if (m_FallWindLevel <= 0f) return;
+                var go = new GameObject("FallWindAudio");
+                go.transform.SetParent(transform, false);
+                m_FallWind = go.AddComponent<AudioSource>();
+                m_FallWind.clip = fallWindLoop;
+                m_FallWind.loop = true;
+                m_FallWind.playOnAwake = false;
+                m_FallWind.spatialBlend = 0f;
+                m_FallWind.outputAudioMixerGroup = fallWindMixerGroup;
+            }
+
+            m_FallWind.volume = m_FallWindLevel * fallWindMaxVolume;
+            m_FallWind.pitch = Mathf.Lerp(0.85f, 1.25f, m_FallWindLevel);
+            if (m_FallWindLevel > 0f && !m_FallWind.isPlaying)
+            {
+                m_FallWind.time = Random.Range(0f, fallWindLoop.length * 0.5f);
+                m_FallWind.Play();
+            }
+            else if (m_FallWindLevel <= 0f && m_FallWind.isPlaying)
+            {
+                m_FallWind.Stop();
+            }
         }
 
         public override void OnDestroy()

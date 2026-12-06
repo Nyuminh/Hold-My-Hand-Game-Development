@@ -12,6 +12,13 @@ namespace Blocks.Gameplay.Core
         const float RespawnDelay = 3f;
         public GameObject chainModel;
         public AudioClip clink;
+        [Tooltip("Tiếng xích loop: càng căng/càng lắc càng to và gắt (3D, đặt ở giữa dây).")]
+        public AudioClip rattleLoop;
+        [Range(0f, 1f)] public float rattleMaxVolume = 0.55f;
+        public UnityEngine.Audio.AudioMixerGroup rattleMixerGroup;
+        AudioSource rattle;
+        Vector3 lastRattleMid;
+        float rattleLevel;
         public AbyssFallTrigger abyss;
         public event System.Action CrewFell;
         readonly NetworkVariable<int> suspended = new(); // 2: Child hanging, 3: Dad has pulled the pair into the abyss
@@ -117,6 +124,7 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned || !isChainEnabled.Value)
             {
+                FadeRattle();
                 ReleaseStance();
                 if (dad) dad.GetComponentInChildren<CoreAnimator>()?.SetPullingRope(false);
                 chain?.Hide();
@@ -132,13 +140,14 @@ namespace Blocks.Gameplay.Core
                     else child = actor;
                 }
                 chain?.Hide();
-                if (!dad || !child) { if (IsServer) ClearCatch(); return; }
+                if (!dad || !child) { FadeRattle(); if (IsServer) ClearCatch(); return; }
                 dadHand = Hand(dad, HumanBodyBones.RightHand);
                 childHand = Hand(child, HumanBodyBones.LeftHand);
             }
 
             Vector3 a = Anchor(dad, dadHand), b = Anchor(child, childHand);
             float distance = Vector3.Distance(a, b);
+            UpdateRattle(a, b, distance);
             if (IsServer)
             {
                 bool dadBelow = abyss != null && abyss.Below(dad.transform);
@@ -463,6 +472,54 @@ namespace Blocks.Gameplay.Core
             if (IsServer) ClearCatch();
             chain?.Hide();
             UpdateDadPullAnimation();
+        }
+
+        // Chạy trên mọi client từ vị trí 2 nhân vật đã đồng bộ: không cần thêm networking.
+        void UpdateRattle(Vector3 a, Vector3 b, float distance)
+        {
+            if (!rattleLoop) return;
+            if (!rattle)
+            {
+                var go = new GameObject("ChainRattleAudio");
+                go.transform.SetParent(transform, false);
+                rattle = go.AddComponent<AudioSource>();
+                rattle.clip = rattleLoop;
+                rattle.loop = true;
+                rattle.playOnAwake = false;
+                rattle.spatialBlend = .7f;
+                rattle.minDistance = 4f;
+                rattle.maxDistance = 30f;
+                rattle.rolloffMode = AudioRolloffMode.Linear;
+                rattle.dopplerLevel = 0f;
+                rattle.volume = 0f;
+                rattle.outputAudioMixerGroup = rattleMixerGroup;
+                rattle.time = Random.Range(0f, rattleLoop.length);
+                rattle.Play();
+                lastRattleMid = (a + b) * .5f;
+            }
+
+            Vector3 mid = (a + b) * .5f;
+            float dt = Mathf.Max(Time.deltaTime, .0001f);
+            float speed = Vector3.Distance(mid, lastRattleMid) / dt;
+            lastRattleMid = mid;
+            rattle.transform.position = mid;
+
+            // Độ căng: 0 khi dây chùng (< 60% chiều dài), 1 khi kéo căng hết cỡ hoặc đang treo người dưới vực.
+            float tension = Mathf.Clamp01((distance - Length * .6f) / (Length * .4f));
+            if (IsSuspended || hauling.Value || CrewIsFalling) tension = 1f;
+            float motion = Mathf.Clamp01(speed / 5f) * .5f;
+            float target = Mathf.Max(tension, motion);
+
+            rattleLevel = Mathf.MoveTowards(rattleLevel, target, dt * (target > rattleLevel ? 4f : 1.5f));
+            rattle.volume = rattleLevel * rattleLevel * rattleMaxVolume;
+            rattle.pitch = Mathf.Lerp(.85f, 1.2f, tension);
+        }
+
+        void FadeRattle()
+        {
+            if (!rattle) return;
+            rattleLevel = Mathf.MoveTowards(rattleLevel, 0f, Time.deltaTime * 2f);
+            rattle.volume = rattleLevel * rattleLevel * rattleMaxVolume;
         }
 
         [Rpc(SendTo.Everyone)]
