@@ -518,9 +518,10 @@ namespace Blocks.Gameplay.Core
                 m_StoreUIController = lobbyCanvas.gameObject.AddComponent<StoreUIController>();
             }
 
-            // Góc trên phải, bên trái ô Coins (-410) và nút CỬA HÀNG (-235) của StoreUIController.
+            // Góc trên phải, bên trái ô Coins và nút CỬA HÀNG của StoreUIController.
             m_BackToHomeButton = MenuButtonFactory.CreateAnchored(lobbyCanvas.transform, "back-to-home-button", "← TRANG CHỦ",
-                new Vector2(165f, 42f), new Vector2(1f, 1f), new Vector2(-585f, -20f));
+                new Vector2(165f, 42f), new Vector2(1f, 1f), new Vector2(StoreUIController.TopHomeX, -20f));
+            ((RectTransform)m_BackToHomeButton.transform).anchoredPosition = new Vector2(StoreUIController.TopHomeX, -20f);
             m_BackToHomeButton.onClick.RemoveListener(OnBackToHomeClicked);
             m_BackToHomeButton.onClick.AddListener(OnBackToHomeClicked);
 
