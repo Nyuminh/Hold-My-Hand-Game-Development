@@ -146,8 +146,23 @@ namespace Blocks.Gameplay.Core
         private string m_CurrentLobbyCode;
         private string m_CurrentLobbyId;
         private bool m_IsHost;
-        private int m_LevelChoice;
         private bool m_StartingGame;
+        // Save slots: GAME MỚI (đặt tên) / TIẾP TỤC (chọn phiên lưu cũ) trước khi tạo phòng.
+        private Button m_ContinueGameButton;
+        private GameObject m_CampaignPanel;
+        private GameObject m_SaveDialog;
+        private TextMeshProUGUI m_SaveDialogTitle;
+        private TextMeshProUGUI m_SaveDialogMessage;
+        private TMP_InputField m_SaveNameInput;
+        private Button m_SaveConfirmButton;
+        private Button m_SaveCancelButton;
+        private Transform m_SaveListRoot;
+        private string m_PendingDeleteId;
+        private bool m_SaveBusy;
+        // Phiên mà chủ phòng đang chơi, đọc từ Lobby data (người được mời / chủ phòng mới sau host migration).
+        private int m_LobbyLevel = 1;
+        private int m_LobbyCheckpoint;
+        private string m_LobbySaveName;
         private Button m_ContinueCampaign, m_LevelOne, m_LevelTwo, m_LevelThree;
         private TextMeshProUGUI m_LevelSelectionLabel;
         private CancellationTokenSource m_PollCts;
@@ -323,14 +338,12 @@ namespace Blocks.Gameplay.Core
                     {
                         try
                         {
-                            var updateOptions = new UpdateLobbyOptions
-                            {
-                                Data = new Dictionary<string, DataObject>
-                                {
-                                    { "status", new DataObject(DataObject.VisibilityOptions.Public, "Waiting") },
-                                    { "sessionId", new DataObject(DataObject.VisibilityOptions.Public, "") }
-                                }
-                            };
+                            // Đẩy tiến độ mới nhất của phiên lưu (vừa chơi xong) để người được mời thấy đúng.
+                            ReadCampaignSelection(lobby);
+                            var data = CampaignLobbyData();
+                            data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "Waiting");
+                            data["sessionId"] = new DataObject(DataObject.VisibilityOptions.Public, "");
+                            var updateOptions = new UpdateLobbyOptions { Data = data };
                             lobby = await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, updateOptions);
                         }
                         catch (System.Exception updateEx)
@@ -339,8 +352,10 @@ namespace Blocks.Gameplay.Core
                         }
                     }
 
+                    if (!m_IsHost) CampaignProgress.ClearSlot();
                     UpdateLobbyUI(MapToFakeResponse(lobby));
                     ShowLobbyButtons();
+                    ReadCampaignSelection(lobby);
                     ReceiveChatMessages(lobby);
                     StartVoiceForCurrentLobby();
                     StartPolling();
@@ -422,11 +437,7 @@ namespace Blocks.Gameplay.Core
             m_LevelTwo = FindUI<Button>("campaign-level2-button");
             m_LevelThree = FindUI<Button>("campaign-level3-button");
             m_LevelSelectionLabel = FindUI<TextMeshProUGUI>("campaign-selection-label");
-            if (m_ContinueCampaign != null) m_ContinueCampaign.onClick.AddListener(() => ChooseCampaign(0));
-            if (m_LevelOne != null) m_LevelOne.onClick.AddListener(() => ChooseCampaign(1));
-            if (m_LevelTwo != null) m_LevelTwo.onClick.AddListener(() => ChooseCampaign(2));
-            if (m_LevelThree != null) m_LevelThree.onClick.AddListener(() => ChooseCampaign(3));
-            RefreshCampaignSelection();
+            SetupCampaignPanel();
             m_SwapRoleButton = FindUI<Button>("swap-role-button");
             m_LeaveRoomButton = FindUI<Button>("leave-room-button");
             m_VoiceMicButton = FindUI<Button>("voice-mic-button");
@@ -462,7 +473,7 @@ namespace Blocks.Gameplay.Core
                 m_JoinCodeInput.contentType = TMP_InputField.ContentType.Alphanumeric;
             }
             if (m_ChatInput != null) m_ChatInput.characterLimit = 240;
-            if (m_CreateRoomButton != null) m_CreateRoomButton.onClick.AddListener(OnCreateRoomClicked);
+            SetupSaveButtons();
             if (m_JoinRoomButton != null) m_JoinRoomButton.onClick.AddListener(OnJoinRoomClicked);
             if (m_BrowseSessionsButton != null) m_BrowseSessionsButton.onClick.AddListener(OnBrowseSessionsClicked);
             if (m_ConfirmJoinButton != null) m_ConfirmJoinButton.onClick.AddListener(OnConfirmJoinClicked);
@@ -498,6 +509,8 @@ namespace Blocks.Gameplay.Core
             if (m_SelectChildButton != null) m_SelectChildButton.onClick.AddListener(() => SelectTutorialRole(false));
             if (m_ConfirmTutorialButton != null) m_ConfirmTutorialButton.onClick.AddListener(OnConfirmTutorialClicked);
             if (m_CancelTutorialButton != null) m_CancelTutorialButton.onClick.AddListener(OnCancelTutorialClicked);
+
+            BuildSaveDialog();
 
             m_StoreUIController = lobbyCanvas.GetComponentInChildren<StoreUIController>(true);
             if (m_StoreUIController == null)
@@ -537,6 +550,7 @@ namespace Blocks.Gameplay.Core
             }
 
             LobbySessionContext.Clear();
+            CampaignProgress.ClearSlot();
             VoiceChatManager.Instance?.LeaveLobby();
             m_CurrentLobbyId = null;
             m_CurrentLobbyCode = null;
@@ -788,6 +802,8 @@ namespace Blocks.Gameplay.Core
             if (m_JoinCodePanel != null) m_JoinCodePanel.SetActive(false);
             if (m_TutorialDialogPanel != null) m_TutorialDialogPanel.SetActive(false);
             if (m_RoomInfoPanel != null) m_RoomInfoPanel.SetActive(false);
+            if (m_CampaignPanel != null) m_CampaignPanel.SetActive(false);
+            if (m_SaveDialog != null) m_SaveDialog.SetActive(false);
             if (m_StoreUIController != null) m_StoreUIController.SetStoreInteractable(true);
         }
 
@@ -809,6 +825,9 @@ namespace Blocks.Gameplay.Core
             if (m_JoinCodePanel != null) m_JoinCodePanel.SetActive(false);
             if (m_TutorialDialogPanel != null) m_TutorialDialogPanel.SetActive(false);
             if (m_RoomInfoPanel != null) m_RoomInfoPanel.SetActive(true);
+            if (m_CampaignPanel != null) m_CampaignPanel.SetActive(true);
+            if (m_SaveDialog != null) m_SaveDialog.SetActive(false);
+            RefreshCampaignSelection();
         }
 
         private void ShowJoinCodePanel()
@@ -878,6 +897,7 @@ namespace Blocks.Gameplay.Core
             await CharacterStatsService.EnsureLoadedAsync();
 
             LobbySessionContext.Clear();
+            CampaignProgress.ClearSlot();
             SceneManager.LoadScene("Tutorial");
         }
 
@@ -886,22 +906,23 @@ namespace Blocks.Gameplay.Core
         // ────────────────────────────────────────────────────────
         #region Button Handlers
 
-        private async void OnCreateRoomClicked()
+        /// <summary>Tạo phòng với phiên lưu đã chọn (GAME MỚI hoặc TIẾP TỤC); người được mời chơi theo phiên này.</summary>
+        private async Task CreateRoomAsync()
         {
-            if (m_CreateRoomButton != null) m_CreateRoomButton.interactable = false;
+            SetSaveButtonsInteractable(false);
             ShowToast("Đang tạo phòng...");
 
             try
             {
                 await EnsureUnityServicesReadyAsync();
+                var data = CampaignLobbyData();
+                data["dadUserId"] = new DataObject(DataObject.VisibilityOptions.Public, AuthenticationService.Instance.PlayerId);
+                data["childUserId"] = new DataObject(DataObject.VisibilityOptions.Public, "");
+                data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "Waiting");
                 var options = new CreateLobbyOptions {
                     IsPrivate = false,
                     Player = LocalLobbyPlayer(),
-                    Data = new Dictionary<string, DataObject> {
-                        { "dadUserId", new DataObject(DataObject.VisibilityOptions.Public, AuthenticationService.Instance.PlayerId) },
-                        { "childUserId", new DataObject(DataObject.VisibilityOptions.Public, "") },
-                        { "status", new DataObject(DataObject.VisibilityOptions.Public, "Waiting") }
-                    }
+                    Data = data
                 };
                 var lobby = await RunLobbyCallAsync(() => LobbyService.Instance.CreateLobbyAsync("HoldMyHand", 2, options));
                 
@@ -928,7 +949,7 @@ namespace Blocks.Gameplay.Core
             }
             finally
             {
-                if (m_CreateRoomButton != null) m_CreateRoomButton.interactable = true;
+                SetSaveButtonsInteractable(true);
             }
         }
 
@@ -971,12 +992,14 @@ namespace Blocks.Gameplay.Core
                 m_CurrentLobbyId = lobby.Id;
                 m_CurrentLobbyCode = lobby.LobbyCode;
                 m_IsHost = false;
+                CampaignProgress.ClearSlot(); // Người được mời chơi theo phiên lưu của chủ phòng.
                 LobbySessionContext.SetCurrentLobby(lobby.Id, lobby.LobbyCode, false);
 
                 Debug.Log($"[Lobby3D] Joined Unity lobby: {lobby.LobbyCode}");
                 HideJoinCodePanel();
                 UpdateLobbyUI(MapToFakeResponse(lobby));
                 ShowLobbyButtons();
+                ReadCampaignSelection(lobby);
                 ReceiveChatMessages(lobby);
                 StartVoiceForCurrentLobby();
                 StartPolling();
@@ -1079,6 +1102,7 @@ namespace Blocks.Gameplay.Core
                 Debug.Log($"[Lobby3D] Left Unity lobby.");
                 
                 LobbySessionContext.Clear();
+                CampaignProgress.ClearSlot();
                 VoiceChatManager.Instance?.LeaveLobby();
                 m_CurrentLobbyId = null;
                 m_CurrentLobbyCode = null;
@@ -1103,6 +1127,345 @@ namespace Blocks.Gameplay.Core
 
         public static bool AmIDad = true; // Lưu role của bản thân để dùng lúc Spawn
 
+        // ─── Save slots: GAME MỚI / TIẾP TỤC ─────────────────────
+        private static readonly Color SaveDialogBg = new Color(.045f, .065f, .09f, .97f);
+        private static readonly Color SaveMutedText = new Color(.62f, .67f, .74f);
+
+        /// <summary>Panel trong phòng chỉ còn hiện tên phiên lưu + màn/chặng; không chọn màn tự do nữa.</summary>
+        private void SetupCampaignPanel()
+        {
+            foreach (var button in new[] { m_ContinueCampaign, m_LevelOne, m_LevelTwo, m_LevelThree })
+                if (button != null) button.gameObject.SetActive(false);
+            if (m_LevelSelectionLabel == null) return;
+            m_CampaignPanel = m_LevelSelectionLabel.transform.parent.gameObject;
+            var panel = (RectTransform)m_CampaignPanel.transform;
+            panel.sizeDelta = new Vector2(panel.sizeDelta.x, 64f);
+            var label = m_LevelSelectionLabel.rectTransform;
+            label.anchorMin = Vector2.zero; label.anchorMax = Vector2.one; label.pivot = new Vector2(.5f, .5f);
+            label.offsetMin = new Vector2(10f, 6f); label.offsetMax = new Vector2(-10f, -6f);
+            m_LevelSelectionLabel.richText = true;
+            m_LevelSelectionLabel.enableAutoSizing = true;
+            m_LevelSelectionLabel.fontSizeMin = 11f; m_LevelSelectionLabel.fontSizeMax = 16f;
+            m_CampaignPanel.SetActive(!string.IsNullOrEmpty(m_CurrentLobbyId));
+        }
+
+        /// <summary>Nút "Tạo phòng" tách thành GAME MỚI + TIẾP TỤC (cùng hàng).</summary>
+        private void SetupSaveButtons()
+        {
+            if (m_CreateRoomButton == null) return;
+            var create = (RectTransform)m_CreateRoomButton.transform;
+            var existing = create.parent.Find("continue-game-button");
+            m_ContinueGameButton = existing != null ? existing.GetComponent<Button>() : Instantiate(m_CreateRoomButton, create.parent);
+            m_ContinueGameButton.name = "continue-game-button";
+            m_ContinueGameButton.onClick = new Button.ButtonClickedEvent();
+            m_CreateRoomButton.onClick.RemoveAllListeners();
+            m_CreateRoomButton.onClick.AddListener(OnNewGameClicked);
+            m_ContinueGameButton.onClick.AddListener(OnContinueGameClicked);
+
+            float half = (create.sizeDelta.x - 12f) / 2f;
+            var cont = (RectTransform)m_ContinueGameButton.transform;
+            cont.anchorMin = create.anchorMin; cont.anchorMax = create.anchorMax; cont.pivot = create.pivot;
+            cont.sizeDelta = create.sizeDelta = new Vector2(half, create.sizeDelta.y);
+            cont.anchoredPosition = create.anchoredPosition + new Vector2(half + 12f, 0f);
+            SetButtonText(m_CreateRoomButton, "GAME MỚI");
+            SetButtonText(m_ContinueGameButton, "TIẾP TỤC");
+            // Label gốc có kích thước cố định 360px: cho co giãn theo nút để chữ không bị cắt.
+            foreach (var button in new[] { m_CreateRoomButton, m_ContinueGameButton })
+            {
+                var label = button.GetComponentInChildren<TextMeshProUGUI>(true);
+                if (label == null) continue;
+                var lr = label.rectTransform;
+                lr.anchorMin = Vector2.zero; lr.anchorMax = Vector2.one; lr.pivot = new Vector2(.5f, .5f);
+                lr.offsetMin = new Vector2(8f, 0f); lr.offsetMax = new Vector2(-8f, 0f);
+                label.alignment = TextAlignmentOptions.Center;
+                label.textWrappingMode = TextWrappingModes.NoWrap;
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 12f; label.fontSizeMax = 19f;
+            }
+        }
+
+        private void SetSaveButtonsInteractable(bool value)
+        {
+            if (m_CreateRoomButton != null) m_CreateRoomButton.interactable = value;
+            if (m_ContinueGameButton != null) m_ContinueGameButton.interactable = value;
+        }
+
+        private TextMeshProUGUI CreateSaveText(Transform parent, string name, float size, TextAlignmentOptions align)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+            go.transform.SetParent(parent, false);
+            var text = go.GetComponent<TextMeshProUGUI>();
+            if (m_PlayerNameLabel != null) text.font = m_PlayerNameLabel.font;
+            text.fontSize = size; text.color = Color.white; text.alignment = align;
+            text.richText = true; text.raycastTarget = false;
+            return text;
+        }
+
+        private static void PlaceTop(RectTransform rect, float x, float y, float width, float height)
+        {
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
+        }
+
+        private const float SaveDialogWidth = 560f;
+
+        private void BuildSaveDialog()
+        {
+            var old = lobbyCanvas.transform.Find("save-dialog-panel");
+            if (old != null) Destroy(old.gameObject);
+
+            m_SaveDialog = new GameObject("save-dialog-panel", typeof(RectTransform), typeof(Image));
+            var rect = (RectTransform)m_SaveDialog.transform;
+            rect.SetParent(lobbyCanvas.transform, false);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);
+            m_SaveDialog.GetComponent<Image>().color = SaveDialogBg;
+
+            m_SaveDialogTitle = CreateSaveText(rect, "save-dialog-title", 22f, TextAlignmentOptions.Center);
+            m_SaveDialogTitle.fontStyle = FontStyles.Bold;
+            PlaceTop(m_SaveDialogTitle.rectTransform, 16f, 14f, SaveDialogWidth - 32f, 34f);
+
+            m_SaveDialogMessage = CreateSaveText(rect, "save-dialog-message", 15f, TextAlignmentOptions.Center);
+            m_SaveDialogMessage.color = SaveMutedText;
+
+            if (m_JoinCodeInput != null)
+            {
+                m_SaveNameInput = Instantiate(m_JoinCodeInput, rect);
+                m_SaveNameInput.name = "save-name-input";
+                m_SaveNameInput.onSubmit = new TMP_InputField.SubmitEvent();
+                m_SaveNameInput.onValueChanged = new TMP_InputField.OnChangeEvent();
+                m_SaveNameInput.onEndEdit = new TMP_InputField.SubmitEvent();
+                m_SaveNameInput.contentType = TMP_InputField.ContentType.Standard;
+                m_SaveNameInput.lineType = TMP_InputField.LineType.SingleLine;
+                m_SaveNameInput.characterLimit = 32;
+                if (m_SaveNameInput.placeholder is TMP_Text placeholder) placeholder.text = "Tên phiên lưu...";
+                m_SaveNameInput.onSubmit.AddListener(_ => OnConfirmNewGameClicked());
+                PlaceTop((RectTransform)m_SaveNameInput.transform, 40f, 96f, SaveDialogWidth - 80f, 50f);
+            }
+
+            m_SaveListRoot = new GameObject("save-list", typeof(RectTransform)).transform;
+            m_SaveListRoot.SetParent(rect, false);
+            PlaceTop((RectTransform)m_SaveListRoot, 20f, 60f, SaveDialogWidth - 40f, 10 * 44f);
+
+            m_SaveConfirmButton = MenuButtonFactory.CreateAnchored(rect, "save-confirm-button", "TẠO PHÒNG",
+                new Vector2(200f, 46f), new Vector2(.5f, 0f), new Vector2(-110f, 16f), primary: true);
+            m_SaveConfirmButton.onClick.AddListener(OnConfirmNewGameClicked);
+            m_SaveCancelButton = MenuButtonFactory.CreateAnchored(rect, "save-cancel-button", "HỦY",
+                new Vector2(200f, 46f), new Vector2(.5f, 0f), new Vector2(110f, 16f));
+            m_SaveCancelButton.onClick.AddListener(CloseSaveDialog);
+
+            m_SaveDialog.SetActive(false);
+        }
+
+        private void OpenSaveDialog(bool newGame, float height)
+        {
+            if (m_SaveDialog == null) return;
+            m_PendingDeleteId = null;
+            ((RectTransform)m_SaveDialog.transform).sizeDelta = new Vector2(SaveDialogWidth, height);
+            if (m_SaveNameInput != null) m_SaveNameInput.gameObject.SetActive(newGame);
+            m_SaveListRoot.gameObject.SetActive(!newGame);
+            m_SaveConfirmButton.gameObject.SetActive(newGame);
+            var cancel = (RectTransform)m_SaveCancelButton.transform;
+            cancel.anchoredPosition = new Vector2(newGame ? 110f : 0f, 16f);
+            if (m_MainButtonsPanel != null) m_MainButtonsPanel.SetActive(false);
+            if (m_JoinCodePanel != null) m_JoinCodePanel.SetActive(false);
+            m_SaveDialog.SetActive(true);
+            m_SaveDialog.transform.SetAsLastSibling();
+        }
+
+        private void CloseSaveDialog()
+        {
+            UISoundManager.PlayCancel();
+            HideSaveDialog();
+        }
+
+        private void HideSaveDialog()
+        {
+            if (m_SaveDialog != null) m_SaveDialog.SetActive(false);
+            if (string.IsNullOrEmpty(m_CurrentLobbyId) && m_MainButtonsPanel != null) m_MainButtonsPanel.SetActive(true);
+        }
+
+        private void SetSaveMessage(string text, float y)
+        {
+            m_SaveDialogMessage.text = text ?? "";
+            PlaceTop(m_SaveDialogMessage.rectTransform, 20f, y, SaveDialogWidth - 40f, 30f);
+        }
+
+        // GAME MỚI → đặt tên → tạo phòng (bắt đầu từ màn 1).
+        private void OnNewGameClicked()
+        {
+            if (m_SaveBusy) return;
+            UISoundManager.PlayClick();
+            m_SaveDialogTitle.text = "GAME MỚI";
+            SetSaveMessage("Đặt tên cho phiên lưu để dễ nhận ra khi chơi tiếp:", 54f);
+            OpenSaveDialog(true, 230f);
+            if (m_SaveNameInput != null)
+            {
+                m_SaveNameInput.text = "Hành trình " + DateTime.Now.ToString("dd/MM HH:mm");
+                m_SaveNameInput.ActivateInputField();
+                m_SaveNameInput.selectionAnchorPosition = 0;
+                m_SaveNameInput.selectionFocusPosition = m_SaveNameInput.text.Length;
+            }
+        }
+
+        private async void OnConfirmNewGameClicked()
+        {
+            if (m_SaveBusy || m_SaveDialog == null || !m_SaveDialog.activeSelf || m_SaveNameInput == null || !m_SaveNameInput.gameObject.activeSelf) return;
+            string name = (m_SaveNameInput.text ?? "").Trim();
+            if (name.Length == 0)
+            {
+                UISoundManager.PlayError();
+                SetSaveMessage("<color=#FF8A7A>Hãy nhập tên phiên lưu.</color>", 54f);
+                return;
+            }
+
+            m_SaveBusy = true;
+            m_SaveConfirmButton.interactable = false;
+            UISoundManager.PlayConfirm();
+            try
+            {
+                if (ApiClient.IsLoggedIn)
+                {
+                    SetSaveMessage("Đang tạo phiên lưu...", 54f);
+                    await CampaignProgress.RefreshCatalog();
+                    CampaignProgress.UseSlot(await CampaignProgress.CreateSlot(name));
+                }
+                else
+                {
+                    CampaignProgress.ClearSlot();
+                    ShowToast("Chưa đăng nhập: tiến độ chỉ lưu trên máy này.");
+                }
+                if (!this) return;
+                HideSaveDialog();
+                await CreateRoomAsync();
+            }
+            catch (Exception ex)
+            {
+                UISoundManager.PlayError();
+                string message = ex is ApiException api && api.StatusCode == 409
+                    ? "Đã đủ số phiên lưu tối đa. Hãy xóa bớt ở mục TIẾP TỤC."
+                    : "Không tạo được phiên lưu: " + ex.Message;
+                if (this) SetSaveMessage("<color=#FF8A7A>" + message + "</color>", 54f);
+                Debug.LogWarning("[Lobby3D] Create save failed: " + ex.Message);
+            }
+            finally
+            {
+                m_SaveBusy = false;
+                if (m_SaveConfirmButton != null) m_SaveConfirmButton.interactable = true;
+            }
+        }
+
+        // TIẾP TỤC → chọn phiên lưu → tạo phòng.
+        private void OnContinueGameClicked()
+        {
+            if (m_SaveBusy) return;
+            UISoundManager.PlayClick();
+            if (!ApiClient.IsLoggedIn)
+            {
+                UISoundManager.PlayError();
+                ShowToast("Cần đăng nhập để xem các phiên lưu.");
+                return;
+            }
+            m_SaveDialogTitle.text = "TIẾP TỤC — CHỌN PHIÊN LƯU";
+            OpenSaveDialog(false, 150f);
+            ReloadSaveList();
+        }
+
+        private async void ReloadSaveList()
+        {
+            ClearSaveList();
+            SetSaveMessage("Đang tải phiên lưu...", 60f);
+            CampaignProgress.SaveSlot[] saves;
+            try
+            {
+                await CampaignProgress.RefreshCatalog();
+                saves = await CampaignProgress.ListSlots();
+            }
+            catch (Exception ex)
+            {
+                if (this) SetSaveMessage("<color=#FF8A7A>Không tải được phiên lưu: " + ex.Message + "</color>", 60f);
+                return;
+            }
+            if (!this || m_SaveDialog == null || !m_SaveDialog.activeSelf || m_SaveListRoot == null || !m_SaveListRoot.gameObject.activeSelf) return;
+            ClearSaveList();
+            if (saves.Length == 0)
+            {
+                SetSaveMessage("Chưa có phiên lưu nào. Hãy chọn GAME MỚI.", 60f);
+                ((RectTransform)m_SaveDialog.transform).sizeDelta = new Vector2(SaveDialogWidth, 150f);
+                return;
+            }
+            SetSaveMessage("", 60f);
+            for (int i = 0; i < saves.Length; i++) AddSaveRow(saves[i], i);
+            ((RectTransform)m_SaveDialog.transform).sizeDelta = new Vector2(SaveDialogWidth, 60f + saves.Length * 44f + 82f);
+        }
+
+        private void ClearSaveList()
+        {
+            if (m_SaveListRoot == null) return;
+            foreach (Transform child in m_SaveListRoot) Destroy(child.gameObject);
+        }
+
+        private void AddSaveRow(CampaignProgress.SaveSlot slot, int index)
+        {
+            // Mỗi hàng nằm trong container riêng để tên nút không trùng khi danh sách tải lại trong cùng frame.
+            var row = new GameObject("save-row-" + index, typeof(RectTransform)).transform;
+            row.SetParent(m_SaveListRoot, false);
+            float width = SaveDialogWidth - 40f;
+            PlaceTop((RectTransform)row, 0f, index * 44f, width, 38f);
+
+            CampaignProgress.ResumePoint(slot, out int level, out int checkpoint);
+            string when = DateTime.TryParse(slot.updatedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var updated)
+                ? " · " + updated.ToLocalTime().ToString("dd/MM HH:mm") : "";
+            var select = MenuButtonFactory.CreateAnchored(row, "select", "", new Vector2(width - 92f, 38f), new Vector2(0f, 1f), Vector2.zero);
+            var label = select.GetComponentInChildren<TextMeshProUGUI>();
+            label.alignment = TextAlignmentOptions.Left;
+            label.text = "<b>" + slot.name + "</b>   <size=80%><color=#A6AFBB>" + CampaignProgress.Description(level, checkpoint) + when + "</color></size>";
+            select.onClick.AddListener(() => OnSaveSlotChosen(slot));
+
+            var delete = MenuButtonFactory.CreateAnchored(row, "delete", "XÓA", new Vector2(84f, 38f), new Vector2(1f, 1f), Vector2.zero);
+            delete.onClick.AddListener(() => OnDeleteSaveClicked(slot, delete));
+        }
+
+        private async void OnSaveSlotChosen(CampaignProgress.SaveSlot slot)
+        {
+            if (m_SaveBusy) return;
+            UISoundManager.PlayConfirm();
+            CampaignProgress.UseSlot(slot);
+            HideSaveDialog();
+            await CreateRoomAsync();
+        }
+
+        private async void OnDeleteSaveClicked(CampaignProgress.SaveSlot slot, Button button)
+        {
+            if (m_SaveBusy) return;
+            if (m_PendingDeleteId != slot.id)
+            {
+                // Bấm lần 2 mới xóa, tránh lỡ tay mất tiến độ.
+                m_PendingDeleteId = slot.id;
+                UISoundManager.PlayClick();
+                SetButtonText(button, "CHẮC?");
+                return;
+            }
+            m_SaveBusy = true;
+            try
+            {
+                await CampaignProgress.DeleteSlot(slot.id);
+                UISoundManager.PlayCancel();
+                ShowToast("Đã xóa phiên lưu \"" + slot.name + "\".");
+            }
+            catch (Exception ex)
+            {
+                UISoundManager.PlayError();
+                ShowToast("Xóa phiên lưu thất bại: " + ex.Message);
+            }
+            finally
+            {
+                m_SaveBusy = false;
+                m_PendingDeleteId = null;
+            }
+            if (this && m_SaveDialog != null && m_SaveDialog.activeSelf) ReloadSaveList();
+        }
+
         private async void RefreshLobbyCatalog()
         {
             try { await CampaignProgress.RefreshCatalog(); }
@@ -1110,54 +1473,49 @@ namespace Blocks.Gameplay.Core
             if (this) RefreshCampaignSelection();
         }
 
-        private int SelectedLevel => m_LevelChoice == 0 ? CampaignProgress.LastLevel : m_LevelChoice;
-        private int SelectedCheckpoint => m_LevelChoice == 0 ? CampaignProgress.SavedCheckpoint(SelectedLevel) : 0;
-        private async void ChooseCampaign(int choice)
+        // Chủ phòng chơi theo phiên lưu đã chọn; nếu không có (host migration, offline) thì theo Lobby data.
+        private void ResolveSelection(out int level, out int checkpoint)
         {
-            if (m_StartingGame || (!string.IsNullOrEmpty(m_CurrentLobbyId) && !m_IsHost)) return;
-            int target = choice == 0 ? CampaignProgress.LastLevel : choice;
-            if (!CampaignProgress.Unlocked(target))
-            {
-                UISoundManager.PlayError();
-                if (CampaignProgress.Available(target)) ShowToast(LockedMessage(target));
-                return;
-            }
-            m_LevelChoice = choice;
-            RefreshCampaignSelection();
-            if (string.IsNullOrEmpty(m_CurrentLobbyId)) return;
-            try { await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, new UpdateLobbyOptions { Data = CampaignLobbyData() }); }
-            catch (Exception ex) { ShowToast("Chưa đồng bộ lựa chọn màn. Bấm PLAY để thử lại."); Debug.LogWarning(ex.Message); }
+            var slot = m_IsHost ? CampaignProgress.ActiveSlot : null;
+            if (slot != null) { CampaignProgress.ResumePoint(slot, out level, out checkpoint); return; }
+            level = m_LobbyLevel >= 1 ? m_LobbyLevel : 1;
+            checkpoint = CampaignProgress.Clamp(level, m_LobbyCheckpoint);
         }
-        private Dictionary<string, DataObject> CampaignLobbyData() => new Dictionary<string, DataObject>
+        private int SelectedLevel { get { ResolveSelection(out int level, out _); return level; } }
+        private string SelectedSaveName => (m_IsHost ? CampaignProgress.ActiveSlot?.name : null) ?? m_LobbySaveName ?? "";
+
+        private Dictionary<string, DataObject> CampaignLobbyData()
         {
-            { "campaignScene", new DataObject(DataObject.VisibilityOptions.Member, CampaignProgress.Scene(SelectedLevel)) },
-            { "campaignCheckpoint", new DataObject(DataObject.VisibilityOptions.Member, SelectedCheckpoint.ToString()) }
-        };
+            ResolveSelection(out int level, out int checkpoint);
+            return new Dictionary<string, DataObject>
+            {
+                { "campaignScene", new DataObject(DataObject.VisibilityOptions.Member, CampaignProgress.Scene(level)) },
+                { "campaignCheckpoint", new DataObject(DataObject.VisibilityOptions.Member, checkpoint.ToString()) },
+                { "saveName", new DataObject(DataObject.VisibilityOptions.Member, SelectedSaveName) }
+            };
+        }
+
         private void RefreshCampaignSelection()
         {
-            bool canChoose = !m_StartingGame && (string.IsNullOrEmpty(m_CurrentLobbyId) || m_IsHost);
-            // Levels unlock in order from the host's account progress stored on the backend.
-            if (m_ContinueCampaign != null) m_ContinueCampaign.interactable = canChoose && CampaignProgress.Unlocked(CampaignProgress.LastLevel);
-            if (m_LevelOne != null) m_LevelOne.interactable = canChoose && CampaignProgress.Unlocked(1);
-            if (m_LevelTwo != null) m_LevelTwo.interactable = canChoose && CampaignProgress.Unlocked(2);
-            if (m_LevelThree != null) m_LevelThree.interactable = canChoose && CampaignProgress.Unlocked(3);
-            if (m_LevelSelectionLabel != null && canChoose)
-                m_LevelSelectionLabel.text = !CampaignProgress.Available(SelectedLevel) ? "Màn đã chọn chưa khả dụng."
-                    : !CampaignProgress.Unlocked(SelectedLevel) ? LockedMessage(SelectedLevel)
-                    : (m_LevelChoice == 0 ? "Tiếp tục: " : "Chơi từ đầu: ") + CampaignProgress.Description(SelectedLevel, SelectedCheckpoint);
+            if (m_LevelSelectionLabel == null) return;
+            ResolveSelection(out int level, out int checkpoint);
+            string name = SelectedSaveName;
+            string head = string.IsNullOrEmpty(name) ? "" : "Phiên lưu: <b>" + name + "</b>\n";
+            m_LevelSelectionLabel.text = !CampaignProgress.Available(level) && CampaignProgress.Available(1)
+                ? head + "Màn " + level + " đang tạm tắt."
+                : head + (m_IsHost ? "" : "Chủ phòng chơi: ") + CampaignProgress.Description(level, checkpoint);
         }
-        private static string LockedMessage(int level)
-        {
-            int required = CampaignProgress.RequiredBefore(level);
-            return "Màn " + level + " đang khóa. " + (required > 0 ? "Hãy vượt qua Màn " + required + " trước." : "Chưa tải được tiến trình.");
-        }
+
         private void ReadCampaignSelection(Lobby lobby)
         {
+            if (lobby?.Data != null)
+            {
+                int level = lobby.Data.TryGetValue("campaignScene", out var scene) ? CampaignProgress.Level(scene.Value) : 1;
+                m_LobbyLevel = level == 0 ? 1 : level;
+                m_LobbyCheckpoint = lobby.Data.TryGetValue("campaignCheckpoint", out var cp) && int.TryParse(cp.Value, out var value) ? value : 0;
+                m_LobbySaveName = lobby.Data.TryGetValue("saveName", out var saveName) ? saveName.Value : null;
+            }
             RefreshCampaignSelection();
-            if (m_IsHost || m_LevelSelectionLabel == null) return;
-            int level = lobby.Data.TryGetValue("campaignScene", out var scene) ? CampaignProgress.Level(scene.Value) : 1;
-            int checkpoint = lobby.Data.TryGetValue("campaignCheckpoint", out var cp) && int.TryParse(cp.Value, out var value) ? value : 0;
-            m_LevelSelectionLabel.text = "Chủ phòng chọn: " + CampaignProgress.Description(level == 0 ? 1 : level, checkpoint);
         }
 
         private async void OnPlayClicked()
@@ -1182,11 +1540,9 @@ namespace Blocks.Gameplay.Core
                 AmIDad = (AuthenticationService.Instance.PlayerId == dadId);
 
                 await CampaignProgress.RefreshCatalog();
-                int level = SelectedLevel, checkpoint = SelectedCheckpoint;
+                ResolveSelection(out int level, out int checkpoint);
                 if (!CampaignProgress.Available(level))
-                    throw new InvalidOperationException("Màn đã được tắt. Vui lòng chọn màn khác.");
-                if (!CampaignProgress.Unlocked(level))
-                    throw new InvalidOperationException(LockedMessage(level));
+                    throw new InvalidOperationException("Màn " + level + " đang tạm tắt.");
                 var data = CampaignLobbyData();
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "InGame");
                 var options = new UpdateLobbyOptions { Data = data };
@@ -1707,7 +2063,7 @@ namespace Blocks.Gameplay.Core
             RefreshCampaignSelection();
             if (m_PlayButton != null)
             {
-                m_PlayButton.interactable = canPlay && CampaignProgress.Unlocked(SelectedLevel);
+                m_PlayButton.interactable = canPlay && CampaignProgress.Available(SelectedLevel);
                 if (canPlay)
                 {
                     SetButtonColor(m_PlayButton, new Color(0.90f, 0.66f, 0.16f)); // Vàng hoàng kim
