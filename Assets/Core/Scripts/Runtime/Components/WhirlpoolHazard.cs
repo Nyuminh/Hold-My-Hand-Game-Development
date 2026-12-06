@@ -21,12 +21,13 @@ namespace Blocks.Gameplay.Core
             if (boat == null || !boat.HasSimulationAuthority || !boat.HasCoopCrew) return;
             var delta = Vector3.ProjectOnPlane(boat.transform.position - transform.position, Vector3.up);
             if (delta.magnitude >= radius || delta.sqrMagnitude < 0.01f) return;
-            float strength = Mathf.Lerp(8f, 4f, delta.magnitude / radius);
+            float pull = LevelTuning.Get("whirlpoolPullMultiplier", 1f);
+            float strength = Mathf.Lerp(8f, 4f, delta.magnitude / radius) * pull;
             var radial = delta.normalized;
             var tangent = Vector3.Cross(Vector3.up, radial) * rotationSign;
             bool escape = CanEscape;
             boat.LimitWhirlpoolPropulsion(escape);
-            boat.AddExternalDriftForce(escape ? EscapeDirection(boat.transform.position) * 5f : -radial * strength + tangent * 3f, Time.fixedDeltaTime);
+            boat.AddExternalDriftForce(escape ? EscapeDirection(boat.transform.position) * 5f : -radial * strength + tangent * (3f * pull), Time.fixedDeltaTime);
         }
         private void Update()
         {

@@ -12,6 +12,9 @@ namespace Blocks.Gameplay.Core
         public MarshBeaconTrigger west, east;
         public float cycleSeconds = 8f;
         public float openingSeconds = 2.5f;
+        // Moderator level params (LevelTuning) override the Inspector values when present.
+        public float CycleSeconds => LevelTuning.Get("millCycleSeconds", cycleSeconds);
+        public float OpeningSeconds => Mathf.Min(LevelTuning.Get("millOpeningSeconds", openingSeconds), CycleSeconds - 0.5f);
         private readonly NetworkVariable<double> epoch = new NetworkVariable<double>();
         private readonly NetworkVariable<bool> passed = new NetworkVariable<bool>();
         private readonly NetworkVariable<bool> bypass = new();
@@ -21,14 +24,14 @@ namespace Blocks.Gameplay.Core
         public bool Passed => passed.Value;
         public void RestoreCheckpoint(bool value) { if (IsServer) { passed.Value = value; sampled = false; epoch.Value = NetworkManager.ServerTime.Time; } }
         public bool BeaconsLit => west != null && east != null && west.Lit && east.Lit;
-        public double CycleTime => IsSpawned ? (NetworkManager.ServerTime.Time - epoch.Value) % cycleSeconds : Time.time % cycleSeconds;
-        public bool IsOpenWindow => BeaconsLit && CycleTime >= cycleSeconds - openingSeconds;
+        public double CycleTime => IsSpawned ? (NetworkManager.ServerTime.Time - epoch.Value) % CycleSeconds : Time.time % CycleSeconds;
+        public bool IsOpenWindow => BeaconsLit && CycleTime >= CycleSeconds - OpeningSeconds;
         public override void OnNetworkSpawn() { if (IsServer) { epoch.Value = NetworkManager.ServerTime.Time; bypass.Value = CampaignProgress.SkipQuest(2, "mill"); } boomClosed = safetyBoom.position; }
         private void FixedUpdate()
         {
             if (!IsSpawned) return;
-            float turning = Mathf.Clamp01((float)CycleTime / (cycleSeconds - openingSeconds));
-            // Four paddles turn for 5.5 s, then dwell diagonally clear of the hull for 2.5 s.
+            float turning = Mathf.Clamp01((float)CycleTime / (CycleSeconds - OpeningSeconds));
+            // Four paddles turn for (cycle − opening) s, then dwell diagonally clear of the hull for the opening.
             // Server time gives late joiners and both peers the same angular phase.
             wheel.localRotation = Quaternion.Euler(bypass.Value ? 45f : 45f + 360f * turning, 0, 0);
             // Solving the light puzzle permanently raises the safety barrier; the
@@ -50,12 +53,14 @@ namespace Blocks.Gameplay.Core
                 Mathf.Abs(to.x - transform.position.x) > 6) return false;
             passed.Value = true; return true;
         }
+        private static string Seconds(float value) =>
+            value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture).Replace('.', ',');
         private void OnGUI()
         {
             if (bypass.Value || boat == null || Mathf.Abs(boat.transform.position.z - transform.position.z) > 18) return;
             string msg = !BeaconsLit ? "Thắp sáng cả hai hải đăng để mở đường qua cối xay." :
                 IsOpenWindow ? "CỬA MỞ! Con giữ thẳng mũi thuyền. Ba nhấn Space liên tục để nước rút!" :
-                "Chờ cối xay dừng ở góc chéo. Chu kỳ 8 giây, khoảng trống 2,5 giây.";
+                "Chờ cối xay dừng ở góc chéo. Chu kỳ " + Seconds(CycleSeconds) + " giây, khoảng trống " + Seconds(OpeningSeconds) + " giây.";
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 GameplayHudRouter.SetContinuousQuest(this, 32, "MÀN 2 · CỐI XAY", "Vượt Cối Xay Nước Khổng Lồ", msg);

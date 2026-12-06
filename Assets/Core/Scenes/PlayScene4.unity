@@ -4471,6 +4471,10 @@ MonoBehaviour:
   pendulum: {fileID: 2089741694}
   bob: {fileID: 350046771}
   blade: {fileID: 0}
+  gearRotationSpeed: 120
+  pendulumAmplitude: 48
+  pendulumFrequency: 1.8
+  knockback: 58
 --- !u!1 &350046768
 GameObject:
   m_ObjectHideFlags: 0
@@ -5491,6 +5495,9 @@ MonoBehaviour:
   ShowTopMostFoldoutHeaderGroup: 1
   chainModel: {fileID: 919132149155446097, guid: 0675aa29f7a6e694f9b6e6ff3181939c, type: 3}
   clink: {fileID: 8300000, guid: 84d70c692c780424aafa9f5fd65e1fba, type: 3}
+  rattleLoop: {fileID: 8300000, guid: ac626e6d171f8c84e9afb4460baec93b, type: 3}
+  rattleMaxVolume: 0.55
+  rattleMixerGroup: {fileID: 24300004, guid: fddb343a82968524eb1e9a6f65433d7e, type: 2}
   abyss: {fileID: 1359055794}
 --- !u!82 &474975208
 AudioSource:
@@ -10645,6 +10652,10 @@ MonoBehaviour:
   pendulum: {fileID: 1006758145}
   bob: {fileID: 1044098950}
   blade: {fileID: 994085622}
+  gearRotationSpeed: 120
+  pendulumAmplitude: 48
+  pendulumFrequency: 1.8
+  knockback: 58
 --- !u!1 &878512997
 GameObject:
   m_ObjectHideFlags: 0
@@ -12379,6 +12390,10 @@ MonoBehaviour:
   pendulum: {fileID: 535306229}
   bob: {fileID: 1684320172}
   blade: {fileID: 1503557819}
+  gearRotationSpeed: 120
+  pendulumAmplitude: 48
+  pendulumFrequency: 1.8
+  knockback: 58
 --- !u!1001 &1040329836
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -17915,6 +17930,10 @@ MonoBehaviour:
   pendulum: {fileID: 1225352372}
   bob: {fileID: 1929913410}
   blade: {fileID: 508958206}
+  gearRotationSpeed: 120
+  pendulumAmplitude: 48
+  pendulumFrequency: 1.8
+  knockback: 58
 --- !u!1 &1380452797
 GameObject:
   m_ObjectHideFlags: 0
@@ -18736,6 +18755,54 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 5456613539760795476, guid: d57c5f8633e35ec47a66d1785ae79af3, type: 3}
   m_PrefabInstance: {fileID: 1495174422}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1501314106
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1501314108}
+  - component: {fileID: 1501314107}
+  m_Layer: 0
+  m_Name: SceneMusic
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1501314107
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1501314106}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ae57008f11156de49bed3474f255c491, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.SceneMusic
+  cue: {fileID: 0}
+  musicMixerGroup: {fileID: 243000013149805908, guid: fddb343a82968524eb1e9a6f65433d7e, type: 2}
+  startIntensity: 0
+  stopOnSceneExit: 1
+--- !u!4 &1501314108
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1501314106}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1501959435
 GameObject:
   m_ObjectHideFlags: 0
@@ -19155,6 +19222,7 @@ MonoBehaviour:
   launch: {fileID: 1504754497}
   landing: {fileID: 1440382303}
   pulley: {fileID: 1656759860}
+  lowerDuration: 1.2
 --- !u!1 &1509288126
 GameObject:
   m_ObjectHideFlags: 0
@@ -23037,22 +23105,6 @@ MonoBehaviour:
   - {fileID: 570447696}
   - {fileID: 1580979512}
   objective: {fileID: 1525995107}
---- !u!114 &2090000001
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1694315147}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 6a4ac5ed936facb4fbc236ab7b55550e, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.LevelThreeEndingDirector
-  tether: {fileID: 474975207}
-  altar: {fileID: 498910802}
-  campaign: {fileID: 1694315150}
-  portalLight: {fileID: 1318559121}
 --- !u!1 &1695981519
 GameObject:
   m_ObjectHideFlags: 0
@@ -24006,6 +24058,10 @@ MonoBehaviour:
   pendulum: {fileID: 742374888}
   bob: {fileID: 1830827316}
   blade: {fileID: 1308855466}
+  gearRotationSpeed: 120
+  pendulumAmplitude: 48
+  pendulumFrequency: 1.8
+  knockback: 58
 --- !u!1 &1752900966
 GameObject:
   m_ObjectHideFlags: 0
@@ -27677,6 +27733,23 @@ Transform:
   - {fileID: 350046769}
   m_Father: {fileID: 332395978}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &2090000001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1694315147}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6a4ac5ed936facb4fbc236ab7b55550e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.LevelThreeEndingDirector
+  ShowTopMostFoldoutHeaderGroup: 1
+  tether: {fileID: 474975207}
+  altar: {fileID: 498910802}
+  campaign: {fileID: 1694315150}
+  portalLight: {fileID: 1318559121}
 --- !u!1 &2090287179
 GameObject:
   m_ObjectHideFlags: 0
@@ -28683,3 +28756,4 @@ SceneRoots:
   - {fileID: 1863294494}
   - {fileID: 1631068624}
   - {fileID: 1699490396}
+  - {fileID: 1501314108}

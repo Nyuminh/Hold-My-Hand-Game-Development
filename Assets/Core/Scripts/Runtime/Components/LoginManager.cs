@@ -19,6 +19,8 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private TextMeshProUGUI welcomeLabel;
         [SerializeField] private TextMeshProUGUI statusLabel;
         [SerializeField] private TextMeshProUGUI versionLabel;
+        [Tooltip("Nút thoát game. Để trống thì tự tạo ở góc trên phải canvas.")]
+        [SerializeField] private Button quitButton;
         [Header("Scene")]
         [SerializeField] private string lobbySceneName = "Lobby";
 
@@ -34,6 +36,8 @@ namespace Blocks.Gameplay.Core
             loginButton.onClick.AddListener(OnLoginClicked);
             if (playButton != null) playButton.onClick.AddListener(OnPlayClicked);
             if (logoutButton != null) logoutButton.onClick.AddListener(OnLogoutClicked);
+            EnsureQuitButton();
+            if (quitButton != null) quitButton.onClick.AddListener(OnQuitClicked);
             ApiClient.OnSessionExpired += OnSessionExpired;
             if (ApiClient.LoadSession())
             {
@@ -49,7 +53,27 @@ namespace Blocks.Gameplay.Core
             if (loginButton != null) loginButton.onClick.RemoveListener(OnLoginClicked);
             if (playButton != null) playButton.onClick.RemoveListener(OnPlayClicked);
             if (logoutButton != null) logoutButton.onClick.RemoveListener(OnLogoutClicked);
+            if (quitButton != null) quitButton.onClick.RemoveListener(OnQuitClicked);
             ApiClient.OnSessionExpired -= OnSessionExpired;
+        }
+
+        private void EnsureQuitButton()
+        {
+            if (quitButton != null) return;
+            var canvas = loginButton.GetComponentInParent<Canvas>(true);
+            if (canvas == null) return;
+            quitButton = MenuButtonFactory.CreateAnchored(canvas.rootCanvas.transform, "quit-game-button", "THOÁT GAME",
+                new Vector2(165f, 42f), new Vector2(1f, 1f), new Vector2(-20f, -20f));
+        }
+
+        private void OnQuitClicked()
+        {
+            UISoundManager.PlayCancel();
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
         }
 
         private void OnSessionExpired()

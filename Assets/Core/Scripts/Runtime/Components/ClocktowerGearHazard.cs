@@ -7,6 +7,8 @@ namespace Blocks.Gameplay.Core
     {
         public Transform gear, pendulum;
         public Collider bob, blade;
+        // Inspector fallbacks; moderator level params (LevelTuning) override them when present.
+        public float gearRotationSpeed = 120f, pendulumAmplitude = 48f, pendulumFrequency = 1.8f, knockback = 58f;
         Collider[] contacts;
         float immuneUntil;
         void Awake()
@@ -17,8 +19,12 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned) return;
             float t = (float)(NetworkManager.ServerTime.Time % 3600);
-            if (gear) gear.localRotation = Quaternion.Euler(0, 120 * t, 0);
-            if (pendulum) pendulum.localRotation = Quaternion.Euler(0, 0, 48 * Mathf.Sin(t * 1.8f));
+            // Angle from shared server time keeps both peers in phase; wrap keeps float precision.
+            float spin = LevelTuning.Get("gearRotationSpeed", gearRotationSpeed);
+            float swing = LevelTuning.Get("pendulumAmplitude", pendulumAmplitude);
+            float rate = LevelTuning.Get("pendulumFrequency", pendulumFrequency);
+            if (gear) gear.localRotation = Quaternion.Euler(0, spin * t % 360f, 0);
+            if (pendulum) pendulum.localRotation = Quaternion.Euler(0, 0, swing * Mathf.Sin(t * rate));
             var actor = LevelTwoActors.Local;
             if (!actor || Time.time < immuneUntil) return;
             if (!actor.TryGetComponent<CharacterController>(out var capsule) || !capsule.enabled) return;
@@ -32,7 +38,7 @@ namespace Blocks.Gameplay.Core
                 float centreX = pivot ? pivot.position.x : part.bounds.center.x;
                 float side = actor.transform.position.x >= centreX ? 1 : -1;
                 actor.CoreMovement.SetVerticalVelocity(8f);
-                actor.CoreMovement.ApplyExternalForce(Vector3.right * (side * 58f), ForceMode.Impulse);
+                actor.CoreMovement.ApplyExternalForce(Vector3.right * (side * LevelTuning.Get("hazardKnockback", knockback)), ForceMode.Impulse);
                 break;
             }
         }

@@ -272,6 +272,9 @@ namespace Blocks.Gameplay.Core
 
         private static async Task<T> ExecuteWithTokenRetryAsync<T>(Func<Task<T>> action, string endpoint, bool authenticated)
         {
+            if (authenticated && !endpoint.StartsWith("/auth/"))
+                await EnsureFreshTokenAsync();
+
             string tokenUsed = _accessToken;
             try
             {
@@ -310,6 +313,60 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        /// <summary>
+        /// Refresh trước khi gửi request nếu access token (vd. load từ PlayerPrefs của lần chơi trước)
+        /// đã hết hạn hoặc sắp hết hạn, để tránh request đầu tiên bị 401.
+        /// </summary>
+        private static async Task EnsureFreshTokenAsync()
+        {
+            if (string.IsNullOrEmpty(_accessToken) || string.IsNullOrEmpty(_refreshToken)) return;
+            if (!TryGetTokenExpiry(_accessToken, out var expUnix)) return;
+
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (expUnix - now > 30) return;
+
+            try
+            {
+                await RefreshOnceAsync();
+            }
+            catch (Exception ex)
+            {
+                // Để luồng 401 bình thường xử lý (retry / hết phiên).
+                Debug.LogWarning($"[ApiClient] Làm mới token trước khi gọi API thất bại: {ex.Message}");
+            }
+        }
+
+        private static bool TryGetTokenExpiry(string jwt, out long expUnix)
+        {
+            expUnix = 0;
+            try
+            {
+                var parts = jwt.Split('.');
+                if (parts.Length < 2) return false;
+                string payload = parts[1].Replace('-', '+').Replace('_', '/');
+                switch (payload.Length % 4)
+                {
+                    case 2: payload += "=="; break;
+                    case 3: payload += "="; break;
+                }
+                var json = Encoding.UTF8.GetString(Convert.FromBase64String(payload));
+                var data = JsonUtility.FromJson<JwtPayloadData>(json);
+                if (data == null || data.exp <= 0) return false;
+                expUnix = data.exp;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        [Serializable]
+        private class JwtPayloadData
+        {
+            public long exp;
+        }
+
         private static Task RefreshOnceAsync()
         {
             if (s_RefreshTask == null || s_RefreshTask.IsCompleted)
@@ -340,7 +397,12 @@ namespace Blocks.Gameplay.Core
                     if (!string.IsNullOrEmpty(responseBody))
                         errorMsg += $"\nResponse: {responseBody}";
 
-                    Debug.LogError($"[ApiClient] {errorMsg}");
+                    // 401 is handled by ExecuteWithTokenRetryAsync (refresh + retry). Logging it as an error
+                    // would trigger the Console's "Error Pause" and freeze Play mode for a recoverable case.
+                    if (request.responseCode == 401)
+                        Debug.LogWarning($"[ApiClient] {errorMsg}");
+                    else
+                        Debug.LogError($"[ApiClient] {errorMsg}");
                     tcs.SetException(new ApiException(request.responseCode, request.error, responseBody));
                 }
             };

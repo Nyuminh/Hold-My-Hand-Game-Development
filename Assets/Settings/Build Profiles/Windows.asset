@@ -43,6 +43,9 @@ MonoBehaviour:
   - m_enabled: 1
     m_path: Assets/Core/Scenes/PlayScene4.unity
     m_guid: c82b5034da313134d8f370303320f633
+  - m_enabled: 1
+    m_path: Assets/Core/Scenes/Ending.unity
+    m_guid: 3652da2a29b51fd458b24d36e57dad87
   m_HasScriptingDefines: 0
   m_ScriptingDefines: []
   m_PlayerSettingsYaml:

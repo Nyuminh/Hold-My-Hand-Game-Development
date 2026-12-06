@@ -19,6 +19,11 @@ namespace Blocks.Gameplay.Core
     {
         private const string ConnectionType = "dtls";
         private const float RetryDelay = 5f;
+        // Relay drops a player after 10 s without traffic; UTP pings every 3 s but only while the driver is
+        // updated. If Update stalled longer than this (Editor importing scripts, window in background,
+        // breakpoint, pause...), the allocation is about to be / already is dead.
+        private const float StallThreshold = 6f;
+        private float m_LastTickRealtime;
 
         private NetworkDriver m_Driver;
         private readonly List<NetworkConnection> m_Peers = new List<NetworkConnection>();
@@ -104,6 +109,20 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
+            // Recreate the channel BEFORE updating the driver: updating it would process Relay's
+            // "player timed out due to inactivity" message, which Unity Transport logs as an Error from a
+            // Burst job (cannot be filtered) and triggers the Console's Error Pause.
+            float now = Time.realtimeSinceStartup;
+            float gap = m_LastTickRealtime > 0f ? now - m_LastTickRealtime : 0f;
+            m_LastTickRealtime = now;
+            if (gap > StallThreshold)
+            {
+                Debug.LogWarning($"[VoiceRelay] Voice không được cập nhật {gap:0.0}s (Relay sẽ timeout). Đang kết nối lại voice...");
+                DisposeDriver();
+                m_NextAttempt = 0f;
+                return;
+            }
+
             m_Driver.ScheduleUpdate().Complete();
             if (m_Driver.GetRelayConnectionStatus() == RelayConnectionStatus.AllocationInvalid)
             {
@@ -159,9 +178,7 @@ namespace Blocks.Gameplay.Core
                 string code = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId);
                 if (generation != m_Generation) return;
                 var data = allocation.ToRelayServerData(ConnectionType);
-                var settings = new NetworkSettings(Allocator.Temp);
-                settings.WithRelayParameters(ref data);
-                m_Driver = NetworkDriver.Create(settings);
+                m_Driver = CreateRelayDriver(ref data);
                 if (m_Driver.Bind(NetworkEndpoint.AnyIpv4) != 0 || m_Driver.Listen() != 0)
                     throw new InvalidOperationException("Không bind/listen được Relay voice.");
                 HostJoinCode = code;
@@ -183,9 +200,7 @@ namespace Blocks.Gameplay.Core
                 var join = await RelayService.Instance.JoinAllocationAsync(code);
                 if (generation != m_Generation || code != m_TargetCode) return;
                 var data = join.ToRelayServerData(ConnectionType);
-                var settings = new NetworkSettings(Allocator.Temp);
-                settings.WithRelayParameters(ref data);
-                m_Driver = NetworkDriver.Create(settings);
+                m_Driver = CreateRelayDriver(ref data);
                 if (m_Driver.Bind(NetworkEndpoint.AnyIpv4) != 0)
                     throw new InvalidOperationException("Không bind được Relay voice.");
                 m_Peers.Add(m_Driver.Connect(data.Endpoint));
@@ -199,6 +214,25 @@ namespace Blocks.Gameplay.Core
             finally { if (generation == m_Generation) m_Busy = false; }
         }
 
+        /// <summary>
+        /// Code này chạy sau <c>await</c> (ngoài phạm vi frame), nên không được dùng Allocator.Temp:
+        /// bộ nhớ Temp cấp phát ở đây không được giải phóng và Unity báo "ALLOC_TEMP_TLS has unfreed allocations".
+        /// Dùng Persistent và tự Dispose sau khi driver đã copy cấu hình.
+        /// </summary>
+        private static NetworkDriver CreateRelayDriver(ref RelayServerData data)
+        {
+            var settings = new NetworkSettings(Allocator.Persistent);
+            try
+            {
+                settings.WithRelayParameters(ref data);
+                return NetworkDriver.Create(settings);
+            }
+            finally
+            {
+                settings.Dispose();
+            }
+        }
+
         private void Fail()
         {
             DisposeDriver();
@@ -209,6 +243,7 @@ namespace Blocks.Gameplay.Core
         {
             m_Peers.Clear();
             m_JoinedCode = null;
+            m_LastTickRealtime = 0f;
             if (m_Driver.IsCreated) m_Driver.Dispose();
             m_Driver = default;
         }

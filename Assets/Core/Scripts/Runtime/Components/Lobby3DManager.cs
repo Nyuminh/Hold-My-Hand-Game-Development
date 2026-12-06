@@ -39,10 +39,21 @@ namespace Blocks.Gameplay.Core
         private TextMeshProUGUI m_DadNameplate;
         private TextMeshProUGUI m_ChildNameplate;
         private readonly Dictionary<string, string> m_LobbyDisplayNames = new Dictionary<string, string>();
+        // Skin đang trang bị của từng người chơi trong lobby (đồng bộ qua Lobby player data).
+        private readonly Dictionary<string, string> m_LobbyDadSkins = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> m_LobbyChildSkins = new Dictionary<string, string>();
+        private string m_LobbyDadUserId;
+        private string m_LobbyChildUserId;
+        // Skin đã áp lên preview gần nhất; null = bắt buộc áp lại ở lần cập nhật kế tiếp.
+        private string m_AppliedDadSkin;
+        private string m_AppliedChildSkin;
 
         [Header("Scene")]
         [Tooltip("Tên scene game sẽ load khi bấm PLAY")]
         [SerializeField] private string gameSceneName = "[BB] Core MultiplayerSession";
+
+        [Tooltip("Scene trang chủ (màn hình đăng nhập) khi bấm nút TRANG CHỦ")]
+        [SerializeField] private string homeSceneName = "LoginScene";
 
         [Header("Polling")]
         [Tooltip("Khoảng cách giữa các lần poll lobby state (giây)")]
@@ -141,6 +152,8 @@ namespace Blocks.Gameplay.Core
         private TextMeshProUGUI m_LevelSelectionLabel;
         private CancellationTokenSource m_PollCts;
         private StoreUIController m_StoreUIController;
+        private Button m_BackToHomeButton;
+        private bool m_GoingHome;
 
         public static Lobby3DManager Instance { get; private set; }
         public GameObject Player1Preview => player1Preview;
@@ -178,18 +191,8 @@ namespace Blocks.Gameplay.Core
 
             try
             {
-                if (UnityServices.State == ServicesInitializationState.Uninitialized)
-                {
-                    var initOptions = new InitializationOptions();
-#if !UNITY_EDITOR
-                    initOptions.SetProfile($"Player_{System.Diagnostics.Process.GetCurrentProcess().Id}");
-#endif
-                    await UnityServices.InitializeAsync(initOptions);
-                }
-                
-                if (!AuthenticationService.Instance.IsSignedIn)
-                    await AuthenticationService.Instance.SignInAnonymouslyAsync();
-                
+                await EnsureUnityServicesReadyAsync();
+
                 Debug.Log($"[Lobby3D] Signed in to Unity Services: {AuthenticationService.Instance.PlayerId}");
 
                 // Tự động khôi phục phòng chờ nếu vừa từ trận đấu trở về sảnh
@@ -205,6 +208,60 @@ namespace Blocks.Gameplay.Core
             {
                 Debug.LogError($"[Lobby3D] Unity Services Error: {ex.Message}");
                 ShowToast("Lỗi kết nối máy chủ Unity!");
+            }
+        }
+
+        private Task m_UgsReadyTask;
+
+        /// <summary>
+        /// Khởi tạo Unity Services + đăng nhập ẩn danh (dùng chung 1 task). Các nút Tạo/Vào phòng phải chờ
+        /// task này: nếu bấm trước khi sign-in xong, Lobby Service nhận request không có token và trả 401.
+        /// </summary>
+        private Task EnsureUnityServicesReadyAsync()
+        {
+            if (m_UgsReadyTask == null || m_UgsReadyTask.IsFaulted || m_UgsReadyTask.IsCanceled
+                || (m_UgsReadyTask.IsCompleted && !AuthenticationService.Instance.IsSignedIn))
+                m_UgsReadyTask = InitializeUnityServicesAsync();
+            return m_UgsReadyTask;
+        }
+
+        private static async Task InitializeUnityServicesAsync()
+        {
+            if (UnityServices.State == ServicesInitializationState.Uninitialized)
+            {
+                var initOptions = new InitializationOptions();
+#if !UNITY_EDITOR
+                initOptions.SetProfile($"Player_{System.Diagnostics.Process.GetCurrentProcess().Id}");
+#endif
+                await UnityServices.InitializeAsync(initOptions);
+            }
+            else if (UnityServices.State == ServicesInitializationState.Initializing)
+            {
+                while (UnityServices.State == ServicesInitializationState.Initializing) await Task.Yield();
+            }
+
+            if (!AuthenticationService.Instance.IsSignedIn)
+                await AuthenticationService.Instance.SignInAnonymouslyAsync();
+        }
+
+        /// <summary>
+        /// Chạy một lệnh Lobby Service; nếu bị 401 (token Unity Services hết hạn/chưa có) thì đăng nhập lại và thử lại 1 lần.
+        /// </summary>
+        private async Task<T> RunLobbyCallAsync<T>(Func<Task<T>> call)
+        {
+            await EnsureUnityServicesReadyAsync();
+            try
+            {
+                return await call();
+            }
+            catch (LobbyServiceException ex) when (ex.Reason == LobbyExceptionReason.Unauthorized || ex.ErrorCode == 401)
+            {
+                Debug.LogWarning($"[Lobby3D] Lobby Service trả 401, đăng nhập lại Unity Services và thử lại: {ex.Message}");
+                if (AuthenticationService.Instance.IsSignedIn)
+                    AuthenticationService.Instance.SignOut();
+                m_UgsReadyTask = null;
+                await EnsureUnityServicesReadyAsync();
+                return await call();
             }
         }
 
@@ -448,7 +505,43 @@ namespace Blocks.Gameplay.Core
                 m_StoreUIController = lobbyCanvas.gameObject.AddComponent<StoreUIController>();
             }
 
+            // Góc trên phải, bên trái ô Coins (-410) và nút CỬA HÀNG (-235) của StoreUIController.
+            m_BackToHomeButton = MenuButtonFactory.CreateAnchored(lobbyCanvas.transform, "back-to-home-button", "← TRANG CHỦ",
+                new Vector2(165f, 42f), new Vector2(1f, 1f), new Vector2(-585f, -20f));
+            m_BackToHomeButton.onClick.RemoveListener(OnBackToHomeClicked);
+            m_BackToHomeButton.onClick.AddListener(OnBackToHomeClicked);
+
             ShowMainButtons();
+        }
+
+        /// <summary>Rời phòng (nếu đang ở trong phòng) rồi quay về màn hình trang chủ / đăng nhập.</summary>
+        private async void OnBackToHomeClicked()
+        {
+            if (m_GoingHome || m_StartingGame) return;
+            m_GoingHome = true;
+            if (m_BackToHomeButton != null) m_BackToHomeButton.interactable = false;
+            UISoundManager.PlayCancel();
+            StopPolling();
+
+            if (!string.IsNullOrEmpty(m_CurrentLobbyId))
+            {
+                try
+                {
+                    await LobbyService.Instance.RemovePlayerAsync(m_CurrentLobbyId, AuthenticationService.Instance.PlayerId);
+                }
+                catch (Exception ex)
+                {
+                    // Không chặn việc về trang chủ: phòng Unity sẽ tự dọn khi người chơi mất heartbeat.
+                    Debug.LogWarning($"[Lobby3D] Leave before going home failed: {ex.Message}");
+                }
+            }
+
+            LobbySessionContext.Clear();
+            VoiceChatManager.Instance?.LeaveLobby();
+            m_CurrentLobbyId = null;
+            m_CurrentLobbyCode = null;
+
+            SceneManager.LoadScene(homeSceneName);
         }
 
         private void SetupPreview()
@@ -487,15 +580,73 @@ namespace Blocks.Gameplay.Core
             previewSkin.ApplySkin(skinId);
         }
 
+        private static string LocalEquippedSkin(string role) => ApiClient.IsLoggedIn
+            ? PlayerPrefs.GetString($"HMH.Store.{ApiClient.UserId}.{role}", string.Empty)
+            : PlayerPrefs.GetString($"HMH.Store.Local{role}", string.Empty);
+
+        private static string LocalLobbyPlayerId =>
+            UnityServices.State == ServicesInitializationState.Initialized && AuthenticationService.Instance.IsSignedIn
+                ? AuthenticationService.Instance.PlayerId : null;
+
         public void RefreshEquippedSkinsInLobby()
         {
-            if (ApiClient.IsLoggedIn)
+            // Bỏ cache để preview được áp lại (ví dụ sau khi thử đồ trong cửa hàng).
+            m_AppliedDadSkin = m_AppliedChildSkin = null;
+
+            if (string.IsNullOrEmpty(m_CurrentLobbyId))
             {
-                string dadSkin = PlayerPrefs.GetString($"HMH.Store.{ApiClient.UserId}.Dad", string.Empty);
-                string childSkin = PlayerPrefs.GetString($"HMH.Store.{ApiClient.UserId}.Child", string.Empty);
-                UpdatePreviewSkin("Dad", dadSkin);
-                UpdatePreviewSkin("Child", childSkin);
+                // Chưa vào phòng: cả 2 preview đều là nhân vật của mình.
+                ApplyPreviewSkins(LocalEquippedSkin("Dad"), LocalEquippedSkin("Child"));
+                return;
             }
+
+            string self = LocalLobbyPlayerId;
+            if (!string.IsNullOrEmpty(self))
+            {
+                m_LobbyDadSkins[self] = LocalEquippedSkin("Dad");
+                m_LobbyChildSkins[self] = LocalEquippedSkin("Child");
+            }
+            ApplyLobbySkins();
+            _ = PublishLocalSkinsAsync();
+        }
+
+        private async Task PublishLocalSkinsAsync()
+        {
+            string lobbyId = m_CurrentLobbyId, self = LocalLobbyPlayerId;
+            if (string.IsNullOrEmpty(lobbyId) || string.IsNullOrEmpty(self)) return;
+            try
+            {
+                await LobbyService.Instance.UpdatePlayerAsync(lobbyId, self, new UpdatePlayerOptions { Data = LocalSkinData() });
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Lobby3D] Could not publish equipped skins: {ex.Message}");
+            }
+        }
+
+        private static Dictionary<string, PlayerDataObject> LocalSkinData() => new Dictionary<string, PlayerDataObject>
+        {
+            { "dadSkin", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Member, LocalEquippedSkin("Dad")) },
+            { "childSkin", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Member, LocalEquippedSkin("Child")) }
+        };
+
+        private string LobbySkinOf(Dictionary<string, string> skins, string playerId, string role)
+        {
+            if (!string.IsNullOrEmpty(playerId) && playerId == LocalLobbyPlayerId) return LocalEquippedSkin(role);
+            return !string.IsNullOrEmpty(playerId) && skins.TryGetValue(playerId, out var skin) ? skin : string.Empty;
+        }
+
+        private void ApplyLobbySkins() => ApplyPreviewSkins(
+            LobbySkinOf(m_LobbyDadSkins, m_LobbyDadUserId, "Dad"),
+            LobbySkinOf(m_LobbyChildSkins, m_LobbyChildUserId, "Child"));
+
+        private void ApplyPreviewSkins(string dadSkin, string childSkin)
+        {
+            dadSkin ??= string.Empty;
+            childSkin ??= string.Empty;
+            // Chỉ áp khi có thay đổi để vòng poll không ghi đè lúc đang thử đồ trong cửa hàng.
+            if (dadSkin != m_AppliedDadSkin) { UpdatePreviewSkin("Dad", dadSkin); m_AppliedDadSkin = dadSkin; }
+            if (childSkin != m_AppliedChildSkin) { UpdatePreviewSkin("Child", childSkin); m_AppliedChildSkin = childSkin; }
         }
 
         private void EnsurePreviewAnimator(GameObject preview)
@@ -532,13 +683,12 @@ namespace Blocks.Gameplay.Core
         private static string LocalDisplayName => !string.IsNullOrWhiteSpace(ApiClient.DisplayName)
             ? ApiClient.DisplayName : (!string.IsNullOrWhiteSpace(ApiClient.Username) ? ApiClient.Username : "Player");
 
-        private static Player LocalLobbyPlayer() => new Player
+        private static Player LocalLobbyPlayer()
         {
-            Data = new Dictionary<string, PlayerDataObject>
-            {
-                { "displayName", new PlayerDataObject(PlayerDataObject.VisibilityOptions.Member, LocalDisplayName) }
-            }
-        };
+            var data = LocalSkinData();
+            data["displayName"] = new PlayerDataObject(PlayerDataObject.VisibilityOptions.Member, LocalDisplayName);
+            return new Player { Data = data };
+        }
 
         private void EnsurePreviewNameplates()
         {
@@ -743,6 +893,7 @@ namespace Blocks.Gameplay.Core
 
             try
             {
+                await EnsureUnityServicesReadyAsync();
                 var options = new CreateLobbyOptions {
                     IsPrivate = false,
                     Player = LocalLobbyPlayer(),
@@ -752,7 +903,7 @@ namespace Blocks.Gameplay.Core
                         { "status", new DataObject(DataObject.VisibilityOptions.Public, "Waiting") }
                     }
                 };
-                var lobby = await LobbyService.Instance.CreateLobbyAsync("HoldMyHand", 2, options);
+                var lobby = await RunLobbyCallAsync(() => LobbyService.Instance.CreateLobbyAsync("HoldMyHand", 2, options));
                 
                 m_CurrentLobbyId = lobby.Id;
                 m_CurrentLobbyCode = lobby.LobbyCode;
@@ -814,7 +965,8 @@ namespace Blocks.Gameplay.Core
                     try { await LobbyService.Instance.RemovePlayerAsync(m_CurrentLobbyId, AuthenticationService.Instance.PlayerId); } catch { }
                 }
 
-                var lobby = await LobbyService.Instance.JoinLobbyByCodeAsync(code, new JoinLobbyByCodeOptions { Player = LocalLobbyPlayer() });
+                await EnsureUnityServicesReadyAsync();
+                var lobby = await RunLobbyCallAsync(() => LobbyService.Instance.JoinLobbyByCodeAsync(code, new JoinLobbyByCodeOptions { Player = LocalLobbyPlayer() }));
                 
                 m_CurrentLobbyId = lobby.Id;
                 m_CurrentLobbyCode = lobby.LobbyCode;
@@ -1440,9 +1592,18 @@ namespace Blocks.Gameplay.Core
         private ApiClient.LobbyResponseData MapToFakeResponse(Lobby lobby)
         {
             m_LobbyDisplayNames.Clear();
+            m_LobbyDadSkins.Clear();
+            m_LobbyChildSkins.Clear();
             foreach (var player in lobby.Players)
-                if (player.Data != null && player.Data.TryGetValue("displayName", out var displayName))
+            {
+                if (player.Data == null) continue;
+                if (player.Data.TryGetValue("displayName", out var displayName))
                     m_LobbyDisplayNames[player.Id] = displayName.Value;
+                if (player.Data.TryGetValue("dadSkin", out var dadSkin))
+                    m_LobbyDadSkins[player.Id] = dadSkin.Value ?? string.Empty;
+                if (player.Data.TryGetValue("childSkin", out var childSkin))
+                    m_LobbyChildSkins[player.Id] = childSkin.Value ?? string.Empty;
+            }
             var p2Id = lobby.Players.Count > 1 ? lobby.Players[1].Id : null;
             
             string dadId = lobby.Data.ContainsKey("dadUserId") ? lobby.Data["dadUserId"].Value : "";
@@ -1476,6 +1637,9 @@ namespace Blocks.Gameplay.Core
             EnsurePreviewNameplates();
             SetPreviewName(m_DadNameplate, ResolveLobbyDisplayName(lobby.dadUserId), "CHA");
             SetPreviewName(m_ChildNameplate, ResolveLobbyDisplayName(lobby.childUserId), "CON");
+            m_LobbyDadUserId = lobby.dadUserId;
+            m_LobbyChildUserId = lobby.childUserId;
+            ApplyLobbySkins();
             // Room code
             if (m_RoomCodeLabel != null)
                 m_RoomCodeLabel.text = lobby.lobbyCode ?? "------";

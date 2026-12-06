@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Linq;
+using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -11,6 +12,8 @@ namespace Blocks.Gameplay.Core
         public int level = 2;
         private readonly NetworkVariable<int> checkpoint = new NetworkVariable<int>();
         private readonly NetworkVariable<int> boatHealth = new NetworkVariable<int>(100);
+        // Moderator level params chosen by the host (see LevelTuning); replicated so both peers agree.
+        private readonly NetworkVariable<FixedString4096Bytes> tuning = new NetworkVariable<FixedString4096Bytes>();
         private CoopWoodenBoat boat;
         private ChaseBossController boss;
         private SluiceGateObstacle sluice;
@@ -32,11 +35,20 @@ namespace Blocks.Gameplay.Core
             climax = FindAnyObjectByType<LevelTwoClimaxManager>();
             gates = FindObjectsByType<RiverSlalomGate>(FindObjectsSortMode.None);
             beacons = FindObjectsByType<MarshBeaconTrigger>(FindObjectsSortMode.None);
+            tuning.OnValueChanged += ApplyTuning;
+            if (IsServer) tuning.Value = new FixedString4096Bytes(CampaignProgress.TuningSnapshot(level));
+            LevelTuning.Apply(tuning.Value.ToString());
             checkpoint.OnValueChanged += SaveCheckpoint;
             if (IsServer) StartCoroutine(StartAtCheckpoint());
             else SaveCheckpoint(0, checkpoint.Value);
         }
-        public override void OnNetworkDespawn() { checkpoint.OnValueChanged -= SaveCheckpoint; }
+        public override void OnNetworkDespawn()
+        {
+            checkpoint.OnValueChanged -= SaveCheckpoint;
+            tuning.OnValueChanged -= ApplyTuning;
+            LevelTuning.Clear();
+        }
+        private static void ApplyTuning(FixedString4096Bytes oldValue, FixedString4096Bytes value) => LevelTuning.Apply(value.ToString());
         private void SaveCheckpoint(int oldValue, int value) => CampaignProgress.Save(level, value);
         private IEnumerator StartAtCheckpoint()
         {

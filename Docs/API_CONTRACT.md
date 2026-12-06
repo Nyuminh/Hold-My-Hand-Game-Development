@@ -121,6 +121,58 @@ public static async Task<CloseLobbyResponse> CloseLobbyAsync(string lobbyCode, C
 - `GET /api/game/campaign` công khai trả `{"chapters":[{"scene":"PlayScene1","quests":["tree","chasm","mud"]}]}` với các màn và quest đang mở. Màn 1, 2, 3 lần lượt dùng PlayScene1, PlayScene2, PlayScene4.
 - Mod hoặc Admin gọi `PUT /api/mod/chapters/{id}` hoặc `PUT /api/mod/quests/{id}` với `{"isActive":false}` để tắt và `true` để bật lại. Dùng danh sách mod để lấy ID, kể cả nội dung đang tắt. Cấu hình màn được kiểm tra trước khi host bắt đầu hoặc chuyển màn. Quest được áp dụng khi vào màn.
 
+## Tham số màn chơi (level params, `TUNE-001`)
+
+Mod và Admin chỉnh được một số tham số gameplay theo **màn** (`chapter.params`) và theo **quest** (`quest.params`). Backend chỉ chấp nhận các key trong whitelist `HoldMyHand.Backend/src/utils/levelParams.js`. Mỗi key có tên tiếng Việt, đơn vị, mặc định, min và max. Database chỉ lưu những giá trị khác mặc định.
+
+| Method và endpoint | Gửi lên | Trả về (200) |
+|---|---|---|
+| GET /api/mod/level-params/schema (Admin, Moderator) | — | `{"chapters":[{"scene":"PlayScene2","chapterId":"<id>","params":[{"key":"boatMaxRowSpeed","label":"Tốc độ chèo thuyền tối đa","unit":"m/s","default":7.5,"min":6.5,"max":12,"description":"..."}]}],"quests":[{"questKey":"mill","questId":"<id>","scene":"PlayScene2","params":[...]}]}` |
+| GET /api/mod/chapters, /api/mod/chapters/{id}, /api/mod/quests, /api/mod/quests/{id} | — | Mỗi chapter và quest có thêm `params`: `[{key,label,unit,description,default,min,max,value,overridden}]`. `value` là giá trị đang áp dụng. `overridden` cho biết có khác mặc định hay không. Màn hoặc quest không có tham số trả `[]`. Quest có thêm `questKey`. |
+| PUT /api/mod/chapters/{id} và PUT /api/mod/quests/{id} (Admin, Moderator) | `{"params":{"bossBaseSpeed":5.5,"bossStartGrace":null}}` hoặc `{"params":[{"key":"bossBaseSpeed","value":5.5}]}` | Chapter hoặc quest sau khi lưu, cùng schema như GET. |
+| GET /api/game/campaign (công khai) | — | Mỗi chapter có thêm `params:[{key,value}]` và `questParams:[{quest,key,value}]`. Đây là giá trị đã ghép mặc định, chỉ tính quest đang bật. `quests` vẫn là mảng chuỗi như trước. |
+
+Quy tắc khi PUT:
+
+- Chỉ đổi các key được gửi lên. Các key khác giữ nguyên.
+- Gửi `null` hoặc gửi đúng giá trị mặc định thì key đó quay về mặc định (override bị xoá).
+- Lỗi 400 khi: key không thuộc màn hoặc quest đó, giá trị không phải số, giá trị ngoài `[min, max]`, hoặc vi phạm ràng buộc chéo:
+  - `bossSlowdownSpeed` ≤ `bossBaseSpeed`.
+  - `millOpeningSeconds` ≤ `millCycleSeconds` − 1.5.
+- Lỗi 409 khi một mod khác vừa đổi `params` của cùng mục đó. Tải lại rồi thử lại.
+- Player gọi PUT nhận 403. Mỗi lần lưu thành công ghi audit log (`mod_action_logs`, action `UPDATE`).
+- `params` có thể gửi chung với `isActive` và các trường khác trong cùng một request.
+
+Áp dụng trong game: host đọc `/game/campaign` trước khi bắt đầu hoặc chuyển màn, rồi đồng bộ bộ tham số cho người chơi còn lại qua Netcode (`LevelTuning`). Thay đổi chỉ có hiệu lực từ lần vào màn tiếp theo, không áp dụng cho trận đang chơi. Nếu không tải được, game dùng giá trị trong Inspector, vốn trùng với mặc định trong bảng dưới.
+
+| Màn | Mức | Key | Tên tiếng Việt | Đơn vị | Mặc định | Khoảng |
+|---|---|---|---|---|---|---|
+| 1 (PlayScene1) | chapter | `bossBaseSpeed` | Tốc độ chạy của boss | m/s | 4.5 | 2 – 9 |
+| 1 (PlayScene1) | chapter | `bossSlowdownSpeed` | Tốc độ boss khi bị chướng ngại cản | m/s | 1.8 | 0.5 – 9 |
+| 1 (PlayScene1) | chapter | `bossDangerRadius` | Bán kính cảnh báo boss đến gần | m | 8 | 4 – 15 |
+| 1 (PlayScene1) | chapter | `bossCatchDistance` | Khoảng cách boss bắt được người chơi | m | 2.2 | 1 – 4 |
+| 1 (PlayScene1) | chapter | `bossStartGrace` | Thời gian chờ trước khi boss xuất phát | giây | 5 | 0 – 15 |
+| 1 (PlayScene1) | chapter | `bossOffRouteDamagePerSecond` | Sát thương mỗi giây khi chạy lệch đường | HP/giây | 30 | 0 – 100 |
+| 1 (PlayScene1) | chapter | `castleBossChargeSpeed` | Tốc độ boss lao tới khi rơi khỏi tường thành | m/s | 16 | 8 – 30 |
+| 1 (PlayScene1) | quest `chasm` | `bridgeLowerDuration` | Thời gian hạ cầu qua vực | giây | 1.2 | 0.5 – 5 |
+| 1 (PlayScene1) | quest `mud` | `childSpeedMultiplier` | Hệ số tốc độ của Con trong bùn | lần | 0.4 | 0.05 – 1 |
+| 2 (PlayScene2) | chapter | `boatMaxRowSpeed` | Tốc độ chèo thuyền tối đa | m/s | 7.5 | 6.5 – 12 |
+| 2 (PlayScene2) | chapter | `boatMinStrokeSpeed` | Tốc độ khởi đầu mỗi nhịp chèo | m/s | 2.2 | 1 – 5 |
+| 2 (PlayScene2) | chapter | `boatSpeedBoostPerSpam` | Tốc độ cộng thêm mỗi lần nhấn Space | m/s | 1.2 | 0.3 – 3 |
+| 2 (PlayScene2) | chapter | `boatWaterDrag` | Lực cản của nước | — | 1.6 | 0.5 – 4 |
+| 2 (PlayScene2) | chapter | `boatTillerTurnSpeed` | Tốc độ bẻ lái của Con | °/giây | 75 | 30 – 150 |
+| 2 (PlayScene2) | chapter | `boatTurnSensitivity` | Độ nhạy quay mũi thuyền | — | 40 | 20 – 80 |
+| 2 (PlayScene2) | chapter | `riverCurrentMultiplier` | Hệ số sức mạnh dòng chảy | lần | 1 | 0 – 3 |
+| 2 (PlayScene2) | chapter | `whirlpoolPullMultiplier` | Hệ số lực hút của xoáy nước | lần | 1 | 0.5 – 2 |
+| 2 (PlayScene2) | quest `mill` | `millCycleSeconds` | Chu kỳ quay của cối xay nước | giây | 8 | 4 – 16 |
+| 2 (PlayScene2) | quest `mill` | `millOpeningSeconds` | Thời gian khoảng hở để thuyền qua cối xay | giây | 2.5 | 1.5 – 14.5 |
+| 3 (PlayScene4) | chapter | `gearRotationSpeed` | Tốc độ xoay của bánh răng | °/giây | 120 | 30 – 300 |
+| 3 (PlayScene4) | chapter | `pendulumAmplitude` | Biên độ lắc của con lắc | ° | 48 | 15 – 75 |
+| 3 (PlayScene4) | chapter | `pendulumFrequency` | Tốc độ lắc của con lắc | rad/giây | 1.8 | 0.5 – 4 |
+| 3 (PlayScene4) | chapter | `hazardKnockback` | Lực hất văng khi trúng bánh răng hoặc con lắc | — | 58 | 20 – 90 |
+| 3 (PlayScene4) | quest `drawbridge` | `drawbridgeLowerDuration` | Thời gian hạ cầu kéo lâu đài | giây | 1.2 | 0.5 – 5 |
+| 3 (PlayScene4) | quest `pillars` | `pillarCollapseDelay` | Thời gian trước khi cọc đá sụp | giây | 1.5 | 0.5 – 4 |
+
 ## Ví Coin và cửa hàng skin
 
 Các endpoint sau yêu cầu Bearer JWT và phiên đăng nhập còn hiệu lực. Account ID được lấy từ phiên. ID skin dùng 1–61 ký tự ASCII thường, chữ số, dấu gạch ngang hoặc gạch dưới và bắt đầu bằng chữ hoặc số. Giá và số dư là số nguyên Coin.
@@ -190,7 +242,20 @@ Chỉ role `Admin` được dùng (Player và Moderator nhận 403). Mọi thay 
 | 403 `Sandbox payments are disabled.` | Môi trường không bật nạp thử | Ẩn nút nạp khi `sandboxEnabled` là `false` |
 | 409 | requestId đã dùng cho gói khác | Lỗi code: tạo requestId mới cho lần mua mới |
 
-> Hiện tại đây là nạp **sandbox**, chưa có cổng thanh toán thật: gọi topup là coin được cộng ngay. Khi tích hợp cổng thanh toán (VNPay, MoMo...), luồng sẽ đổi thành tạo đơn rồi chờ callback, và frontend không gọi `/api/wallet/topup` trực tiếp nữa.
+> `POST /api/wallet/topup` là nạp **sandbox** (cộng coin ngay), chỉ chạy khi `STORE_SANDBOX_ENABLED` khác `false`. Nạp thật dùng luồng SePay bên dưới.
+
+### Nạp coin thật qua chuyển khoản (SePay + VietQR)
+
+Bật khi server có đủ `SEPAY_API_KEY`, `SEPAY_BANK_ACCOUNT`, `SEPAY_BANK_CODE`; khi đó `GET /api/wallet/packages` và `/balance` trả `"paymentEnabled": true`.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| POST /api/wallet/orders (JWT) | `{"packageId":"vnd_50000"}` | 201 `{"orderId","orderCode":"HMHAB23CD45","packageId","amountVnd":50000,"coins":550,"status":"PENDING","expiresAt","transferContent":"HMHAB23CD45","qrUrl":"https://qr.sepay.vn/img?...","bank":{"code","accountNumber","accountName"}}`. Bấm lại cùng gói khi đơn cũ còn hạn trả lại đơn cũ. 503 nếu chưa cấu hình SePay. |
+| GET /api/wallet/orders/{orderCode} (JWT) | — | Như trên, `status` là `PENDING`, `PAID` hoặc `EXPIRED`. Khi `PAID` có thêm `balance` (số dư mới). |
+| GET /api/wallet/orders (JWT) | — | `{"orders":[...]}`, 20 đơn mới nhất. |
+| POST /api/wallet/sepay/webhook | Payload SePay | Chỉ SePay gọi, header `Authorization: Apikey <SEPAY_API_KEY>`. Trả `{"success":true}`. |
+
+Luồng frontend: tạo đơn → hiện ảnh `qrUrl` kèm số tài khoản, số tiền và nội dung `transferContent` → poll `GET /api/wallet/orders/{orderCode}` mỗi 3–5 giây cho tới khi `PAID` (cập nhật số dư) hoặc `EXPIRED` (cho tạo đơn mới). Webhook chỉ cộng coin khi nội dung chứa đúng mã đơn và số tiền ≥ giá đơn; một giao dịch SePay chỉ cộng coin một lần, chuyển khoản trùng cho đơn đã trả được ghi lại trong `payment_orders.payments` để Admin xử lý tay. Giao dịch cộng coin là `TOPUP` có `provider: "SEPAY"`, nên báo cáo doanh thu hiện có tự tính vào.
 
 ### Game Session — kết thúc trận và thời gian hoàn thành màn
 
@@ -234,9 +299,54 @@ Unity client gọi các endpoint sau với `sessionId` lấy từ `join` (hoặc
 - PUT không chặn màn đang khóa, vì người vào phòng vẫn chơi màn chủ phòng chọn. Khóa được áp dụng khi chủ phòng chọn màn trong lobby. Màn khóa không được dùng làm `lastScene`.
 - Unity (`CampaignProgress`) tải tiến trình khi vào lobby, ghi lần lượt theo thứ tự. Nếu lưu chiến thắng thất bại, client sẽ gửi lại ở lần tải sau.
 
+### Thành tựu (achievements)
+
+Thành tựu mở khóa theo **chỉ số (stat)**. Game client báo chỉ số lên, server cộng dồn và mở khóa những thành tựu đã đạt `target`. Thành tựu không có `stat` là loại **thủ công**: chỉ mở khi Moderator cấp.
+
+| Stat | Kiểu | Ý nghĩa |
+|---|---|---|
+| `hand_hold_count` | cộng dồn | Số lần nắm tay |
+| `hand_hold_seconds` | cộng dồn | Tổng số giây nắm tay |
+| `hand_hold_longest_seconds` | lớn nhất | Lần nắm tay liên tục lâu nhất (giây) |
+| `hand_hold_calm_fear` | cộng dồn | Số lần nắm tay khi Con đang sợ (`ChildFearHesitation`) |
+| `level_hold_percent` | lớn nhất | % thời gian nắm tay của màn vừa phá đảo (0–100) |
+| `boost_throw_count` | cộng dồn | Ba tung bổng / Con được tung bổng |
+| `chapter_1_completed` … `chapter_3_completed` | lớn nhất | 1 = đã hoàn thành màn |
+
+Danh mục stat nằm ở `HoldMyHand.Backend/src/utils/achievementStats.js`. Thêm stat mới thì Unity (`AchievementTracker.cs`) cũng phải báo stat đó.
+
+**Người chơi (cần đăng nhập)**
+
+| Method và endpoint | Kết quả |
+|---|---|
+| GET /api/game/me/achievements | `{"total":13,"unlockedCount":2,"achievements":[{"id":"<id>","code":"ACH_HAND_FIRST","name":"Đừng sợ, có Ba đây","description":"Nắm tay nhau lần đầu tiên.","hidden":false,"stat":"hand_hold_count","target":1,"progress":1,"unlocked":true,"unlockedAt":"..."}],"stats":{"hand_hold_count":3,"hand_hold_seconds":95.2}}` |
+| POST /api/game/me/achievements/progress | Body `{"stats":{"hand_hold_count":1,"hand_hold_seconds":12.5}}` → `{"unlocked":[{"id","code","name","description"}],"stats":{...},"ignored":["stat_la"]}`. 400 nếu `stats` không phải object hoặc có giá trị âm / không phải số. |
+
+- Stat cộng dồn: gửi **phần tăng thêm**. Stat lớn nhất: gửi **giá trị hiện tại**. Mỗi lần gửi bị giới hạn trên (vd. tối đa 3600 giây nắm tay mỗi lần).
+- Stat lạ bị bỏ qua và trả trong `ignored`.
+- Thành tựu ẩn (`hidden`) chưa mở khóa: tên là `???`, mô tả bị che, `stat`/`target`/`progress` = `null`.
+- Thành tựu đang tắt (`isActive=false`) không hiện cho người chơi.
+- Moderator tạo thành tựu mới mà người chơi đã đủ chỉ số thì lần GET kế tiếp sẽ tự mở khóa.
+
+**Moderator / Admin**
+
+| Method và endpoint | Kết quả |
+|---|---|
+| GET /api/mod/achievements/stats | `[{"key":"hand_hold_count","mode":"add","label":"Số lần nắm tay"}, ...]` |
+| GET /api/mod/achievements | Mọi thành tựu (kể cả đang tắt) + `unlockedCount` (số người đã mở khóa). |
+| GET /api/mod/achievements/{id} | Chi tiết 1 thành tựu. 404 nếu không có. |
+| POST /api/mod/achievements | Body `{"code":"ACH_HAND_TWO","name":"...","description":"...","stat":"hand_hold_count","target":2,"hidden":false,"orderIndex":20,"isActive":true}` → 201. Bắt buộc `code` (A-Z, 0-9, `_`, 3–64 ký tự, tự viết hoa, không trùng), `name`, `description`. Có `stat` thì bắt buộc `target > 0`. |
+| PUT /api/mod/achievements/{id} | Gửi field nào sửa field đó (vd. `{"isActive":false}` để tắt). `stat: null` → thành tựu thủ công. |
+| DELETE /api/mod/achievements/{id} | 204. Xóa luôn bản ghi mở khóa của người chơi. |
+| GET /api/mod/accounts/{accountId}/achievements | Thành tựu + chỉ số của 1 người chơi (không che thành tựu ẩn): `progress`, `unlocked`, `unlockedAt`, `grantedBy`, `revokedAt`. |
+| POST /api/mod/accounts/{accountId}/achievements/{achievementId} | Cấp thành tựu → trả về như GET ở trên. |
+| DELETE /api/mod/accounts/{accountId}/achievements/{achievementId} | Thu hồi → trả về như GET ở trên. Thành tựu đã thu hồi **không tự mở lại** dù chỉ số vẫn đạt, chỉ mở lại khi Moderator cấp. |
+
+Mọi thao tác của Moderator đều ghi `mod_action_logs` (`targetType` = `achievement` hoặc `player_achievement`). Seed tạo sẵn 13 thành tựu (nắm tay, tung bổng, hoàn thành màn) đúng một lần; Moderator sửa hay xóa thì seed không tạo lại.
+
 ### Sắp xếp danh sách quản trị
 
-Các API GET danh sách của Admin/Moderator sắp theo tên, không theo id (không phân biệt hoa thường, theo thứ tự tiếng Việt): `/api/admin/store/skins` và `/api/admin/coin-packages` theo `name`, `/api/admin/accounts` theo `username`, `/api/mod/chapters`, `/api/mod/quests` (khi không lọc `chapterId`), `/api/mod/characters`, `/api/mod/bosses`, `/tools`, `/puzzles`, `/minigames`, `/collectibles`, `/achievements` theo `name`. `/api/mod/quests?chapterId=` vẫn theo `orderIndex` (thứ tự quest trong màn). Danh sách log, giao dịch, phiên chơi vẫn sắp theo thời gian, mới nhất trước.
+Các API GET danh sách của Admin/Moderator sắp theo tên, không theo id (không phân biệt hoa thường, theo thứ tự tiếng Việt): `/api/admin/store/skins` và `/api/admin/coin-packages` theo `name`, `/api/admin/accounts` theo `username`, `/api/mod/chapters`, `/api/mod/quests` (khi không lọc `chapterId`), `/api/mod/characters`, `/api/mod/bosses`, `/tools`, `/puzzles`, `/minigames`, `/collectibles` theo `name`; `/api/mod/achievements` theo `orderIndex` rồi `name`. `/api/mod/quests?chapterId=` vẫn theo `orderIndex` (thứ tự quest trong màn). Danh sách log, giao dịch, phiên chơi vẫn sắp theo thời gian, mới nhất trước.
 
 ### Ranking (web portal)
 
@@ -257,8 +367,13 @@ Bảng xếp hạng tính theo **cặp Bố–Con** và phân biệt vai: A làm
 |---|---|
 | GET /api/admin/rooms/live?includeStale=true | `{"generatedAt":"...","staleAfterSec":120,"summary":{"totalRooms":3,"inGame":2,"staleInGame":0,"waiting":1,"playersInRooms":5},"rooms":[{"roomType":"session","state":"InGame","sessionId":"<id>","lobbyCode":"A1B2C3","elapsedSec":640,"idleSec":12,"stale":false,"currentChapter":{"scene":"PlayScene2","name":"River Journey"},"chaptersCompleted":1,"lastChapterCompleted":{...},"players":[{"accountId":"<id>","username":"player1","displayName":"...","role":"Dad","lastPing":"..."}]},{"roomType":"lobby","state":"Waiting","lobbyCode":"...","waitingSec":30,"players":[...]}]}` |
 | GET /api/admin/rooms/live/stream?intervalSec=3 | Server-Sent Events. Server gửi event `rooms` (cùng JSON như trên) mỗi `intervalSec` giây (2–30). Sau 10 phút (50 giây trên Vercel), server gửi `reconnect` rồi đóng kết nối. Client kết nối lại để token được xác thực lại. Phải dùng `fetch` với header `Authorization` (hoặc `@microsoft/fetch-event-source`), vì `EventSource` gốc không gửi được header. |
+| GET /api/admin/ugs/lobbies (Admin, Moderator) | Phòng public đang mở trên Unity Lobby (UGS). Backend đổi token bằng Service Account rồi gọi Lobby API. `{"generatedAt":"...","summary":{"totalLobbies":1,"playersInLobbies":1,"fullLobbies":0},"lobbies":[{"id":"g6VxJRFSfn5oc9MzJp39Vh","lobbyCode":"9W7HHB","name":"HoldMyHand","hostId":"<ugsPlayerId>","maxPlayers":2,"playerCount":1,"availableSlots":1,"isPrivate":false,"isLocked":false,"hasPassword":false,"data":{"<key>":"<value>"},"players":[{"id":"<ugsPlayerId>","isHost":true,"joined":"...","lastUpdated":"...","data":{}}],"created":"...","lastUpdated":"..."}]}`. Chưa cấu hình Service Account thì trả 503; UGS lỗi thì trả 502. |
+| GET /api/admin/ugs/lobbies/{lobbyId} (Admin, Moderator) | Một phần tử `lobbies[]` như trên. Không có thì trả 404. |
+| DELETE /api/admin/ugs/lobbies/{lobbyId} (Admin, Moderator) | Force đóng phòng UGS (không cần là host) và ghi audit log `ugsLobby / FORCE_CLOSE`. Trả 204. |
 | GET /api/admin/sessions/{id} | Chi tiết trận (như phía player, không có `myRole`). |
-| GET /api/admin/transactions?type=&username=&accountId=&skinId=&packageId=&from=&to=&page=&limit= | `{"summary":{"byType":{"TOPUP":{"count":2,"coins":650,"amountVnd":60000,"uniqueAccounts":2},"PURCHASE":{...},"ADJUSTMENT":{...}},"revenueVnd":60000},"page":1,"limit":50,"total":2,"items":[{"transactionId":"<id>","type":"PURCHASE","account":{"accountId":"<id>","username":"player1","displayName":"..."},"amount":-500,"balanceAfter":50,"skinId":"...","skinName":"Flannel Dad","createdAt":"..."}]}` |
+| GET /api/admin/transactions/purchases?username=&accountId=&skinId=&role=Dad\|Child&from=&to=&page=&limit= | Lịch sử mua vật phẩm trong game (chỉ PURCHASE). `{"summary":{"purchaseCount":1,"coinsSpent":500,"uniqueBuyers":1,"bySkin":[{"skinId":"dad_skin_flannel_01","skinName":"Flannel Dad","role":"Dad","count":1,"coinsSpent":500}]},"page":1,"limit":50,"total":1,"totalPages":1,"items":[{"transactionId":"<id>","status":"COMPLETED","account":{"accountId":"<id>","username":"player1","displayName":"..."},"skinId":"dad_skin_flannel_01","skinName":"Flannel Dad","skinRole":"Dad","price":500,"balanceAfter":50,"createdAt":"..."}]}`. `type` khác `PURCHASE` hoặc có `packageId` thì trả 400. |
+| GET /api/admin/transactions/wallet?type=TOPUP\|ADJUSTMENT&username=&accountId=&packageId=&status=&from=&to=&page=&limit= | Giao dịch ví: nạp tiền và điều chỉnh của Admin. `{"summary":{"byType":{"TOPUP":{"count":2,"coins":650,"amountVnd":60000,"uniqueAccounts":2},"ADJUSTMENT":{...}},"revenueVnd":60000,"topupCount":2,"payingUsers":2,"coinsIssued":650,"coinsAdjusted":0,"adjustmentCount":0},"page":1,"limit":50,"total":2,"totalPages":1,"items":[{"transactionId":"<id>","type":"TOPUP","status":"COMPLETED","account":{...},"amount":550,"balanceAfter":550,"amountVnd":50000,"packageId":"vnd_50000","reason":null,"admin":null,"createdAt":"..."}]}`. `type=PURCHASE` hoặc có `skinId` thì trả 400. |
+| (Cũ) GET /api/admin/transactions?type=&username=&accountId=&skinId=&packageId=&from=&to=&page=&limit= | `{"summary":{"byType":{"TOPUP":{"count":2,"coins":650,"amountVnd":60000,"uniqueAccounts":2},"PURCHASE":{...},"ADJUSTMENT":{...}},"revenueVnd":60000},"page":1,"limit":50,"total":2,"items":[{"transactionId":"<id>","type":"PURCHASE","account":{"accountId":"<id>","username":"player1","displayName":"..."},"amount":-500,"balanceAfter":50,"skinId":"...","skinName":"Flannel Dad","createdAt":"..."}]}` |
 | GET /api/admin/wallets/{accountId} | Số dư, skin đang trang bị, `totals` (topupVnd, coinsSpent...), `ownedSkins[]` (kèm `pricePaid`, `purchasedAt`), 20 giao dịch gần nhất. |
 | GET /api/admin/store/stats?from=&to= | `skins[]` gồm purchases, coinsSpent, uniqueBuyers, ownersAllTime, sắp xếp theo lượt mua. `packages[]` gồm topups, revenueVnd, uniqueBuyers. Kèm `totals`. |
 | GET /api/admin/dashboard/revenue?from=&to=&groupBy=day\|week\|month | `summary` gồm revenueVnd, topupCount, payingUsers, arppuVnd, coinsIssued, coinsSpent, purchaseCount, totalPlayers, newPlayers, payingRate. Kèm `previousPeriod`, `growthPercent`, `timeseries[]` (đã lấp các kỳ trống), `byPackage`, `topSkins` (top 5), `topSpenders` (top 10). |

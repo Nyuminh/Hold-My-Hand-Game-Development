@@ -28,6 +28,9 @@ namespace Blocks.Gameplay.Core
         [Tooltip("Time in seconds after landing before the player can jump again.")]
         [SerializeField] private float landingCooldown = 0.5f;
 
+        /// <summary>Phát ra trên máy owner ngay khi cú nhảy được thực hiện (dùng cho SFX/VFX).</summary>
+        public event System.Action Jumped;
+
         // Reference to the CoreMovement controller that owns this ability
         private CoreMovement m_Motor;
 
@@ -80,6 +83,7 @@ namespace Blocks.Gameplay.Core
 
                 // Apply the jump velocity
                 m_Motor.SetVerticalVelocity(jumpVelocity);
+                Jumped?.Invoke();
 
                 // Override gravity for this frame to prevent it from immediately reducing the applied jump force
                 // This ensures the character leaves the ground with the full calculated velocity

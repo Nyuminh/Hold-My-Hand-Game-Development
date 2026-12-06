@@ -11719,15 +11719,19 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: 2939188532340873674, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
       propertyPath: m_LocalScale.x
-      value: 2359.985
+      value: 1714.4347
       objectReference: {fileID: 0}
     - target: {fileID: 2939188532340873674, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
       propertyPath: m_LocalScale.y
-      value: 2359.985
+      value: 1714.4347
       objectReference: {fileID: 0}
     - target: {fileID: 2939188532340873674, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
       propertyPath: m_LocalScale.z
-      value: 2359.985
+      value: 1714.4347
+      objectReference: {fileID: 0}
+    - target: {fileID: 2939188532340873674, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 543
       objectReference: {fileID: 0}
     - target: {fileID: 6507723845665482283, guid: 482e71a15885df94a94c0aaabd4e3173, type: 3}
       propertyPath: m_Name
@@ -27319,6 +27323,8 @@ MonoBehaviour:
   gateSlamClip: {fileID: 8300000, guid: e91919c4e9d89f44fb9c519738e2a666, type: 3}
   bossImpactClip: {fileID: 8300000, guid: 8b969f35a6f6b794a94cbd58d9a4c5a1, type: 3}
   nextLevelScene: PlayScene2
+  victoryStoryFolder: CutScene 2
+  victoryStorySeconds: 7
 --- !u!64 &1092347206
 MeshCollider:
   m_ObjectHideFlags: 0
@@ -50489,6 +50495,69 @@ MeshCollider:
   m_Convex: 0
   m_CookingOptions: 30
   m_Mesh: {fileID: -1779240889046125889, guid: 8b464dc7df135ff4fb7db0af6d79284b, type: 3}
+--- !u!1 &1971419417
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1971419419}
+  - component: {fileID: 1971419418}
+  m_Layer: 0
+  m_Name: ChaseAudio
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1971419418
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1971419417}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b9bd3cb58ea81e1499b3d447f8969126, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.ChaseAudioDriver
+  boss: {fileID: 414655383}
+  musicMixerGroup: {fileID: 243000013149805908, guid: fddb343a82968524eb1e9a6f65433d7e, type: 2}
+  sfxMixerGroup: {fileID: 24300004, guid: fddb343a82968524eb1e9a6f65433d7e, type: 2}
+  chaseCue: {fileID: 0}
+  musicRange: 35
+  revealStinger: {fileID: 8300000, guid: a7e5fe2fe89d5eb4189211fa36fb2120, type: 3}
+  caughtStinger: {fileID: 8300000, guid: a7e5fe2fe89d5eb4189211fa36fb2120, type: 3}
+  checkpointStinger: {fileID: 0}
+  caughtSilence: 1.5
+  roarClip: {fileID: 8300000, guid: 561c62d3b7ae9c147a42e78a0654c12d, type: 3}
+  roarVolume: 1
+  roarInterval: {x: 9, y: 16}
+  roarMaxDistance: 90
+  heartbeatLoop: {fileID: 8300000, guid: 7d81a24ce4ec62d48902f35b9a8a5a16, type: 3}
+  heartbeatRange: 18
+  heartbeatMaxVolume: 0.9
+  heartbeatPitch: {x: 0.9, y: 1.3}
+  pantingLoop: {fileID: 8300000, guid: 9740cf33d025a104fa85df603e2b272d, type: 3}
+  pantingMaxVolume: 0.6
+--- !u!4 &1971419419
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1971419417}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!64 &1971683164
 MeshCollider:
   m_ObjectHideFlags: 0
@@ -56741,3 +56810,4 @@ SceneRoots:
   - {fileID: 1152078831}
   - {fileID: 809953778}
   - {fileID: 1525796899}
+  - {fileID: 1971419419}

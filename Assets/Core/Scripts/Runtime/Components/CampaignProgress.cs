@@ -10,7 +10,9 @@ namespace Blocks.Gameplay.Core
     // The room host selects the start; Netcode replicates the result.
     public static class CampaignProgress
     {
-        [Serializable] private class Chapter { public string scene; public string[] quests; }
+        [Serializable] private class Param { public string key; public float value; }
+        [Serializable] private class QuestParam { public string quest; public string key; public float value; }
+        [Serializable] private class Chapter { public string scene; public string[] quests; public Param[] @params; public QuestParam[] questParams; }
         [Serializable] private class Catalog { public Chapter[] chapters; }
         [Serializable] private class ChapterProgress { public string scene; public int checkpoint; public bool completed; public bool unlocked; }
         [Serializable] private class Progress { public string lastScene; public ChapterProgress[] chapters; }
@@ -104,6 +106,22 @@ namespace Blocks.Gameplay.Core
             return chapter?.quests != null && Array.IndexOf(chapter.quests, key) < 0;
         }
 
+        /// <summary>
+        /// Effective level params (chapter + enabled quests) set by moderators, encoded for
+        /// LevelTuning. Empty when the catalog is unavailable: components keep their Inspector values.
+        /// </summary>
+        public static string TuningSnapshot(int level)
+        {
+            var chapter = catalog == null ? null : Array.Find(catalog.chapters, item => item.scene == Scene(level));
+            if (chapter == null) return string.Empty;
+            var values = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, float>>();
+            if (chapter.@params != null)
+                foreach (var p in chapter.@params) values.Add(new System.Collections.Generic.KeyValuePair<string, float>(p.key, p.value));
+            if (chapter.questParams != null)
+                foreach (var p in chapter.questParams) values.Add(new System.Collections.Generic.KeyValuePair<string, float>(p.key, p.value));
+            return LevelTuning.Encode(values);
+        }
+
         public const string LastLevelKey = "HMH.Campaign.LastLevel";
         private static int requestedLevel, requestedCheckpoint;
         public static string CheckpointKey(int level) => "HMH.Campaign.Level" + level + ".Checkpoint";
@@ -142,6 +160,7 @@ namespace Blocks.Gameplay.Core
             PlayerPrefs.SetInt(CheckpointKey(level), checkpoint);
             if (completed) PlayerPrefs.SetInt("HMH.Level" + level + ".Completed", 1);
             PlayerPrefs.Save();
+            if (completed) AchievementTracker.NotifyChapterCompleted(level);
 
             // Optimistic local update so the lobby reflects the save before the server answers.
             var current = Current;
