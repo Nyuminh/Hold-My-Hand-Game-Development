@@ -20,7 +20,7 @@ namespace Blocks.Gameplay.Core
     /// - Tạo/join phòng qua backend API
     /// - Khi đủ người + bấm PLAY → load game scene
     /// </summary>
-    public class Lobby3DManager : MonoBehaviour
+    public partial class Lobby3DManager : MonoBehaviour
     {
         [Header("UI")]
         [Tooltip("Canvas uGUI phủ lên Lobby 3D")]
@@ -109,12 +109,6 @@ namespace Blocks.Gameplay.Core
         private Slider m_VoiceVolumeSlider;
 
         // Bottom left — session list
-        private GameObject m_SessionListPanel;
-        private GameObject m_BottomLeftSpacer;
-        private ScrollRect m_SessionScroll;
-        private TextMeshProUGUI m_NoSessionsLabel;
-        private Button m_RefreshSessionsButton;
-        private Button m_CloseSessionsButton;
 
         private GameObject m_ChatPanel;
         private ScrollRect m_ChatScroll;
@@ -282,7 +276,8 @@ namespace Blocks.Gameplay.Core
 
         private async Task RestorePreservedLobbyAsync()
         {
-            if (string.IsNullOrEmpty(LobbySessionContext.CurrentLobbyId)) return;
+            if (string.IsNullOrEmpty(LobbySessionContext.CurrentLobbyId) || m_RoomConnecting) return;
+            m_RoomConnecting = true;
 
             try
             {
@@ -343,7 +338,7 @@ namespace Blocks.Gameplay.Core
                             var data = CampaignLobbyData();
                             data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "Waiting");
                             data["sessionId"] = new DataObject(DataObject.VisibilityOptions.Public, "");
-                            var updateOptions = new UpdateLobbyOptions { Data = data };
+                            var updateOptions = new UpdateLobbyOptions { Data = data, IsPrivate = true };
                             lobby = await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, updateOptions);
                         }
                         catch (System.Exception updateEx)
@@ -374,11 +369,13 @@ namespace Blocks.Gameplay.Core
                 LobbySessionContext.Clear();
                 ShowMainButtons();
             }
+            finally { m_RoomConnecting = false; }
         }
 
         private void OnDisable()
         {
             CancelInvoke(nameof(RefreshLobbyCatalog));
+            CancelInvoke(nameof(PollSocial));
             StopPolling();
             if (VoiceChatManager.Instance != null) VoiceChatManager.Instance.SuppressPushToTalk = false;
         }
@@ -447,12 +444,7 @@ namespace Blocks.Gameplay.Core
             m_VoiceAutoButton = FindUI<Button>("voice-auto-button");
             m_VoiceThresholdSlider = FindUI<Slider>("voice-threshold-slider");
             m_VoiceVolumeSlider = FindUI<Slider>("voice-volume-slider");
-            m_SessionListPanel = FindPanel("session-list-panel");
-            m_BottomLeftSpacer = FindPanel("bottom-left-spacer");
-            m_SessionScroll = FindUI<ScrollRect>("session-scroll");
-            m_NoSessionsLabel = FindUI<TextMeshProUGUI>("no-sessions-label");
-            m_RefreshSessionsButton = FindUI<Button>("refresh-sessions-button");
-            m_CloseSessionsButton = FindUI<Button>("close-sessions-button");
+            FindPanel("session-list-panel")?.SetActive(false);
             m_ChatPanel = FindPanel("chat-panel");
             m_ChatScroll = FindUI<ScrollRect>("chat-scroll");
             m_ChatInput = FindUI<TMP_InputField>("chat-input");
@@ -475,7 +467,7 @@ namespace Blocks.Gameplay.Core
             if (m_ChatInput != null) m_ChatInput.characterLimit = 240;
             SetupSaveButtons();
             if (m_JoinRoomButton != null) m_JoinRoomButton.onClick.AddListener(OnJoinRoomClicked);
-            if (m_BrowseSessionsButton != null) m_BrowseSessionsButton.onClick.AddListener(OnBrowseSessionsClicked);
+            if (m_BrowseSessionsButton != null) m_BrowseSessionsButton.onClick.AddListener(() => OpenSocial(SocialTab.Rooms));
             if (m_ConfirmJoinButton != null) m_ConfirmJoinButton.onClick.AddListener(OnConfirmJoinClicked);
             if (m_CancelJoinButton != null) m_CancelJoinButton.onClick.AddListener(OnCancelJoinClicked);
             if (m_CopyCodeButton != null) m_CopyCodeButton.onClick.AddListener(OnCopyCodeClicked);
@@ -500,8 +492,6 @@ namespace Blocks.Gameplay.Core
             FixSliderVisuals(m_VoiceVolumeSlider);
             FixSliderVisuals(m_MusicSlider);
             if (m_VoiceVolumeSlider != null) m_VoiceVolumeSlider.onValueChanged.AddListener(value => VoiceChatManager.EnsureInstance().PlaybackVolume = value);
-            if (m_RefreshSessionsButton != null) m_RefreshSessionsButton.onClick.AddListener(OnRefreshSessionsClicked);
-            if (m_CloseSessionsButton != null) m_CloseSessionsButton.onClick.AddListener(OnCloseSessionsClicked);
             if (m_ChatSendButton != null) m_ChatSendButton.onClick.AddListener(OnChatSendClicked);
             if (m_ChatInput != null) m_ChatInput.onSubmit.AddListener(_ => OnChatSendClicked());
             if (m_TutorialButton != null) m_TutorialButton.onClick.AddListener(OnTutorialButtonClicked);
@@ -526,12 +516,13 @@ namespace Blocks.Gameplay.Core
             m_BackToHomeButton.onClick.AddListener(OnBackToHomeClicked);
 
             ShowMainButtons();
+            SetupSocial();
         }
 
         /// <summary>Rời phòng (nếu đang ở trong phòng) rồi quay về màn hình trang chủ / đăng nhập.</summary>
         private async void OnBackToHomeClicked()
         {
-            if (m_GoingHome || m_StartingGame) return;
+            if (m_GoingHome || m_StartingGame || m_RoomConnecting) return;
             m_GoingHome = true;
             if (m_BackToHomeButton != null) m_BackToHomeButton.interactable = false;
             UISoundManager.PlayCancel();
@@ -550,6 +541,7 @@ namespace Blocks.Gameplay.Core
                 }
             }
 
+            _ = RemoveSocialRoomAsync();
             LobbySessionContext.Clear();
             CampaignProgress.ClearSlot();
             VoiceChatManager.Instance?.LeaveLobby();
@@ -814,8 +806,7 @@ namespace Blocks.Gameplay.Core
             if (m_ChatScroll != null) ClearScroll(m_ChatScroll);
             m_SeenChatMessages.Clear();
             m_OwnChatMessages.Clear();
-            if (m_SessionListPanel != null) m_SessionListPanel.SetActive(false);
-            if (m_BottomLeftSpacer != null) m_BottomLeftSpacer.SetActive(true);
+            m_SocialModal?.SetActive(false);
             var voice = VoiceChatManager.EnsureInstance();
             if (m_VoiceThresholdSlider != null) m_VoiceThresholdSlider.SetValueWithoutNotify(voice.Sensitivity);
             if (m_VoiceVolumeSlider != null) m_VoiceVolumeSlider.value = voice.PlaybackVolume;
@@ -889,6 +880,7 @@ namespace Blocks.Gameplay.Core
 
         private async void OnConfirmTutorialClicked()
         {
+            if (m_RoomConnecting || m_GoingHome) return;
             UISoundManager.PlayConfirm();
             AmIDad = m_TutorialRoleIsDad;
             StopPolling();
@@ -910,6 +902,8 @@ namespace Blocks.Gameplay.Core
         /// <summary>Tạo phòng với phiên lưu đã chọn (GAME MỚI hoặc TIẾP TỤC); người được mời chơi theo phiên này.</summary>
         private async Task CreateRoomAsync()
         {
+            if (m_RoomConnecting || m_GoingHome || !string.IsNullOrEmpty(m_CurrentLobbyId)) return;
+            m_RoomConnecting = true;
             SetSaveButtonsInteractable(false);
             ShowToast("Đang tạo phòng...");
 
@@ -921,7 +915,7 @@ namespace Blocks.Gameplay.Core
                 data["childUserId"] = new DataObject(DataObject.VisibilityOptions.Public, "");
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "Waiting");
                 var options = new CreateLobbyOptions {
-                    IsPrivate = false,
+                    IsPrivate = true,
                     Player = LocalLobbyPlayer(),
                     Data = data
                 };
@@ -950,6 +944,7 @@ namespace Blocks.Gameplay.Core
             }
             finally
             {
+                m_RoomConnecting = false;
                 SetSaveButtonsInteractable(true);
             }
         }
@@ -976,17 +971,22 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
+            await JoinRoomByCodeAsync(code);
+        }
+
+        private async Task<bool> JoinRoomByCodeAsync(string code)
+        {
+            if (m_RoomConnecting || m_GoingHome || m_StartingGame || !string.IsNullOrEmpty(m_CurrentLobbyId))
+            {
+                ShowToast("Hãy rời phòng hiện tại trước khi vào phòng khác.");
+                return false;
+            }
+            m_RoomConnecting = true;
             if (m_ConfirmJoinButton != null) m_ConfirmJoinButton.interactable = false;
             ShowToast("Đang tham gia...");
 
             try
             {
-                if (!string.IsNullOrEmpty(m_CurrentLobbyId))
-                {
-                    StopPolling();
-                    try { await LobbyService.Instance.RemovePlayerAsync(m_CurrentLobbyId, AuthenticationService.Instance.PlayerId); } catch { }
-                }
-
                 await EnsureUnityServicesReadyAsync();
                 var lobby = await RunLobbyCallAsync(() => LobbyService.Instance.JoinLobbyByCodeAsync(code, new JoinLobbyByCodeOptions { Player = LocalLobbyPlayer() }));
                 
@@ -1006,6 +1006,7 @@ namespace Blocks.Gameplay.Core
                 StartPolling();
                 UISoundManager.PlaySuccess();
                 ShowToast("Đã vào phòng!");
+                return true;
             }
             catch (LobbyServiceException ex)
             {
@@ -1013,16 +1014,18 @@ namespace Blocks.Gameplay.Core
                 if (ex.Reason == LobbyExceptionReason.LobbyNotFound || ex.ErrorCode == 16010 || (ex.Message != null && ex.Message.ToLower().Contains("not found")))
                 {
                     ShowToast("Không tìm thấy phòng! Hãy kiểm tra lại mã hoặc phòng đã hết hạn.");
-                    Debug.LogWarning($"[Lobby3D] Tham gia phòng '{code}' thất bại: Phòng không tồn tại hoặc đã hết hạn (404 Not Found).");
+                    Debug.LogWarning("[Lobby3D] Phòng không tồn tại hoặc đã hết hạn (404 Not Found).");
                 }
                 else
                 {
                     ShowToast($"Lỗi vào phòng: {ex.Message}");
                     Debug.LogWarning($"[Lobby3D] Join lobby error: {ex.Message}");
                 }
+                return false;
             }
             finally
             {
+                m_RoomConnecting = false;
                 if (m_ConfirmJoinButton != null) m_ConfirmJoinButton.interactable = true;
             }
         }
@@ -1100,6 +1103,7 @@ namespace Blocks.Gameplay.Core
             try
             {
                 await LobbyService.Instance.RemovePlayerAsync(m_CurrentLobbyId, AuthenticationService.Instance.PlayerId);
+                _ = RemoveSocialRoomAsync();
                 Debug.Log($"[Lobby3D] Left Unity lobby.");
                 
                 LobbySessionContext.Clear();
@@ -1118,6 +1122,7 @@ namespace Blocks.Gameplay.Core
                 UISoundManager.PlayError();
                 ShowToast("Rời phòng thất bại!");
                 Debug.LogError($"[Lobby3D] Leave error: {ex}");
+                StartPolling();
             }
             finally
             {
@@ -1549,6 +1554,7 @@ namespace Blocks.Gameplay.Core
                 var options = new UpdateLobbyOptions { Data = data };
                 await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, options);
                 StopPolling();
+                _ = RemoveSocialRoomAsync();
 
                 ShowToast("Đang nạp chỉ số và Load Game Scene...");
 
@@ -1573,43 +1579,6 @@ namespace Blocks.Gameplay.Core
                 if (m_LeaveRoomButton != null) m_LeaveRoomButton.interactable = true;
                 m_StartingGame = false;
                 RefreshCampaignSelection();
-            }
-        }
-
-        // ─── Session Browser ────────────────────────────────────
-        private void OnBrowseSessionsClicked()
-        {
-            if (m_SessionListPanel != null) m_SessionListPanel.SetActive(true);
-            if (m_BottomLeftSpacer != null) m_BottomLeftSpacer.SetActive(false);
-            OnRefreshSessionsClicked();
-        }
-
-        private void OnCloseSessionsClicked()
-        {
-            if (m_SessionListPanel != null) m_SessionListPanel.SetActive(false);
-            if (m_BottomLeftSpacer != null) m_BottomLeftSpacer.SetActive(true);
-        }
-
-        private void OnRefreshSessionsClicked()
-        {
-            if (m_RefreshSessionsButton != null) m_RefreshSessionsButton.interactable = false;
-            ShowToast("Đang tải danh sách phòng...");
-
-            try
-            {
-                // Hiện tại backend chưa có endpoint list lobbies, nên hiện thông báo
-                if (m_NoSessionsLabel != null)
-                    m_NoSessionsLabel.text = "Tính năng tìm phòng đang được phát triển.\nHãy dùng mã phòng để join!";
-                ShowToast("");
-            }
-            catch (System.Exception ex)
-            {
-                ShowToast("Không thể tải danh sách!");
-                Debug.LogError($"[Lobby3D] Refresh sessions error: {ex}");
-            }
-            finally
-            {
-                if (m_RefreshSessionsButton != null) m_RefreshSessionsButton.interactable = true;
             }
         }
 
@@ -1643,7 +1612,9 @@ namespace Blocks.Gameplay.Core
         {
             var voice = VoiceChatManager.Instance;
             var focused = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
-            if (voice != null) voice.SuppressPushToTalk = focused != null && m_ChatInput != null && (focused == m_ChatInput.gameObject || focused.transform.IsChildOf(m_ChatInput.transform));
+            if (voice != null) voice.SuppressPushToTalk = focused != null &&
+                ((m_ChatInput != null && focused.transform.IsChildOf(m_ChatInput.transform)) ||
+                 (m_SocialInput != null && focused.transform.IsChildOf(m_SocialInput.transform)));
             RefreshVoiceUI();
         }
 
@@ -1901,6 +1872,7 @@ namespace Blocks.Gameplay.Core
                 try
                 {
                     var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
+                    if (ct.IsCancellationRequested) break;
                     UpdateLobbyUI(MapToFakeResponse(lobby));
                     ReceiveChatMessages(lobby);
                     ReadCampaignSelection(lobby);
@@ -1948,6 +1920,7 @@ namespace Blocks.Gameplay.Core
 
         private ApiClient.LobbyResponseData MapToFakeResponse(Lobby lobby)
         {
+            ObserveSocialRoom(lobby);
             m_LobbyDisplayNames.Clear();
             m_LobbyDadSkins.Clear();
             m_LobbyChildSkins.Clear();
