@@ -43,9 +43,11 @@ namespace Blocks.Gameplay.Core
         private Button m_ReturnLobbyButton;
         private Button m_TeleportBoatButton;
         private Button m_ToggleTetherButton;
+        private Button m_PreviewEndingButton;
 
         private bool m_IsTetherEnabled = true;
         private bool m_IsSwitching = false;
+        private bool m_IsEndingPreviewRunning = false;
         private RoleBasedSpawner m_Spawner;
 
         private void Awake()
@@ -81,6 +83,10 @@ namespace Blocks.Gameplay.Core
             {
                 TeleportToBoat();
             }
+            if (Keyboard.current != null && Keyboard.current.nKey.wasPressedThisFrame)
+            {
+                PreviewEndingSolo();
+            }
 #else
             if (Input.GetKeyDown(KeyCode.T))
             {
@@ -93,6 +99,10 @@ namespace Blocks.Gameplay.Core
             if (Input.GetKeyDown(KeyCode.B))
             {
                 TeleportToBoat();
+            }
+            if (Input.GetKeyDown(KeyCode.N))
+            {
+                PreviewEndingSolo();
             }
 #endif
         }
@@ -114,6 +124,7 @@ namespace Blocks.Gameplay.Core
             m_ReturnLobbyButton = root.Q<Button>("return-lobby-btn");
             m_TeleportBoatButton = root.Q<Button>("teleport-boat-btn");
             m_ToggleTetherButton = root.Q<Button>("toggle-tether-btn");
+            m_PreviewEndingButton = root.Q<Button>("preview-ending-btn");
 
             if (m_SwitchRoleButton != null)
                 m_SwitchRoleButton.clicked += ToggleRole;
@@ -126,6 +137,9 @@ namespace Blocks.Gameplay.Core
 
             if (m_ToggleTetherButton != null)
                 m_ToggleTetherButton.clicked += ToggleTether;
+
+            if (m_PreviewEndingButton != null)
+                m_PreviewEndingButton.clicked += PreviewEndingSolo;
 
             UpdateRoleBadge();
             UpdateTetherButtonUI();
@@ -481,6 +495,34 @@ namespace Blocks.Gameplay.Core
             }
 
             SceneManager.LoadScene("Lobby");
+        }
+
+        /// <summary>
+        /// Chạy trực tiếp chuỗi ending trong Tutorial để một người có thể xem và kiểm thử.
+        /// Ending được dựng hoàn toàn ở runtime nên không cần tải scene Ending rỗng.
+        /// </summary>
+        public void PreviewEndingSolo()
+        {
+            if (m_IsEndingPreviewRunning) return;
+            if (introCutscene != null && introCutscene.IsPlaying) return;
+
+            m_IsEndingPreviewRunning = true;
+            UISoundManager.PlayClick();
+
+            if (tetherChain != null)
+            {
+                tetherChain.SetChainEnabled(false);
+                if (tetherChain.abyss != null) tetherChain.abyss.enabled = false;
+            }
+
+            if (tutorialHUD != null)
+                tutorialHUD.rootVisualElement.style.display = DisplayStyle.None;
+
+            var previewObject = new GameObject("Ending Preview (Tutorial Solo)");
+            var director = previewObject.AddComponent<LevelThreeEndingDirector>();
+            director.BeginEditorTest();
+
+            Debug.Log("[TutorialManager] Đã bắt đầu xem trước Ending ở chế độ Solo.");
         }
 
         /// <summary>

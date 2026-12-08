@@ -71,6 +71,7 @@ namespace Blocks.Gameplay.Core
             if (serverStartTime >= 0 && NetworkManager.Singleton != null)
                 while (NetworkManager.Singleton.ServerTime.Time < serverStartTime) yield return null;
 
+            HideGameplayUi(true);
             LockLocalInput();
             if (overlay == null) overlay = EndingTransitionOverlay.Create(transform);
             overlay.Bind(ReturnToLobby, Replay);
@@ -83,7 +84,7 @@ namespace Blocks.Gameplay.Core
                 if (portalLight != null) portalLight.intensity = Mathf.Lerp(originalIntensity, 35, Mathf.Clamp01(t / .6f));
                 yield return null;
             }
-            overlay.SetWhite(1); HideGameplayUi(true); yield return WaitRealtime(.6f);
+            overlay.SetWhite(1); yield return WaitRealtime(.6f);
 
             for (float t = 0; t < 1f; t += Time.unscaledDeltaTime)
             {
@@ -186,6 +187,24 @@ namespace Blocks.Gameplay.Core
 
         void HideGameplayUi(bool hidden)
         {
+            if (CoreHUD.LocalInstance != null)
+                CoreHUD.LocalInstance.SetGameplayStatsVisible(!hidden);
+
+            // Tutorial solo companions can leave their UIDocument behind after CoreHUD
+            // is removed. Hide the actual stats containers as well, including those
+            // orphaned documents, so no HP/Stamina panel survives into the ending.
+            foreach (var document in FindObjectsByType<UnityEngine.UIElements.UIDocument>(FindObjectsInactive.Include))
+            {
+                var root = document.rootVisualElement;
+                var statsContainer = root == null
+                    ? null
+                    : UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "health-info-container");
+                if (statsContainer != null)
+                    statsContainer.style.display = hidden
+                        ? UnityEngine.UIElements.DisplayStyle.None
+                        : UnityEngine.UIElements.DisplayStyle.Flex;
+            }
+
             if (campaign != null && campaign.objective != null)
             {
                 var objectiveCanvas = campaign.objective.canvas;

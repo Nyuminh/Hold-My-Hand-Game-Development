@@ -170,6 +170,23 @@
     scale: 0.98;
 }
 
+.ending-btn {
+    background-color: rgba(125, 75, 210, 0.28);
+    border-color: rgba(175, 125, 255, 0.55);
+    color: rgb(220, 195, 255);
+}
+
+.ending-btn:hover {
+    background-color: rgba(125, 75, 210, 0.5);
+    border-color: rgb(195, 155, 255);
+    color: rgb(255, 255, 255);
+    scale: 1.02;
+}
+
+.ending-btn:active {
+    scale: 0.98;
+}
+
 .lobby-btn {
     background-color: rgba(220, 50, 50, 0.22);
     border-color: rgba(255, 80, 80, 0.4);

@@ -59,6 +59,7 @@
                 <engine:Button name="toggle-tether-btn" text="⛓️  BẬT DÂY XÍCH CO-OP [C]" class="action-btn tether-btn"/>
                 <engine:Button name="teleport-boat-btn" text="⛵  ĐẾN THUYỀN TẬP LÁI [B]" class="action-btn boat-btn"/>
                 <engine:Button name="switch-role-btn" text="🔄  ĐỔI VAI: BA ↔ CON [T]" class="action-btn switch-btn"/>
+                <engine:Button name="preview-ending-btn" text="🎬  XEM ENDING SOLO [N]" class="action-btn ending-btn"/>
                 <engine:Button name="return-lobby-btn" text="🏠  TRỞ VỀ SẢNH" class="action-btn lobby-btn"/>
             </engine:VisualElement>
         </engine:VisualElement>

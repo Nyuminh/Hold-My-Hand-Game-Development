@@ -76,6 +76,7 @@ namespace Blocks.Gameplay.Core
         private Label m_QuestNoticeLabel;
         private WaitRoomManager m_CachedWaitRoom;
         private float m_NextWaitRoomCheck;
+        private bool m_GameplayStatsVisible = true;
 
         // Notification System
         private readonly List<NotificationData> m_ActiveNotifications = new List<NotificationData>();
@@ -351,15 +352,7 @@ namespace Blocks.Gameplay.Core
                 m_MessageOverlay.style.display = DisplayStyle.None;
             }
 
-            // Tự động kiểm tra Scene: Chỉ hiển thị thanh máu & thể lực trong Scene Gameplay (Tutorial, PlayScene1,...)
-            // Ẩn thanh máu & thể lực khi ở các scene sảnh/đăng nhập (Lobby, LoginScene).
-            string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLower();
-            bool isMenuScene = sceneName.Contains("lobby") || sceneName.Contains("login");
-
-            if (m_HealthInfoContainer != null)
-            {
-                m_HealthInfoContainer.style.display = isMenuScene ? DisplayStyle.None : DisplayStyle.Flex;
-            }
+            UpdateGameplayStatsVisibility();
 
             // Configure progress bar colors
             if (m_PlayerHealthBar != null)
@@ -579,13 +572,7 @@ namespace Blocks.Gameplay.Core
         /// <param name="payload">The stat change payload.</param>
         private void UpdateLocalPlayerStats(StatChangePayload payload)
         {
-            // Đảm bảo hiển thị thanh HP & Stamina trong các scene gameplay
-            string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLower();
-            bool isMenuScene = sceneName.Contains("lobby") || sceneName.Contains("login");
-            if (m_HealthInfoContainer != null)
-            {
-                m_HealthInfoContainer.style.display = isMenuScene ? DisplayStyle.None : DisplayStyle.Flex;
-            }
+            UpdateGameplayStatsVisibility();
 
             int id = payload.statID != 0 ? payload.statID : Animator.StringToHash(payload.statName ?? "");
 
@@ -633,6 +620,27 @@ namespace Blocks.Gameplay.Core
                     m_StaminaValueLabel.text = $"{Mathf.CeilToInt(payload.currentValue)} / {Mathf.CeilToInt(max)}";
                 }
             }
+        }
+
+        /// <summary>
+        /// Shows or hides the local player's HP and Stamina panel. The chosen state is
+        /// retained so subsequent stat-change events cannot make the panel reappear.
+        /// </summary>
+        public void SetGameplayStatsVisible(bool visible)
+        {
+            m_GameplayStatsVisible = visible;
+            UpdateGameplayStatsVisibility();
+        }
+
+        private void UpdateGameplayStatsVisibility()
+        {
+            if (m_HealthInfoContainer == null) return;
+
+            string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLower();
+            bool isMenuScene = sceneName.Contains("lobby") || sceneName.Contains("login");
+            m_HealthInfoContainer.style.display = m_GameplayStatsVisible && !isMenuScene
+                ? DisplayStyle.Flex
+                : DisplayStyle.None;
         }
 
         /// <summary>
