@@ -4,6 +4,8 @@ using Unity.Netcode.Transports.UTP;
 using Unity.Services.Multiplayer;
 using Unity.Services.Lobbies;
 using Unity.Services.Lobbies.Models;
+using Epic.OnlineServices;
+using Blocks.Gameplay.Core;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -16,28 +18,52 @@ public class AutoSessionStarter : MonoBehaviour
     public const string NetModeKey = "netMode";
     public const string LanIpKey = "lanIp";
     public const string LanPortKey = "lanPort";
+    public const string EosHostPuidKey = "eosHostPuid";
+
+    private enum TransportMode { Relay, DirectLan, EosP2P }
 
     private bool m_IsHost;
     private string m_LobbyId;
-    private bool m_UseDirectIp;
+    private TransportMode m_Mode = TransportMode.Relay;
     private string m_DirectIp;
     private ushort m_DirectPort = DefaultLanPort;
+    private string m_EosHostPuid;
     private bool m_HasStarted = false;
 
     public void Setup(bool isHost, string lobbyId)
     {
         m_IsHost = isHost;
         m_LobbyId = lobbyId;
-        m_UseDirectIp = false;
+        m_Mode = TransportMode.Relay;
     }
 
     public void SetupDirectIp(bool isHost, string lobbyId, string directIp, ushort port = DefaultLanPort)
     {
         m_IsHost = isHost;
         m_LobbyId = lobbyId;
-        m_UseDirectIp = true;
+        m_Mode = TransportMode.DirectLan;
         m_DirectIp = string.IsNullOrWhiteSpace(directIp) ? DetectLocalLanIp() : directIp.Trim();
         m_DirectPort = port == 0 ? DefaultLanPort : port;
+    }
+
+    public void SetupEosP2P(bool isHost, string lobbyId, string hostPuid = null)
+    {
+        m_IsHost = isHost;
+        m_LobbyId = lobbyId;
+        m_Mode = TransportMode.EosP2P;
+        m_EosHostPuid = string.IsNullOrWhiteSpace(hostPuid) ? null : hostPuid.Trim();
+    }
+
+    /// <summary>Khôi phục NetworkTransport mặc định về UnityTransport (dùng cho Relay, LAN, và Tutorial Solo).</summary>
+    public static UnityTransport RestoreUnityTransport(NetworkManager net)
+    {
+        if (net == null) return null;
+        var utp = net.GetComponent<UnityTransport>();
+        if (utp != null && net.NetworkConfig != null)
+        {
+            net.NetworkConfig.NetworkTransport = utp;
+        }
+        return utp;
     }
 
     /// <summary>Tự động dò địa chỉ IPv4 mạng LAN nội bộ của máy (ưu tiên Wi-Fi/Ethernet 192.168.x.x / 10.x.x.x).</summary>
@@ -83,28 +109,39 @@ public class AutoSessionStarter : MonoBehaviour
         if (m_HasStarted) return;
         
         // Đợi cho đến khi sang Game Scene và NetworkManager đã sẵn sàng
-        if (!m_UseDirectIp && MultiplayerService.Instance == null) return;
+        if (m_Mode == TransportMode.Relay && MultiplayerService.Instance == null) return;
         if (NetworkManager.Singleton == null) return;
         if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.Contains("Lobby")) return;
 
         m_HasStarted = true;
         
-        // Direct IP không cần đợi SDK Lobby cleanup quá lâu
-        await Task.Delay(m_UseDirectIp ? 400 : 1500);
+        // Direct IP & EOS P2P không cần đợi SDK Lobby cleanup quá lâu
+        bool isDirectOrP2P = m_Mode != TransportMode.Relay;
+        await Task.Delay(isDirectOrP2P ? 400 : 1500);
 
         if (NetworkManager.Singleton.IsListening)
         {
             Debug.LogWarning("[AutoSessionStarter] NetworkManager was already listening! Shutting down...");
             NetworkManager.Singleton.Shutdown();
-            await Task.Delay(m_UseDirectIp ? 500 : 1500);
+            await Task.Delay(isDirectOrP2P ? 500 : 1500);
         }
 
-        if (m_UseDirectIp)
+        if (m_Mode == TransportMode.EosP2P)
+        {
+            if (m_IsHost) await StartEosHostRoutine();
+            else await StartEosClientRoutine();
+            return;
+        }
+
+        if (m_Mode == TransportMode.DirectLan)
         {
             if (m_IsHost) await StartDirectHostRoutine();
             else await StartDirectClientRoutine();
             return;
         }
+
+        // Chế độ Unity Relay: đảm bảo transport là UnityTransport
+        RestoreUnityTransport(NetworkManager.Singleton);
 
         if (m_IsHost)
         {
@@ -116,12 +153,152 @@ public class AutoSessionStarter : MonoBehaviour
         }
     }
 
+    private async Task StartEosHostRoutine()
+    {
+        try
+        {
+            string puid = !string.IsNullOrEmpty(m_EosHostPuid)
+                ? m_EosHostPuid
+                : await EosBootstrap.EnsureLoggedInAsync();
+
+            if (string.IsNullOrEmpty(puid))
+            {
+                Debug.LogWarning($"[AutoSessionStarter] EOS P2P chưa sẵn sàng ({EosBootstrap.LastError}). Tự động fallback sang Unity Relay...");
+                RestoreUnityTransport(NetworkManager.Singleton);
+                await StartHostRoutine();
+                return;
+            }
+
+            var net = NetworkManager.Singleton;
+            if (net == null) throw new System.InvalidOperationException("NetworkManager.Singleton is null.");
+
+            if (net.GetComponent<RoleBasedSpawner>() == null)
+                net.gameObject.AddComponent<RoleBasedSpawner>();
+
+            var eosTransport = net.GetComponent<EosP2PTransport>();
+            if (eosTransport == null) eosTransport = net.gameObject.AddComponent<EosP2PTransport>();
+            net.NetworkConfig.NetworkTransport = eosTransport;
+
+            GameManager.Instance?.AttachDirectLanSession();
+
+            if (!net.StartHost())
+                throw new System.InvalidOperationException("Không thể khởi động Host qua EOS P2P.");
+
+            GameManager.Instance?.AttachDirectLanSession();
+            Debug.Log($"[AutoSessionStarter] Host EOS P2P đã sẵn sàng! PUID={puid}");
+
+            if (!string.IsNullOrEmpty(m_LobbyId) && LobbyService.Instance != null)
+            {
+                try
+                {
+                    var updateOptions = new UpdateLobbyOptions
+                    {
+                        Data = new Dictionary<string, DataObject>
+                        {
+                            { NetModeKey, new DataObject(DataObject.VisibilityOptions.Public, "eos") },
+                            { EosHostPuidKey, new DataObject(DataObject.VisibilityOptions.Public, puid) },
+                            { "status", new DataObject(DataObject.VisibilityOptions.Public, "InGame") }
+                        }
+                    };
+                    await LobbyService.Instance.UpdateLobbyAsync(m_LobbyId, updateOptions);
+                }
+                catch (System.Exception ex)
+                {
+                    Debug.LogWarning($"[AutoSessionStarter] Không cập nhật được Lobby EOS info: {ex.Message}");
+                }
+            }
+
+            Destroy(gameObject);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"[AutoSessionStarter] EOS P2P Host Error: {e}. Fallback sang Unity Relay...");
+            RestoreUnityTransport(NetworkManager.Singleton);
+            await StartHostRoutine();
+        }
+    }
+
+    private async Task StartEosClientRoutine()
+    {
+        try
+        {
+            LobbySessionContext.StopHeartbeat();
+
+            string myPuid = await EosBootstrap.EnsureLoggedInAsync();
+            if (string.IsNullOrEmpty(myPuid))
+            {
+                Debug.LogWarning($"[AutoSessionStarter] Client EOS chưa sẵn sàng ({EosBootstrap.LastError}). Fallback sang Unity Relay...");
+                RestoreUnityTransport(NetworkManager.Singleton);
+                await StartClientRoutine();
+                return;
+            }
+
+            string hostPuid = m_EosHostPuid;
+            if (string.IsNullOrEmpty(hostPuid) && !string.IsNullOrEmpty(m_LobbyId))
+            {
+                for (int attempt = 0; attempt < 15 && this != null; attempt++)
+                {
+                    try
+                    {
+                        var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_LobbyId);
+                        if (lobby.Data.TryGetValue(NetModeKey, out var modeObj) &&
+                            string.Equals(modeObj.Value, "relay", System.StringComparison.OrdinalIgnoreCase))
+                        {
+                            Debug.Log("[AutoSessionStarter] Host đã fallback sang Unity Relay, Client chuyển theo Relay...");
+                            RestoreUnityTransport(NetworkManager.Singleton);
+                            await StartClientRoutine();
+                            return;
+                        }
+                        if (lobby.Data.TryGetValue(EosHostPuidKey, out var puidObj) && !string.IsNullOrEmpty(puidObj.Value))
+                        {
+                            hostPuid = puidObj.Value;
+                            break;
+                        }
+                    }
+                    catch (System.Exception ex)
+                    {
+                        Debug.LogWarning($"[AutoSessionStarter] Poll EOS PUID attempt {attempt + 1}: {ex.Message}");
+                    }
+                    await Task.Delay(1500);
+                }
+            }
+
+            if (string.IsNullOrEmpty(hostPuid))
+                throw new System.InvalidOperationException("Không nhận được EOS Host PUID từ Lobby.");
+
+            // Chờ ngắn để Host kịp mở socket P2P
+            await Task.Delay(800);
+
+            var net = NetworkManager.Singleton;
+            if (net == null) throw new System.InvalidOperationException("NetworkManager.Singleton is null.");
+
+            var eosTransport = net.GetComponent<EosP2PTransport>();
+            if (eosTransport == null) eosTransport = net.gameObject.AddComponent<EosP2PTransport>();
+            eosTransport.ServerUserIdToConnectTo = ProductUserId.FromString(hostPuid);
+            net.NetworkConfig.NetworkTransport = eosTransport;
+
+            GameManager.Instance?.AttachDirectLanSession();
+
+            Debug.Log($"[AutoSessionStarter] Client đang kết nối EOS P2P tới Host PUID={hostPuid}...");
+            if (!net.StartClient())
+                throw new System.InvalidOperationException($"Không thể kết nối Client EOS P2P tới {hostPuid}.");
+
+            GameManager.Instance?.AttachDirectLanSession();
+            Destroy(gameObject);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"[AutoSessionStarter] EOS P2P Client Error: {e}");
+            Destroy(gameObject);
+        }
+    }
+
     private async Task StartDirectHostRoutine()
     {
         try
         {
             var net = NetworkManager.Singleton;
-            var transport = net != null ? net.GetComponent<UnityTransport>() : null;
+            var transport = RestoreUnityTransport(net);
             if (transport == null)
                 throw new System.InvalidOperationException("Không tìm thấy UnityTransport trên NetworkManager.");
 
@@ -183,7 +360,7 @@ public class AutoSessionStarter : MonoBehaviour
             await Task.Delay(1000);
 
             var net = NetworkManager.Singleton;
-            var transport = net != null ? net.GetComponent<UnityTransport>() : null;
+            var transport = RestoreUnityTransport(net);
             if (transport == null)
                 throw new System.InvalidOperationException("Không tìm thấy UnityTransport trên NetworkManager.");
 
@@ -247,6 +424,7 @@ public class AutoSessionStarter : MonoBehaviour
             Debug.Log($"[AutoSessionStarter] Đã tạo Session: {session.Id}. Đang báo cho Client...");
             var updateOptions = new UpdateLobbyOptions {
                 Data = new Dictionary<string, DataObject> {
+                    { NetModeKey, new DataObject(DataObject.VisibilityOptions.Public, "relay") },
                     { "sessionId", new DataObject(DataObject.VisibilityOptions.Public, session.Id) },
                     { "status", new DataObject(DataObject.VisibilityOptions.Public, "InGame") }
                 }

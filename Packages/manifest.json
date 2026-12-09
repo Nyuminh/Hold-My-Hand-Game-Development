@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "com.playeveryware.eos": "https://github.com/EOS-Contrib/eos_plugin_for_unity_upm.git#v6.3.1",
     "com.unity.2d.sprite": "1.0.0",
     "com.unity.ai.assistant": "2.19.0-pre.2",
     "com.unity.ai.inference": "2.6.1",

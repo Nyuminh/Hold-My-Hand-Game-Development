@@ -575,6 +575,7 @@ namespace Blocks.Gameplay.Core
                     {
                         NetworkManager.Singleton.Shutdown();
                     }
+                    AutoSessionStarter.RestoreUnityTransport(NetworkManager.Singleton);
                     Destroy(NetworkManager.Singleton.gameObject);
                 }
             }

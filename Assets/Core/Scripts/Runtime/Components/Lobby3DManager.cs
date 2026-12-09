@@ -107,13 +107,16 @@ namespace Blocks.Gameplay.Core
         private Button m_MusicToggleButton;
         private Slider m_MusicSlider;
 
-        // Top bar (below music controls) — Network Mode (Relay vs LAN Direct IP)
-        private const string PrefUseLanDirect = "HMH.UseLanDirect";
+        // Top bar (below music controls) — Network Mode (EOS P2P / LAN Direct IP / Unity Relay)
+        private const string PrefNetMode = "HMH.NetMode";
         private const string PrefLanHostIp = "HMH.LanHostIp";
+        private const int NetModeEosP2P = 0;
+        private const int NetModeLanDirect = 1;
+        private const int NetModeUnityRelay = 2;
         private GameObject m_NetModeBar;
         private Button m_NetModeToggleButton;
         private TMP_InputField m_LanIpInput;
-        private bool m_UseLanDirect;
+        private int m_NetMode = NetModeEosP2P;
         private Slider m_VoiceVolumeSlider;
 
         // Bottom left — session list
@@ -1564,7 +1567,26 @@ namespace Blocks.Gameplay.Core
                 var data = CampaignLobbyData();
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "InGame");
                 string lanIp = GetSelectedLanIp();
-                if (m_UseLanDirect)
+                int activeMode = m_NetMode;
+                string hostEosPuid = null;
+
+                if (activeMode == NetModeEosP2P)
+                {
+                    ShowToast("Đang khởi tạo kết nối EOS P2P...");
+                    hostEosPuid = await EosBootstrap.EnsureLoggedInAsync();
+                    if (string.IsNullOrEmpty(hostEosPuid))
+                    {
+                        ShowToast("Chưa cấu hình EOS (5 mã) — tự chuyển sang Relay dự phòng...");
+                        activeMode = NetModeUnityRelay;
+                    }
+                }
+
+                if (activeMode == NetModeEosP2P)
+                {
+                    data[AutoSessionStarter.NetModeKey] = new DataObject(DataObject.VisibilityOptions.Public, "eos");
+                    data[AutoSessionStarter.EosHostPuidKey] = new DataObject(DataObject.VisibilityOptions.Public, hostEosPuid);
+                }
+                else if (activeMode == NetModeLanDirect)
                 {
                     data[AutoSessionStarter.NetModeKey] = new DataObject(DataObject.VisibilityOptions.Public, "lan");
                     data[AutoSessionStarter.LanIpKey] = new DataObject(DataObject.VisibilityOptions.Public, lanIp);
@@ -1579,7 +1601,11 @@ namespace Blocks.Gameplay.Core
                 StopPolling();
                 _ = RemoveSocialRoomAsync();
 
-                ShowToast(m_UseLanDirect ? $"Đang mở phòng LAN ({lanIp})..." : "Đang nạp chỉ số và Load Game Scene...");
+                ShowToast(activeMode == NetModeEosP2P
+                    ? "Đang mở phòng EOS P2P (ping ~15-35ms)..."
+                    : activeMode == NetModeLanDirect
+                        ? $"Đang mở phòng LAN ({lanIp})..."
+                        : "Đang mở phòng Relay (Singapore)...");
 
                 // Đảm bảo chỉ số nhân vật đã được nạp từ Backend trước khi load scene
                 await CharacterStatsService.EnsureLoadedAsync();
@@ -1588,7 +1614,9 @@ namespace Blocks.Gameplay.Core
                 GameObject bootstrapper = new GameObject("AutoSessionBootstrapper");
                 DontDestroyOnLoad(bootstrapper);
                 var starter = bootstrapper.AddComponent<AutoSessionStarter>();
-                if (m_UseLanDirect)
+                if (activeMode == NetModeEosP2P)
+                    starter.SetupEosP2P(true, m_CurrentLobbyId, hostEosPuid);
+                else if (activeMode == NetModeLanDirect)
                     starter.SetupDirectIp(true, m_CurrentLobbyId, lanIp, AutoSessionStarter.DefaultLanPort);
                 else
                     starter.Setup(true, m_CurrentLobbyId);
@@ -1824,10 +1852,13 @@ namespace Blocks.Gameplay.Core
         {
             if (lobbyCanvas == null || m_VoiceSettingsButton == null) return;
 
-            m_UseLanDirect = PlayerPrefs.GetInt(PrefUseLanDirect, 0) == 1;
+            m_NetMode = Mathf.Clamp(PlayerPrefs.GetInt(PrefNetMode, NetModeEosP2P), NetModeEosP2P, NetModeUnityRelay);
             string detectedIp = AutoSessionStarter.DetectLocalLanIp();
             string savedIp = PlayerPrefs.GetString(PrefLanHostIp, "");
             string initialIp = string.IsNullOrWhiteSpace(savedIp) ? detectedIp : savedIp;
+
+            // Khởi tạo sẵn EOSManager ở nền nếu đã có cấu hình
+            EosBootstrap.EnsureManager();
 
             m_NetModeBar = new GameObject("network-mode-controls", typeof(RectTransform), typeof(Image));
             var rect = (RectTransform)m_NetModeBar.transform;
@@ -1868,16 +1899,27 @@ namespace Blocks.Gameplay.Core
             {
                 if (!m_IsHost)
                 {
-                    ShowToast("Chỉ chủ phòng mới đổi được chế độ mạng Relay / LAN.");
+                    ShowToast("Chỉ chủ phòng mới đổi được chế độ mạng EOS P2P / LAN / Relay.");
                     return;
                 }
-                m_UseLanDirect = !m_UseLanDirect;
-                PlayerPrefs.SetInt(PrefUseLanDirect, m_UseLanDirect ? 1 : 0);
+                m_NetMode = (m_NetMode + 1) % 3;
+                PlayerPrefs.SetInt(PrefNetMode, m_NetMode);
                 PlayerPrefs.Save();
                 RefreshNetworkModeUI();
-                ShowToast(m_UseLanDirect
-                    ? $"Đã bật LAN Direct IP ({GetSelectedLanIp()}) — ping ~1-5ms cùng Wi-Fi/LAN."
-                    : "Đã chuyển về Unity Relay (Singapore).");
+                if (m_NetMode == NetModeEosP2P)
+                {
+                    ShowToast(EosBootstrap.IsPlatformReady
+                        ? "Mạng: EOS P2P (Online) — đục lỗ NAT ping ~15-35ms."
+                        : "Mạng: EOS P2P (chưa nhập 5 mã EOS → sẽ tự dự phòng sang Relay).");
+                }
+                else if (m_NetMode == NetModeLanDirect)
+                {
+                    ShowToast($"Mạng: LAN Direct IP ({GetSelectedLanIp()}) — ping ~1-15ms cùng Wi-Fi/LAN.");
+                }
+                else
+                {
+                    ShowToast("Mạng: Unity Relay (Dự phòng Singapore).");
+                }
             });
 
             if (m_JoinCodeInput != null)
@@ -1921,21 +1963,29 @@ namespace Blocks.Gameplay.Core
 
         private void RefreshNetworkModeUI()
         {
+            bool showIpField = m_NetMode == NetModeLanDirect && m_IsHost;
             if (m_NetModeToggleButton != null)
             {
                 m_NetModeToggleButton.interactable = m_IsHost;
+                PlaceInBar(m_NetModeToggleButton.transform, new Vector2(6f, 4f), showIpField ? new Vector2(174f, 32f) : new Vector2(360f, 32f));
                 var label = m_NetModeToggleButton.GetComponentInChildren<TextMeshProUGUI>(true);
                 if (label != null)
                 {
-                    label.text = m_UseLanDirect ? "Mạng: LAN (Direct IP)" : "Mạng: Relay (Online)";
+                    label.text = m_NetMode == NetModeEosP2P
+                        ? "Mạng: EOS P2P (Online)"
+                        : m_NetMode == NetModeLanDirect
+                            ? "Mạng: LAN (Direct IP)"
+                            : "Mạng: Relay (Dự phòng)";
                 }
-                SetButtonColor(m_NetModeToggleButton, m_UseLanDirect
-                    ? new Color(0.14f, 0.56f, 0.42f)
-                    : new Color(0.22f, 0.28f, 0.38f));
+                SetButtonColor(m_NetModeToggleButton, m_NetMode == NetModeEosP2P
+                    ? new Color(0.18f, 0.42f, 0.72f)
+                    : m_NetMode == NetModeLanDirect
+                        ? new Color(0.14f, 0.56f, 0.42f)
+                        : new Color(0.28f, 0.30f, 0.36f));
             }
             if (m_LanIpInput != null)
             {
-                m_LanIpInput.gameObject.SetActive(m_UseLanDirect && m_IsHost);
+                m_LanIpInput.gameObject.SetActive(showIpField);
                 m_LanIpInput.interactable = m_IsHost;
             }
         }
@@ -2041,9 +2091,15 @@ namespace Blocks.Gameplay.Core
                         GameObject bootstrapper = new GameObject("AutoSessionBootstrapper");
                         DontDestroyOnLoad(bootstrapper);
                         var starter = bootstrapper.AddComponent<AutoSessionStarter>();
-                        bool isLanMode = lobby.Data.TryGetValue(AutoSessionStarter.NetModeKey, out var netModeObj) &&
-                                         string.Equals(netModeObj.Value, "lan", StringComparison.OrdinalIgnoreCase);
-                        if (isLanMode)
+                        string netMode = lobby.Data.TryGetValue(AutoSessionStarter.NetModeKey, out var netModeObj)
+                            ? netModeObj.Value
+                            : "relay";
+                        if (string.Equals(netMode, "eos", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string hostPuid = lobby.Data.TryGetValue(AutoSessionStarter.EosHostPuidKey, out var puidObj) ? puidObj.Value : null;
+                            starter.SetupEosP2P(false, m_CurrentLobbyId, hostPuid);
+                        }
+                        else if (string.Equals(netMode, "lan", StringComparison.OrdinalIgnoreCase))
                         {
                             string lanIp = lobby.Data.TryGetValue(AutoSessionStarter.LanIpKey, out var ipObj) ? ipObj.Value : "127.0.0.1";
                             ushort lanPort = lobby.Data.TryGetValue(AutoSessionStarter.LanPortKey, out var portObj) && ushort.TryParse(portObj.Value, out var parsedPort)

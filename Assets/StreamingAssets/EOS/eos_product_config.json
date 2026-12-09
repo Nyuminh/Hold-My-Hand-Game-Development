@@ -1,0 +1,38 @@
+{
+  "ProductName": "Hold My Hand",
+  "ProductId": "cdae952beb71451aaa17d127ee78ee75",
+  "ProductVersion": "1",
+  "imported": true,
+  "Clients": [
+    {
+      "Value": {
+        "ClientId": "xyza7891ineSdRrO7kQ11mYxhMiqACeQ",
+        "ClientSecret": "wWv1A0KErKHGYzNrx5r5rg7i9NYP0TkjJRyx3vDMCFg",
+        "EncryptionKey": "922895156AE6E745514091EC7FAEF8C1A99400A299087CC6BC176277D8BBAE79"
+      },
+      "Name": "Client"
+    }
+  ],
+  "Environments": {
+    "Deployments": [
+      {
+        "Value": {
+          "SandboxId": {
+            "Value": "2ee8c0657c304871bb1db9969dfe64bc"
+          },
+          "DeploymentId": "658246e55d064c7b9765ac7d58f9d372"
+        },
+        "Name": "Deployment"
+      }
+    ],
+    "Sandboxes": [
+      {
+        "Value": {
+          "Value": "2ee8c0657c304871bb1db9969dfe64bc"
+        },
+        "Name": "Sandbox"
+      }
+    ]
+  },
+  "schemaVersion": "1.0"
+}
