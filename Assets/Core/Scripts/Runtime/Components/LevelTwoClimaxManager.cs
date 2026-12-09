@@ -49,8 +49,19 @@ namespace Blocks.Gameplay.Core
             originalFog = RenderSettings.fog; originalDensity = RenderSettings.fogDensity;
             originalMode = RenderSettings.fogMode; originalColor = RenderSettings.fogColor;
 
+            // Tắt mây ngay từ đầu Màn 2 cho tới khi sương mù đầm lầy đã tan hẳn (tránh mây bị cháy màu đỏ-vàng-đen).
+            SkyDomeCameraFollow.ForceHideClouds = true;
+
             // Bật sẵn FOG_EXP2 từ lúc load scene ở mật độ gần bằng 0 để GPU nạp/compile sẵn shader variant,
             // giúp lúc chèo vào vùng sương mù không bị khựng khung hình (và không làm giảm FPS).
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = MarshFogColor;
+            RenderSettings.fogDensity = originalFog ? originalDensity : PrewarmFogDensity;
+        }
+        private void Start()
+        {
+            // Chạy sau Day-Night-Manager.Initialize() để không bị ghi đè lại FogMode.Linear.
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = MarshFogColor;
@@ -60,6 +71,15 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned) return;
             bool inMarsh = boat != null && boat.transform.position.z > 150 && boat.transform.position.z < 216;
+            bool fogCleared = (west != null && east != null && west.Lit && east.Lit) ||
+                              (watermill != null && watermill.Passed) ||
+                              (boat != null && boat.transform.position.z >= 216f);
+
+            // Giữ chế độ FOG_EXP2 và màu sương chuẩn (tránh EnvironmentLightingModule của Day-Night-Manager ghi đè màu hoàng hôn/Linear).
+            if (RenderSettings.fogMode != FogMode.ExponentialSquared) RenderSettings.fogMode = FogMode.ExponentialSquared;
+            if (!RenderSettings.fog) RenderSettings.fog = true;
+            if (inMarsh) RenderSettings.fogColor = MarshFogColor;
+
             float idleDensity = originalFog ? originalDensity : PrewarmFogDensity;
             float density = inMarsh
                 ? Mathf.Lerp(0.065f, 0.005f, ((west.Lit ? 1 : 0) + (east.Lit ? 1 : 0)) / 2f)
@@ -72,6 +92,10 @@ namespace Blocks.Gameplay.Core
             {
                 RenderSettings.fogDensity = nextDensity;
             }
+
+            // Chỉ bật lại mây khi sương mù đã thực sự hết (đã thắp đủ 2 hải đăng hoặc vượt khỏi vùng đầm lầy và mật độ sương đã hạ).
+            SkyDomeCameraFollow.ForceHideClouds = !(fogCleared && nextDensity <= 0.012f);
+
             UpdateMarshCameraClipPlane(inMarsh, nextDensity);
             if (IsServer)
             {
@@ -167,6 +191,7 @@ namespace Blocks.Gameplay.Core
 
         public override void OnDestroy()
         {
+            SkyDomeCameraFollow.ForceHideClouds = false;
             RenderSettings.fog = originalFog; RenderSettings.fogDensity = originalDensity;
             RenderSettings.fogMode = originalMode; RenderSettings.fogColor = originalColor;
             if (cachedCamera != null && cameraDefaultsCaptured)

@@ -14,13 +14,20 @@ namespace Blocks.Gameplay.Core
         private const string CloudsName = "hybrid_sky_layer_cube_clouds";
         private const string StarsName = "hybrid_sky_layer_cube_stars";
 
+        /// <summary>
+        /// Khi true (ví dụ từ đầu Màn 2 cho tới khi sương mù đầm lầy tan hết), toàn bộ lớp mây sẽ bị tắt
+        /// để tránh lỗi shader mây bị cháy màu đỏ-vàng-đen khi kết hợp với sương mù.
+        /// </summary>
+        public static bool ForceHideClouds { get; set; }
+
         // Fraction of the far clip plane used as sphere radius; stars sit behind clouds.
         [SerializeField, Range(0.5f, 0.99f)] private float farClipFraction = 0.9f;
 
         private MeshFilter m_MeshFilter;
-        private Renderer m_Renderer;
+        private Renderer[] m_Renderers;
         private Camera m_Camera;
-        private bool m_IsCloudOrStarLayer;
+        private bool m_IsCloudLayer;
+        private bool m_IsStarLayer;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -34,37 +41,74 @@ namespace Blocks.Gameplay.Core
 
         private static void AttachAll()
         {
-            foreach (var filter in Object.FindObjectsByType<MeshFilter>(FindObjectsSortMode.None))
+            foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
-                string n = filter.gameObject.name;
-                float fraction = n == CloudsName ? 0.9f : n == StarsName ? 0.95f : 0f;
-                if (fraction <= 0f || filter.GetComponent<SkyDomeCameraFollow>() != null) continue;
-                filter.gameObject.AddComponent<SkyDomeCameraFollow>().farClipFraction = fraction;
+                if (r == null) continue;
+                var go = r.gameObject;
+                string n = go.name;
+                string parentName = go.transform.parent != null ? go.transform.parent.name : string.Empty;
+                string matName = r.sharedMaterial != null ? r.sharedMaterial.name : string.Empty;
+
+                bool isCloud = n == CloudsName || parentName == CloudsName ||
+                               matName.IndexOf("Clouds", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isStar = !isCloud && (n == StarsName || parentName == StarsName);
+                if (!isCloud && !isStar) continue;
+
+                var follow = go.GetComponent<SkyDomeCameraFollow>();
+                if (follow == null) follow = go.AddComponent<SkyDomeCameraFollow>();
+                follow.farClipFraction = isCloud ? 0.9f : 0.95f;
+                follow.m_IsCloudLayer = isCloud;
+                follow.m_IsStarLayer = isStar;
+                follow.ApplyCloudVisibilityNow();
             }
         }
 
         private void Awake()
         {
             m_MeshFilter = GetComponent<MeshFilter>();
-            m_Renderer = GetComponent<Renderer>();
-            m_IsCloudOrStarLayer = gameObject.name == CloudsName || gameObject.name == StarsName;
+            m_Renderers = GetComponentsInChildren<Renderer>(true);
+            string n = gameObject.name;
+            string parentName = transform.parent != null ? transform.parent.name : string.Empty;
+            m_IsCloudLayer = m_IsCloudLayer || n == CloudsName || parentName == CloudsName;
+            m_IsStarLayer = m_IsStarLayer || (!m_IsCloudLayer && (n == StarsName || parentName == StarsName));
+            ApplyCloudVisibilityNow();
+        }
+
+        private bool ShouldHide()
+        {
+            bool denseFog = RenderSettings.fog && RenderSettings.fogMode != FogMode.Linear && RenderSettings.fogDensity > 0.01f;
+            if (m_IsCloudLayer) return ForceHideClouds || denseFog;
+            if (m_IsStarLayer) return denseFog;
+            return false;
+        }
+
+        private void ApplyCloudVisibilityNow()
+        {
+            if (m_Renderers == null || m_Renderers.Length == 0) m_Renderers = GetComponentsInChildren<Renderer>(true);
+            bool hide = ShouldHide();
+            for (int i = 0; i < m_Renderers.Length; i++)
+            {
+                var r = m_Renderers[i];
+                if (r != null && r.enabled == hide) r.enabled = !hide;
+            }
         }
 
         private void LateUpdate()
         {
+            if (m_IsCloudLayer || m_IsStarLayer)
+            {
+                bool hide = ShouldHide();
+                if (m_Renderers == null || m_Renderers.Length == 0) m_Renderers = GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < m_Renderers.Length; i++)
+                {
+                    var r = m_Renderers[i];
+                    if (r != null && r.enabled == hide) r.enabled = !hide;
+                }
+                if (hide) return;
+            }
+
             if (m_Camera == null || !m_Camera.isActiveAndEnabled) m_Camera = Camera.main;
             if (m_Camera == null || m_MeshFilter == null || m_MeshFilter.sharedMesh == null) return;
-
-            // Tắt mây/sao khi đang ở trong sương mù dày (tránh lỗi shader mây đổi màu đen-đỏ-vàng khi thu hẹp farClipPlane)
-            if (m_IsCloudOrStarLayer && m_Renderer != null)
-            {
-                bool hideInDenseFog = RenderSettings.fog && RenderSettings.fogDensity > 0.01f;
-                if (m_Renderer.enabled == hideInDenseFog)
-                {
-                    m_Renderer.enabled = !hideInDenseFog;
-                }
-                if (hideInDenseFog) return;
-            }
 
             // Mesh is a rounded cube: farthest vertex is ~3% beyond the axis extent.
             float meshRadius = m_MeshFilter.sharedMesh.bounds.extents.x * 1.04f;
