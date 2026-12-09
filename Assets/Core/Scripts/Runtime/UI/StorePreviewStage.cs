@@ -61,7 +61,7 @@ namespace Blocks.Gameplay.Core
 
             m_PreviewCamera = camGo.AddComponent<Camera>();
             m_PreviewCamera.clearFlags = CameraClearFlags.SolidColor;
-            m_PreviewCamera.backgroundColor = new Color(0.10f, 0.11f, 0.13f, 1f); // Neutral dark gray matching monochrome UI
+            m_PreviewCamera.backgroundColor = new Color(0.05f, 0.06f, 0.085f, 1f); // Khớp nền khung preview của cửa hàng
             m_PreviewCamera.fieldOfView = 30f;
             m_PreviewCamera.nearClipPlane = 0.1f;
             m_PreviewCamera.farClipPlane = 20f;
@@ -234,7 +234,8 @@ namespace Blocks.Gameplay.Core
         {
             if (m_ModelRotator != null)
             {
-                m_ModelRotator.localRotation = Quaternion.identity;
+                // Camera đứng phía -Z nhìn về +Z: quay model 180° để mặt nhân vật hướng vào camera.
+                m_ModelRotator.localRotation = Quaternion.Euler(0f, 180f, 0f);
             }
         }
 

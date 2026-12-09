@@ -236,18 +236,18 @@ namespace Blocks.Gameplay.Core
                     title = string.Empty,
                     detail = string.Empty,
                     subNote = string.Empty,
-                    footerStatus = footer
+                    footerStatus = GameLocalization.Tr(footer)
                 };
             }
 
             return new QuestSnapshot
             {
                 hasQuest = true,
-                stageTag = best.stageTag,
-                title = best.title,
-                detail = best.detail,
-                subNote = best.subNote,
-                footerStatus = footer
+                stageTag = GameLocalization.Tr(best.stageTag),
+                title = GameLocalization.Tr(best.title),
+                detail = GameLocalization.Tr(best.detail),
+                subNote = GameLocalization.Tr(best.subNote),
+                footerStatus = GameLocalization.Tr(footer)
             };
         }
 
@@ -262,10 +262,10 @@ namespace Blocks.Gameplay.Core
             return new NoticeSnapshot
             {
                 hasPrompt = !string.IsNullOrEmpty(prompt),
-                promptText = prompt,
+                promptText = GameLocalization.Tr(prompt),
                 promptKind = promptKind,
                 hasNotice = hasTimed,
-                noticeText = hasTimed ? s_TimedNoticeText : null,
+                noticeText = hasTimed ? GameLocalization.Tr(s_TimedNoticeText) : null,
                 noticeKind = s_TimedNoticeKind
             };
         }
@@ -276,12 +276,12 @@ namespace Blocks.Gameplay.Core
             string continuous = GetBestText(s_RedAlerts, now, out _);
             if (!string.IsNullOrEmpty(continuous))
             {
-                return continuous;
+                return GameLocalization.Tr(continuous);
             }
 
             if (!string.IsNullOrEmpty(s_TimedRedAlertText) && now < s_TimedRedAlertUntil)
             {
-                return s_TimedRedAlertText;
+                return GameLocalization.Tr(s_TimedRedAlertText);
             }
 
             s_TimedRedAlertText = null;

@@ -164,9 +164,9 @@ namespace Blocks.Gameplay.Core
             switch (phase)
             {
                 case Phase.WaitingForPlayers:
-                    Centered($"Đang chờ người chơi còn lại vào màn...\n({Mathf.Min(SpawnedPlayerCount(), RequiredPlayers)}/{RequiredPlayers}){Dots()}");
+                    Centered(GameLocalization.Tr($"Đang chờ người chơi còn lại vào màn...\n({Mathf.Min(SpawnedPlayerCount(), RequiredPlayers)}/{RequiredPlayers}){Dots()}"));
 #if UNITY_EDITOR
-                    if (GUI.Button(new Rect(Screen.width - 230, Screen.height - 70, 200, 44), "Bỏ chờ (Editor)", buttonStyle)) BeginStory();
+                    if (GUI.Button(new Rect(Screen.width - 230, Screen.height - 70, 200, 44), GameLocalization.Tr("Bỏ chờ (Editor)"), buttonStyle)) BeginStory();
 #endif
                     break;
                 case Phase.Story:
@@ -187,8 +187,8 @@ namespace Blocks.Gameplay.Core
             float h = Mathf.Max(30, Screen.height * 0.042f), w = h * 3.2f, margin = h * 0.6f;
             bool last = index == slides.Length - 1;
             GUI.Label(new Rect(margin, Screen.height - h - margin, w, h), $"{index + 1} / {slides.Length}", textStyle);
-            if (GUI.Button(new Rect(Screen.width - w - margin, Screen.height - h - margin, w, h), last ? "Bắt đầu  »" : "Tiếp tục  »", buttonStyle)) Next();
-            if (GUI.Button(new Rect(Screen.width - 2 * w - 2 * margin, Screen.height - h - margin, w, h), "Bỏ qua", buttonStyle)) FinishLocal();
+            if (GUI.Button(new Rect(Screen.width - w - margin, Screen.height - h - margin, w, h), GameLocalization.Tr(last ? "Bắt đầu  »" : "Tiếp tục  »"), buttonStyle)) Next();
+            if (GUI.Button(new Rect(Screen.width - 2 * w - 2 * margin, Screen.height - h - margin, w, h), GameLocalization.Tr("Bỏ qua"), buttonStyle)) FinishLocal();
 
             var e = Event.current;
             if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.Space || e.keyCode == KeyCode.Return ||

@@ -565,7 +565,6 @@ namespace Blocks.Gameplay.Core
         /// </summary>
         public void RequestTeleport(Vector3 position)
         {
-            if (!Debug.isDebugBuild) return;
             if (!IsSpawned || CanCommitToTransform) SetPosition(position);
             else DebugTeleportRpc(position);
         }
@@ -573,7 +572,6 @@ namespace Blocks.Gameplay.Core
         [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Everyone)]
         private void DebugTeleportRpc(Vector3 position)
         {
-            if (!Debug.isDebugBuild) return;
             SetPosition(position);
         }
 

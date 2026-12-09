@@ -104,8 +104,9 @@ namespace Blocks.Gameplay.Core
 
             // Nằm gọn trong dải y = 2..20 để không đè lên các HUD khác bắt đầu từ (20, 20).
             var rect = new Rect(12f, 2f, 320f, 18f);
-            GUI.Label(new Rect(rect.x + 1f, rect.y + 1f, rect.width, rect.height), m_Text, m_ShadowStyle);
-            GUI.Label(rect, m_Text, m_Style);
+            string shown = GameLocalization.Tr(m_Text);
+            GUI.Label(new Rect(rect.x + 1f, rect.y + 1f, rect.width, rect.height), shown, m_ShadowStyle);
+            GUI.Label(rect, shown, m_Style);
         }
     }
 }

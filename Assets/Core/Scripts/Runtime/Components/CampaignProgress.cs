@@ -4,23 +4,31 @@ using UnityEngine;
 
 namespace Blocks.Gameplay.Core
 {
-    // Campaign progress is stored per account on the backend (GET/PUT /game/me/campaign) so it follows
-    // the player to any machine. Levels unlock in order: level N needs every earlier level completed.
+    // Progress lives in named save slots on the backend (/game/me/saves). In the lobby the host picks
+    // "Game mới" (new named slot, starts at level 1) or "Tiếp tục" (an existing slot) before creating the room.
+    // Only the host has an active slot: invited players play the host's slot and never write their own.
     // PlayerPrefs is only an offline fallback (not logged in, e.g. editor validation runs).
-    // The room host selects the start; Netcode replicates the result.
     public static class CampaignProgress
     {
         [Serializable] private class Param { public string key; public float value; }
         [Serializable] private class QuestParam { public string quest; public string key; public float value; }
         [Serializable] private class Chapter { public string scene; public string[] quests; public Param[] @params; public QuestParam[] questParams; }
         [Serializable] private class Catalog { public Chapter[] chapters; }
-        [Serializable] private class ChapterProgress { public string scene; public int checkpoint; public bool completed; public bool unlocked; }
-        [Serializable] private class Progress { public string lastScene; public ChapterProgress[] chapters; }
+        [Serializable] public class ChapterProgress { public string scene; public int checkpoint; public bool completed; public bool unlocked; }
+        /// <summary>A named save slot ("phiên lưu"). lastScene/checkpoint is where Continue resumes.</summary>
+        [Serializable] public class SaveSlot
+        {
+            public string id; public string name; public string lastScene; public int checkpoint;
+            public string createdAt; public string updatedAt; public ChapterProgress[] chapters;
+            public int ResumeLevel { get { int level = Level(lastScene); return level >= 1 ? level : 1; } }
+        }
+        [Serializable] private class SlotList { public int max; public SaveSlot[] saves; }
+        [Serializable] private class CreateRequest { public string name; }
         [Serializable] private class SaveRequest { public string scene; public int checkpoint; public bool completed; }
 
-        private const string ProgressEndpoint = "/game/me/campaign";
+        private const string SavesEndpoint = "/game/me/saves";
         private static Catalog catalog;
-        private static Progress progress;
+        private static SaveSlot progress;
         private static string progressOwner;
         private static Task inFlight;
         private static Task saveQueue = Task.CompletedTask;
@@ -40,22 +48,60 @@ namespace Blocks.Gameplay.Core
             await LoadProgress();
         }
 
+        // Refreshes the active slot (if any) from the server.
         private static async Task LoadProgress()
         {
-            if (!ApiClient.IsLoggedIn) { progress = null; progressOwner = null; return; }
-            string owner = ApiClient.UserId;
-            RetryPendingCompletions(owner);
+            var slot = Current;
+            if (slot == null) return;
+            string owner = progressOwner, id = slot.id;
+            RetryPendingCompletions(owner, slot);
             // Let queued saves land first so a refresh never rolls back a fresh checkpoint.
             await saveQueue;
-            var result = JsonUtility.FromJson<Progress>(await ApiClient.GetAsync(ProgressEndpoint));
-            if (result?.chapters == null) throw new InvalidOperationException("Tiến trình chơi không hợp lệ.");
-            if (owner != ApiClient.UserId) return; // Account changed while loading.
+            SaveSlot result;
+            try { result = JsonUtility.FromJson<SaveSlot>(await ApiClient.GetAsync(SavesEndpoint + "/" + id)); }
+            catch (ApiException ex) when (ex.StatusCode == 404)
+            {
+                if (ActiveSlot?.id == id) ClearSlot(); // Deleted from another machine.
+                throw new InvalidOperationException("Phiên lưu không còn tồn tại.");
+            }
+            if (result?.chapters == null) throw new InvalidOperationException("Phiên lưu không hợp lệ.");
+            if (owner != ApiClient.UserId || ActiveSlot?.id != id) return; // Account/slot changed while loading.
             progress = result;
-            progressOwner = owner;
         }
 
-        private static Progress Current =>
+        private static SaveSlot Current =>
             progress != null && ApiClient.IsLoggedIn && progressOwner == ApiClient.UserId ? progress : null;
+
+        /// <summary>The host's chosen save slot; null for invited players and before choosing.</summary>
+        public static SaveSlot ActiveSlot => Current;
+
+        public static void UseSlot(SaveSlot slot)
+        {
+            progress = slot;
+            progressOwner = slot == null ? null : ApiClient.UserId;
+        }
+
+        public static void ClearSlot() => UseSlot(null);
+
+        public static async Task<SaveSlot[]> ListSlots()
+        {
+            var list = JsonUtility.FromJson<SlotList>(await ApiClient.GetAsync(SavesEndpoint));
+            return list?.saves ?? Array.Empty<SaveSlot>();
+        }
+
+        /// <summary>Creates a new slot that starts from the first level.</summary>
+        public static async Task<SaveSlot> CreateSlot(string name)
+        {
+            var slot = JsonUtility.FromJson<SaveSlot>(await ApiClient.PostAsync(SavesEndpoint, JsonUtility.ToJson(new CreateRequest { name = name })));
+            if (slot?.chapters == null || string.IsNullOrEmpty(slot.id)) throw new InvalidOperationException("Không tạo được phiên lưu.");
+            return slot;
+        }
+
+        public static async Task DeleteSlot(string id)
+        {
+            await ApiClient.DeleteAsync(SavesEndpoint + "/" + id);
+            if (ActiveSlot?.id == id) ClearSlot();
+        }
 
         private static ChapterProgress Find(int level)
         {
@@ -70,12 +116,7 @@ namespace Blocks.Gameplay.Core
         public static bool Unlocked(int level)
         {
             if (!Available(level)) return false;
-            if (ApiClient.IsLoggedIn)
-            {
-                // Progress failed to load: only the first playable level stays open.
-                if (Current == null) return level == NextAvailable(0);
-                return Find(level)?.unlocked == true;
-            }
+            if (Current != null) return Find(level)?.unlocked == true;
             for (int i = 1; i < level; i++) if (Available(i) && !Completed(i)) return false;
             return true;
         }
@@ -162,54 +203,51 @@ namespace Blocks.Gameplay.Core
             PlayerPrefs.Save();
             if (completed) AchievementTracker.NotifyChapterCompleted(level);
 
-            // Optimistic local update so the lobby reflects the save before the server answers.
+            // Invited players (no active slot) play the host's save and keep nothing on the server.
             var current = Current;
-            var item = Find(level);
-            if (item != null)
-            {
-                item.checkpoint = checkpoint;
-                item.completed |= completed;
-                bool open = true;
-                foreach (var chapter in current.chapters) { chapter.unlocked |= open; open &= chapter.completed; }
-                // A guest may play the host's level while it is still locked for them; keep Continue on an open level.
-                if (item.unlocked) current.lastScene = Scene(level);
-            }
+            if (current == null) return;
 
-            if (!ApiClient.IsLoggedIn) return;
+            // Optimistic local update so the lobby reflects the save before the server answers.
+            var item = Find(level);
+            if (item != null) { item.checkpoint = checkpoint; item.completed |= completed; }
+            current.lastScene = Scene(level);
+            current.checkpoint = checkpoint;
+
             var body = new SaveRequest { scene = Scene(level), checkpoint = checkpoint, completed = completed };
-            saveQueue = Send(saveQueue, ApiClient.UserId, body);
+            saveQueue = Send(saveQueue, progressOwner, current.id, body);
         }
 
         // Saves run one at a time, in order, on the main thread (UnityWebRequest requirement).
-        private static async Task Send(Task previous, string owner, SaveRequest body)
+        private static async Task Send(Task previous, string owner, string slotId, SaveRequest body)
         {
             await previous;
             if (!ApiClient.IsLoggedIn || owner != ApiClient.UserId) return;
             try
             {
-                var result = JsonUtility.FromJson<Progress>(await ApiClient.PutAsync(ProgressEndpoint, JsonUtility.ToJson(body)));
-                if (result?.chapters != null && owner == ApiClient.UserId) { progress = result; progressOwner = owner; }
-                if (body.completed) PlayerPrefs.DeleteKey(PendingKey(owner, body.scene));
+                var result = JsonUtility.FromJson<SaveSlot>(await ApiClient.PutAsync(SavesEndpoint + "/" + slotId, JsonUtility.ToJson(body)));
+                if (result?.chapters != null && owner == ApiClient.UserId && ActiveSlot?.id == slotId) progress = result;
+                if (body.completed) PlayerPrefs.DeleteKey(PendingKey(owner, slotId, body.scene));
             }
             catch (Exception ex)
             {
-                // A lost checkpoint is replaced by the next save, but a lost victory would re-lock
-                // the next level, so remember it and retry on the next refresh.
-                if (body.completed) { PlayerPrefs.SetInt(PendingKey(owner, body.scene), 1); PlayerPrefs.Save(); }
+                // A lost checkpoint is replaced by the next save, but a lost victory must not vanish,
+                // so remember it and retry on the next refresh.
+                if (body.completed) { PlayerPrefs.SetInt(PendingKey(owner, slotId, body.scene), 1); PlayerPrefs.Save(); }
                 Debug.LogWarning("[Campaign] Chưa lưu được tiến trình lên server: " + ex.Message);
             }
         }
 
-        private static string PendingKey(string owner, string scene) => "HMH.Campaign.PendingComplete." + owner + "." + scene;
+        private static string PendingKey(string owner, string slotId, string scene) =>
+            "HMH.Campaign.PendingComplete." + owner + "." + slotId + "." + scene;
 
-        private static void RetryPendingCompletions(string owner)
+        private static void RetryPendingCompletions(string owner, SaveSlot slot)
         {
             for (int level = 1; level <= 3; level++)
             {
                 string scene = Scene(level);
-                if (PlayerPrefs.GetInt(PendingKey(owner, scene), 0) != 1) continue;
+                if (PlayerPrefs.GetInt(PendingKey(owner, slot.id, scene), 0) != 1) continue;
                 var body = new SaveRequest { scene = scene, checkpoint = SavedCheckpoint(level), completed = true };
-                saveQueue = Send(saveQueue, owner, body);
+                saveQueue = Send(saveQueue, owner, slot.id, body);
             }
         }
 
@@ -222,6 +260,18 @@ namespace Blocks.Gameplay.Core
             int checkpoint = requestedLevel == level ? requestedCheckpoint : 0;
             requestedLevel = 0;
             return checkpoint;
+        }
+        /// <summary>Where Continue starts for a slot: a finished level moves on to the next one.</summary>
+        public static void ResumePoint(SaveSlot slot, out int level, out int checkpoint)
+        {
+            level = slot.ResumeLevel;
+            checkpoint = Clamp(level, slot.checkpoint);
+            if (checkpoint < Final(level)) return;
+            int next = NextAvailable(level);
+            if (next == 0) return;
+            var item = slot.chapters == null ? null : Array.Find(slot.chapters, c => c.scene == Scene(next));
+            level = next;
+            checkpoint = item == null || item.checkpoint >= Final(next) ? 0 : Clamp(next, item.checkpoint);
         }
         public static string Description(int level, int checkpoint) => "Màn " + level + " · " +
             (checkpoint >= Final(level) ? "Đã hoàn thành" : "Chặng " + (checkpoint + 1));

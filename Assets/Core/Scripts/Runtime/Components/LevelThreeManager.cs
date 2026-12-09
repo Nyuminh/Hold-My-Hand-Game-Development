@@ -182,7 +182,7 @@ namespace Blocks.Gameplay.Core
             string text = CrewAlertText();
             if (text == null) return;
             var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), text, style);
+            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), GameLocalization.Tr(text), style);
         }
 
         static bool BothBeyond(Transform marker)
@@ -230,6 +230,9 @@ namespace Blocks.Gameplay.Core
         [Rpc(SendTo.Everyone)]
         void PlaceCrewRpc(int index)
         {
+            // Freeze the tether locally first: this RPC arrives before `suspended`/partner positions replicate,
+            // and the stale "crew falling" state would otherwise drag the Child back toward the old Dad position.
+            tether.BeginRespawnGrace();
             // AllPlayers (not All): an eliminated player must be revived here too, together with the other one.
             foreach (var actor in LevelTwoActors.AllPlayers)
             {

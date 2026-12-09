@@ -10,6 +10,20 @@ namespace Blocks.Gameplay.Core
         // Rút ngắn dây xích 3m (từ 9.5m xuống 6.5m) theo yêu cầu người dùng
         public const float Length = 6.5f;
         const float RespawnDelay = 3f;
+        // After a checkpoint teleport, the teleport RPC lands before the replicated `suspended` value and the
+        // partner's new position. Ignore the tether for a moment so stale data can't drag a player back.
+        const float RespawnGrace = 1.5f;
+        // Per-frame displacement above this is treated as a teleport, not movement.
+        const float TeleportJump = 5f;
+        // Both players must stay settled this long before the chain is re-attached.
+        const float StableSeconds = .75f;
+        float graceUntil = -1f;
+        bool detached = true;
+        float stableSince = -1f;
+        Vector3 lastDadPos, lastChildPos;
+        CorePlayerManager trackedDad, trackedChild;
+        /// <summary>True while the chain is temporarily detached after a respawn/teleport.</summary>
+        public bool IsDetached => detached;
         public GameObject chainModel;
         public AudioClip clink;
         [Tooltip("Tiếng xích loop: càng căng/càng lắc càng to và gắt (3D, đặt ở giữa dây).")]
@@ -143,6 +157,24 @@ namespace Blocks.Gameplay.Core
                 if (!dad || !child) { FadeRattle(); if (IsServer) ClearCatch(); return; }
                 dadHand = Hand(dad, HumanBodyBones.RightHand);
                 childHand = Hand(child, HumanBodyBones.LeftHand);
+                // A player (re)spawned: detach the chain until the pair is settled again.
+                Detach(RespawnGrace);
+            }
+
+            // Any sudden position jump (checkpoint respawn, debug/tool teleport, late network snap)
+            // detaches the chain; it is only re-attached once both players are stable.
+            DetectTeleport();
+            if (detached && !TryReattach())
+            {
+                caughtEdge = null;
+                wasTaut = false;
+                pullKeyWasDown = false;
+                if (IsServer && (suspended.Value != 0 || hauling.Value)) ClearCatch();
+                ReleaseStance();
+                dad.GetComponentInChildren<CoreAnimator>()?.SetPullingRope(false);
+                chain?.Hide();
+                FadeRattle();
+                return;
             }
 
             Vector3 a = Anchor(dad, dadHand), b = Anchor(child, childHand);
@@ -467,8 +499,52 @@ namespace Blocks.Gameplay.Core
             UpdateDadPullAnimation();
         }
 
+        /// <summary>Call on every peer right before a checkpoint teleport.</summary>
+        public void BeginRespawnGrace() => Detach(RespawnGrace);
+
+        /// <summary>Detach the chain locally; it re-attaches by itself once both players are stable.</summary>
+        public void Detach(float minSeconds)
+        {
+            detached = true;
+            stableSince = -1f;
+            graceUntil = Mathf.Max(graceUntil, Time.time + minSeconds);
+        }
+
+        void DetectTeleport()
+        {
+            Vector3 d = dad.transform.position, c = child.transform.position;
+            if (trackedDad == dad && trackedChild == child &&
+                ((d - lastDadPos).sqrMagnitude > TeleportJump * TeleportJump ||
+                 (c - lastChildPos).sqrMagnitude > TeleportJump * TeleportJump))
+                Detach(.5f);
+            trackedDad = dad; trackedChild = child;
+            lastDadPos = d; lastChildPos = c;
+        }
+
+        bool TryReattach()
+        {
+            bool stable = Time.time >= graceUntil &&
+                // Wait for the server's reset to replicate, so a stale "falling" state can't grab anyone.
+                suspended.Value == 0 && !hauling.Value &&
+                Supported(dad) && Supported(child) &&
+                (abyss == null || (!abyss.Below(dad.transform) && !abyss.Below(child.transform))) &&
+                Vector3.Distance(dad.transform.position, child.transform.position) <= Length - .5f;
+            if (!stable) { stableSince = -1f; return false; }
+            if (stableSince < 0f) { stableSince = Time.time; return false; }
+            if (Time.time - stableSince < StableSeconds) return false;
+            detached = false;
+            ResetDeployedLength();
+            return true;
+        }
+
+        void ResetDeployedLength()
+        {
+            if (IsServer && !Mathf.Approximately(deployedLength.Value, Length)) deployedLength.Value = Length;
+        }
+
         public void ResetForCheckpoint()
         {
+            BeginRespawnGrace();
             if (IsServer) ClearCatch();
             chain?.Hide();
             UpdateDadPullAnimation();

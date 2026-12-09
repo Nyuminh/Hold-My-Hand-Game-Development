@@ -149,17 +149,19 @@ namespace Blocks.Gameplay.Core
 
         private TMP_FontAsset m_FontAsset;
 
-        // ─── Palette Constants: Monochrome (Xám - Trắng - Khung Trắng) ────
-        private static readonly Color ModalBgColor = new Color(0.08f, 0.09f, 0.11f, 0.98f);     // Nền xám đậm #14171C
-        private static readonly Color HeaderBgColor = new Color(0.06f, 0.07f, 0.08f, 1f);       // Nền xám header #0F1214
-        private static readonly Color CardBgColor = new Color(0.12f, 0.13f, 0.16f, 1f);         // Nền xám card #1F2129
-        private static readonly Color CardBgSelected = new Color(0.18f, 0.20f, 0.24f, 1f);      // Nền xám card được chọn
-        private static readonly Color PanelInnerBg = new Color(0.09f, 0.10f, 0.12f, 1f);        // Nền khung chứa #171A1F
-        private static readonly Color BorderWhite = Color.white;                                // Viền trắng thuần
-        private static readonly Color BorderSubtle = new Color(0.45f, 0.48f, 0.54f, 1f);        // Viền phụ xám sáng
-        private static readonly Color ButtonDarkBg = new Color(0.14f, 0.15f, 0.18f, 1f);        // Nền nút xám đậm
-        private static readonly Color TextWhite = Color.white;                                  // Chữ trắng
-        private static readonly Color TextMuted = new Color(0.78f, 0.81f, 0.86f, 1f);           // Chữ xám trắng sáng
+        // ─── Palette: cùng tông nút Lobby (nền đen xanh, điểm nhấn vàng, chữ trắng) ────
+        private static readonly Color ModalBgColor = new Color(0.039f, 0.047f, 0.071f, 0.97f);  // Nền đen xanh như nút lobby
+        private static readonly Color HeaderBgColor = new Color(0.025f, 0.03f, 0.045f, 1f);     // Header tối hơn
+        private static readonly Color CardBgColor = new Color(0.07f, 0.085f, 0.115f, 1f);       // Nền card
+        private static readonly Color CardBgSelected = new Color(0.11f, 0.13f, 0.17f, 1f);      // Nền card được chọn
+        private static readonly Color PanelInnerBg = new Color(0.05f, 0.06f, 0.085f, 1f);       // Nền khung chứa
+        private static readonly Color BorderWhite = new Color(0.30f, 0.35f, 0.43f, 1f);         // Viền chính (xanh xám)
+        private static readonly Color BorderSubtle = new Color(0.17f, 0.20f, 0.26f, 1f);        // Viền phụ
+        private static readonly Color ButtonDarkBg = new Color(0.09f, 0.11f, 0.15f, 1f);        // Nền nút phụ
+        private static readonly Color AccentGold = MenuButtonFactory.PrimaryColor;              // Vàng của nút chính lobby
+        private static readonly Color TextOnGold = new Color(0.08f, 0.06f, 0.02f, 1f);          // Chữ tối trên nền vàng
+        private static readonly Color TextWhite = new Color(0.94f, 0.94f, 0.96f, 1f);           // Chữ trắng
+        private static readonly Color TextMuted = new Color(0.66f, 0.71f, 0.78f, 1f);           // Chữ phụ
 
         private void Awake()
         {
@@ -243,43 +245,25 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        public const float TopStoreX = -310f;   // CỬA HÀNG: x -310..-475
+        public const float TopCoinX = -485f;    // Coins:    x -485..-645
+        public const float TopHomeX = -1419f;   // TRANG CHỦ (Lobby3DManager): x -1419..-1584
+
         private void BindOrBuildLobbyTriggers()
         {
             // 1. Nút CỬA HÀNG (Khung trắng, nền xám, chữ trắng)
-            var existingTopBtn = lobbyCanvas.transform.Find("store-button-top");
-            if (existingTopBtn == null)
-            {
-                var btnGo = CreateBorderedButton(lobbyCanvas.transform, "store-button-top", "CỬA HÀNG", new Vector2(165, 42), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
-                var rt = btnGo.GetComponent<RectTransform>();
-                rt.anchorMin = rt.anchorMax = new Vector2(1f, 1f);
-                rt.pivot = new Vector2(1f, 1f);
-                rt.anchoredPosition = new Vector2(-235f, -20f);
-                m_TopStoreButton = btnGo.GetComponent<Button>();
-            }
-            else
-            {
-                m_TopStoreButton = existingTopBtn.GetComponent<Button>();
-            }
+            // Hàng nút góc trên phải nằm bên trái room-info-panel (x -32..-292) để không che thông tin phòng.
+            m_TopStoreButton = MenuButtonFactory.CreateAnchored(lobbyCanvas.transform, "store-button-top", "CỬA HÀNG",
+                new Vector2(165f, 42f), new Vector2(1f, 1f), new Vector2(TopStoreX, -20f));
+            ((RectTransform)m_TopStoreButton.transform).anchoredPosition = new Vector2(TopStoreX, -20f);
             m_TopStoreButton.onClick.RemoveAllListeners();
             m_TopStoreButton.onClick.AddListener(OpenStore);
 
             // 2. Huy hiệu Coins (Khung trắng, nền xám, chữ trắng)
-            var existingCoinBadge = lobbyCanvas.transform.Find("coin-badge-button");
-            if (existingCoinBadge == null)
-            {
-                var badgeGo = CreateBorderedButton(lobbyCanvas.transform, "coin-badge-button", $"Coins: {m_CurrentCoins:N0}", new Vector2(160, 42), ButtonDarkBg, BorderWhite, TextWhite, 1.5f);
-                var rt = badgeGo.GetComponent<RectTransform>();
-                rt.anchorMin = rt.anchorMax = new Vector2(1f, 1f);
-                rt.pivot = new Vector2(1f, 1f);
-                rt.anchoredPosition = new Vector2(-410f, -20f);
-                m_CoinBadgeButton = badgeGo.GetComponent<Button>();
-                m_CoinBadgeText = badgeGo.GetComponentInChildren<TextMeshProUGUI>();
-            }
-            else
-            {
-                m_CoinBadgeButton = existingCoinBadge.GetComponent<Button>();
-                m_CoinBadgeText = existingCoinBadge.GetComponentInChildren<TextMeshProUGUI>();
-            }
+            m_CoinBadgeButton = MenuButtonFactory.CreateAnchored(lobbyCanvas.transform, "coin-badge-button", $"Coins: {m_CurrentCoins:N0}",
+                new Vector2(160f, 42f), new Vector2(1f, 1f), new Vector2(TopCoinX, -20f));
+            ((RectTransform)m_CoinBadgeButton.transform).anchoredPosition = new Vector2(TopCoinX, -20f);
+            m_CoinBadgeText = m_CoinBadgeButton.GetComponentInChildren<TextMeshProUGUI>();
             m_CoinBadgeButton.onClick.RemoveAllListeners();
             m_CoinBadgeButton.onClick.AddListener(OpenTopup);
         }
@@ -369,7 +353,7 @@ namespace Blocks.Gameplay.Core
             modeSepRt.sizeDelta = new Vector2(0, 1.5f);
 
             // Mode Buttons
-            var modeStoreGo = CreateBorderedButton(modeBar.transform, "mode-store", "CỬA HÀNG", new Vector2(210, 38), Color.white, BorderWhite, Color.black, 1.5f);
+            var modeStoreGo = CreateBorderedButton(modeBar.transform, "mode-store", "CỬA HÀNG", new Vector2(210, 38), AccentGold, AccentGold, TextOnGold, 1.5f);
             var msRt = modeStoreGo.GetComponent<RectTransform>();
             msRt.anchorMin = msRt.anchorMax = new Vector2(0f, 0.5f);
             msRt.pivot = new Vector2(0f, 0.5f);
@@ -388,7 +372,7 @@ namespace Blocks.Gameplay.Core
             m_ModeCollectionBtn.onClick.AddListener(() => SwitchMode(ViewMode.Collection));
 
             // Role Filter Sub-Tabs: [Tất Cả], [Cha], [Con]
-            var filterAllGo = CreateBorderedButton(modeBar.transform, "tab-all", "Tất Cả", new Vector2(110, 34), Color.white, BorderWhite, Color.black, 1.5f);
+            var filterAllGo = CreateBorderedButton(modeBar.transform, "tab-all", "Tất Cả", new Vector2(110, 34), AccentGold, AccentGold, TextOnGold, 1.5f);
             var faRt = filterAllGo.GetComponent<RectTransform>();
             faRt.anchorMin = faRt.anchorMax = new Vector2(1f, 0.5f);
             faRt.pivot = new Vector2(1f, 0.5f);
@@ -518,7 +502,7 @@ namespace Blocks.Gameplay.Core
             PlaceRow(m_PreviewSkinPriceText.rectTransform, 70, 38);
             m_PreviewSkinPriceText.textWrappingMode = TextWrappingModes.Normal;
 
-            var actionBtnGo = CreateBorderedButton(rightInner, "action-btn", "MUA", new Vector2(230, 42), Color.white, BorderWhite, Color.black, 1.5f);
+            var actionBtnGo = CreateBorderedButton(rightInner, "action-btn", "MUA", new Vector2(230, 42), AccentGold, AccentGold, TextOnGold, 1.5f);
             var actionRt = actionBtnGo.GetComponent<RectTransform>();
             actionRt.anchorMin = actionRt.anchorMax = new Vector2(0.5f, 0f);
             actionRt.pivot = new Vector2(0.5f, 0f);
@@ -631,7 +615,7 @@ namespace Blocks.Gameplay.Core
             t2Rt.anchoredPosition = new Vector2(24, -18);
             t2Rt.sizeDelta = new Vector2(350, 30);
 
-            var btn = CreateBorderedButton(inner, "buy-btn", price + " (Test Pay)", new Vector2(200, 44), Color.white, BorderWhite, Color.black, 1.5f);
+            var btn = CreateBorderedButton(inner, "buy-btn", price + " (Test Pay)", new Vector2(200, 44), AccentGold, AccentGold, TextOnGold, 1.5f);
             var btnRt = btn.GetComponent<RectTransform>();
             btnRt.anchorMin = btnRt.anchorMax = new Vector2(1f, 0.5f);
             btnRt.pivot = new Vector2(1f, 0.5f);
@@ -689,9 +673,9 @@ namespace Blocks.Gameplay.Core
 
             if (isActive)
             {
-                if (innerImg != null) innerImg.color = Color.white;
-                if (outerImg != null) outerImg.color = Color.white;
-                if (label != null) label.color = Color.black;
+                if (innerImg != null) innerImg.color = AccentGold;
+                if (outerImg != null) outerImg.color = AccentGold;
+                if (label != null) label.color = TextOnGold;
             }
             else
             {
@@ -1020,7 +1004,7 @@ namespace Blocks.Gameplay.Core
 
             bool isSelected = (m_SelectedSkinId == skin.skinId);
             Color cardBg = isSelected ? CardBgSelected : CardBgColor;
-            Color cardBorder = isSelected ? BorderWhite : BorderSubtle;
+            Color cardBorder = isSelected ? AccentGold : BorderSubtle;
 
             var card = CreateBorderedPanel(m_SkinCardsContainer, "card-" + skin.skinId, cardBg, cardBorder, 1.5f);
             var cardRt = card.GetComponent<RectTransform>();
@@ -1070,9 +1054,9 @@ namespace Blocks.Gameplay.Core
 
             // Action Button
             string actionLabel = isEquipped ? "ĐANG DÙNG" : (isOwned ? "TRANG BỊ" : "MUA");
-            Color btnBg = isEquipped ? ButtonDarkBg : (isOwned ? Color.white : Color.white);
-            Color btnBorder = isEquipped ? BorderSubtle : BorderWhite;
-            Color btnText = isEquipped ? TextMuted : Color.black;
+            Color btnBg = isEquipped ? ButtonDarkBg : AccentGold;
+            Color btnBorder = isEquipped ? BorderSubtle : AccentGold;
+            Color btnText = isEquipped ? TextMuted : TextOnGold;
 
             var actionBtnGo = CreateBorderedButton(inner, "btn", actionLabel, new Vector2(130, 42), btnBg, btnBorder, btnText, 1.5f);
             var actionRt = actionBtnGo.GetComponent<RectTransform>();

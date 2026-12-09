@@ -334,7 +334,7 @@ namespace Blocks.Gameplay.Core
                         fontStyle = FontStyle.Bold,
                         normal = { textColor = new Color(1f, 0.9f, 0.4f) }
                     };
-                    GUI.Label(hudRect, objective, hudStyle);
+                    GUI.Label(hudRect, GameLocalization.Tr(objective), hudStyle);
                 }
             }
 
@@ -355,7 +355,7 @@ namespace Blocks.Gameplay.Core
                     fontStyle = FontStyle.Bold,
                     normal = { textColor = new Color(0.95f, 0.75f, 0.25f) }
                 };
-                GUI.Label(new Rect(subRect.x + 20f, subRect.y + 10f, subWidth - 40f, 24f), activeSpeaker, speakerStyle);
+                GUI.Label(new Rect(subRect.x + 20f, subRect.y + 10f, subWidth - 40f, 24f), GameLocalization.Tr(activeSpeaker), speakerStyle);
 
                 var textStyle = new GUIStyle(GUI.skin.label)
                 {
@@ -363,13 +363,13 @@ namespace Blocks.Gameplay.Core
                     wordWrap = true,
                     normal = { textColor = Color.white }
                 };
-                GUI.Label(new Rect(subRect.x + 20f, subRect.y + 36f, subWidth - 40f, 65f), activeSubtitle, textStyle);
+                GUI.Label(new Rect(subRect.x + 20f, subRect.y + 36f, subWidth - 40f, 65f), GameLocalization.Tr(activeSubtitle), textStyle);
 
                 if (activeTotalPages > 1)
                 {
-                    string pageHint = activePage < activeTotalPages
+                    string pageHint = GameLocalization.Tr(activePage < activeTotalPages
                         ? $"[E] Tiếp tục ▶ ({activePage}/{activeTotalPages})"
-                        : $"[E] Đóng ✓ ({activePage}/{activeTotalPages})";
+                        : $"[E] Đóng ✓ ({activePage}/{activeTotalPages})");
 
                     var pageStyle = new GUIStyle(GUI.skin.label)
                     {

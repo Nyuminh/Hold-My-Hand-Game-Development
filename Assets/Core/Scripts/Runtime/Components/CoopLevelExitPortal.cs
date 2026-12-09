@@ -424,7 +424,7 @@ namespace Blocks.Gameplay.Core
             titleStyle.fontSize = 28;
             titleStyle.fontStyle = FontStyle.Bold;
             titleStyle.normal.textColor = new Color(1f, 0.85f, 0.25f);
-            GUI.Label(new Rect(cardX, cardY + 30f, cardW, 40f), finalCampaignLevel ? "HOÀN THÀNH MÀN 3!" : "🏆 HOÀN THÀNH MÀN HUẤN LUYỆN!", titleStyle);
+            GUI.Label(new Rect(cardX, cardY + 30f, cardW, 40f), GameLocalization.Tr(finalCampaignLevel ? "HOÀN THÀNH MÀN 3!" : "🏆 HOÀN THÀNH MÀN HUẤN LUYỆN!"), titleStyle);
 
             // Subtitle
             var subStyle = new GUIStyle(GUI.skin.label);
@@ -432,7 +432,7 @@ namespace Blocks.Gameplay.Core
             subStyle.fontSize = 17;
             subStyle.normal.textColor = new Color(0.85f, 0.90f, 0.95f);
             GUI.Label(new Rect(cardX + 40f, cardY + 80f, cardW - 80f, 60f),
-                finalCampaignLevel ? "Hai cha con đã cùng vượt qua vách vực và giông bão.\nHành trình đã trọn vẹn!" : "\"Tình Phụ Tử đã gắn kết hai cha con vượt qua mọi vách vực và giông bão.\nGiờ đây, cánh cổng cổ đại đã mở lối vào chuyến phiêu lưu thực sự!\"", subStyle);
+                GameLocalization.Tr(finalCampaignLevel ? "Hai cha con đã cùng vượt qua vách vực và giông bão.\nHành trình đã trọn vẹn!" : "\"Tình Phụ Tử đã gắn kết hai cha con vượt qua mọi vách vực và giông bão.\nGiờ đây, cánh cổng cổ đại đã mở lối vào chuyến phiêu lưu thực sự!\""), subStyle);
 
             // Divider
             GUI.backgroundColor = new Color(1f, 0.85f, 0.25f, 0.4f);
@@ -444,10 +444,10 @@ namespace Blocks.Gameplay.Core
             statStyle.normal.textColor = new Color(0.7f, 0.95f, 0.8f);
             if (!finalCampaignLevel)
             {
-                GUI.Label(new Rect(cardX + 80f, cardY + 175f, cardW - 160f, 28f), "✔ Màn 1: Cầu gỗ suối mù — Nắm tay vượt sợ hãi", statStyle);
-                GUI.Label(new Rect(cardX + 80f, cardY + 205f, cardW - 160f, 28f), "✔ Màn 2: Tường thành — Tung bổng & Thang dây đồng đội", statStyle);
-                GUI.Label(new Rect(cardX + 80f, cardY + 235f, cardW - 160f, 28f), "✔ Màn 3: Bập bênh búng người & Đu cáp trượt tuyết", statStyle);
-                GUI.Label(new Rect(cardX + 80f, cardY + 265f, cardW - 160f, 28f), "✔ Màn 4: Thuyền đắm bão biển — Rương báu Thuyền Trưởng", statStyle);
+                GUI.Label(new Rect(cardX + 80f, cardY + 175f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 1: Cầu gỗ suối mù — Nắm tay vượt sợ hãi"), statStyle);
+                GUI.Label(new Rect(cardX + 80f, cardY + 205f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 2: Tường thành — Tung bổng & Thang dây đồng đội"), statStyle);
+                GUI.Label(new Rect(cardX + 80f, cardY + 235f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 3: Bập bênh búng người & Đu cáp trượt tuyết"), statStyle);
+                GUI.Label(new Rect(cardX + 80f, cardY + 265f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 4: Thuyền đắm bão biển — Rương báu Thuyền Trưởng"), statStyle);
             }
 
             // Status loading
@@ -456,20 +456,20 @@ namespace Blocks.Gameplay.Core
             loadStyle.fontSize = 16;
             loadStyle.fontStyle = FontStyle.Bold;
             loadStyle.normal.textColor = new Color(0.3f, 0.9f, 1f);
-            GUI.Label(new Rect(cardX, cardY + 315f, cardW, 30f), m_VictoryStatusText, loadStyle);
+            GUI.Label(new Rect(cardX, cardY + 315f, cardW, 30f), GameLocalization.Tr(m_VictoryStatusText), loadStyle);
 
             // Nút bấm
             float btnW = 260f, btnH = 50f;
             float btnY = cardY + 365f;
 
             GUI.backgroundColor = new Color(0.2f, 0.75f, 0.35f);
-            if (!finalCampaignLevel && GUI.Button(new Rect(cardX + 90f, btnY, btnW, btnH), "▶ TIẾP TỤC CHIẾN DỊCH [Space]"))
+            if (!finalCampaignLevel && GUI.Button(new Rect(cardX + 90f, btnY, btnW, btnH), GameLocalization.Tr("▶ TIẾP TỤC CHIẾN DỊCH [Space]")))
             {
                 LoadNextScene();
             }
 
             GUI.backgroundColor = new Color(0.6f, 0.25f, 0.25f);
-            if (GUI.Button(new Rect(finalCampaignLevel ? cardX + (cardW - btnW) / 2 : cardX + cardW - 90f - btnW, btnY, btnW, btnH), "🏠 TRỞ VỀ LOBBY"))
+            if (GUI.Button(new Rect(finalCampaignLevel ? cardX + (cardW - btnW) / 2 : cardX + cardW - 90f - btnW, btnY, btnW, btnH), GameLocalization.Tr("🏠 TRỞ VỀ LOBBY")))
             {
                 ReturnToLobby();
             }

@@ -1742,7 +1742,7 @@ namespace Blocks.Gameplay.Core
             GUI.Box(new Rect(hudX, hudY, hudW, hudH), GUIContent.none, cardStyle);
 
             string myRoleText = isDad ? "🧔 BA: ĐIỀU KHIỂN CHÈO THUYỀN" : "👶 CON: ĐIỀU KHIỂN CẦN BẺ LÁI (TILLER - A/D)";
-            GUI.Label(new Rect(hudX + 16, hudY + 10, hudW - 32, 26), myRoleText, titleStyle);
+            GUI.Label(new Rect(hudX + 16, hudY + 10, hudW - 32, 26), GameLocalization.Tr(myRoleText), titleStyle);
 
             string guide1 = isDad
                 ? "• [Space / ↑] Chèo tới   • [Ctrl / ↓] Chèo lùi"
@@ -1752,9 +1752,9 @@ namespace Blocks.Gameplay.Core
                 : "• Giữ [A] hoặc [D] để bẻ lái, thả phím để cần tự trả về giữa. Ba phụ trách chèo!";
             string exitGuide = "• Nhấn [E] để XUỐNG THUYỀN";
 
-            GUI.Label(new Rect(hudX + 16, hudY + 40, hudW - 32, 20), guide1, infoStyle);
-            GUI.Label(new Rect(hudX + 16, hudY + 62, hudW - 32, 20), guide2, infoStyle);
-            GUI.Label(new Rect(hudX + 16, hudY + 84, hudW - 32, 20), exitGuide, infoStyle);
+            GUI.Label(new Rect(hudX + 16, hudY + 40, hudW - 32, 20), GameLocalization.Tr(guide1), infoStyle);
+            GUI.Label(new Rect(hudX + 16, hudY + 62, hudW - 32, 20), GameLocalization.Tr(guide2), infoStyle);
+            GUI.Label(new Rect(hudX + 16, hudY + 84, hudW - 32, 20), GameLocalization.Tr(exitGuide), infoStyle);
 
             if (m_IsGroundedOnLand)
             {
@@ -1765,7 +1765,7 @@ namespace Blocks.Gameplay.Core
                     alignment = TextAnchor.MiddleCenter
                 };
                 warningStyle.normal.textColor = new Color(1f, 0.4f, 0.35f);
-                GUI.Label(new Rect(hudX + 16, hudY + 108, hudW - 32, 20), "⚠️ THUYỀN ĐÃ MẮC CẠN TRÊN BỜ! (Không thể di chuyển - Nhấn [E] xuống thuyền)", warningStyle);
+                GUI.Label(new Rect(hudX + 16, hudY + 108, hudW - 32, 20), GameLocalization.Tr("⚠️ THUYỀN ĐÃ MẮC CẠN TRÊN BỜ! (Không thể di chuyển - Nhấn [E] xuống thuyền)"), warningStyle);
             }
             else
             {
@@ -1774,7 +1774,7 @@ namespace Blocks.Gameplay.Core
                     : (m_CurrentTillerAngle > 0 ? $"Cần lái: PHẢI (+{m_CurrentTillerAngle:F0}°) -> Rẽ TRÁI ⬅" : $"Cần lái: TRÁI ({m_CurrentTillerAngle:F0}°) -> Rẽ PHẢI ➡");
 
                 string statusText = $"Tốc độ: {m_CurrentSpeed:F1} m/s | {rudderDirectionText}";
-                GUI.Label(new Rect(hudX + 16, hudY + 108, hudW - 32, 20), statusText, statusStyle);
+                GUI.Label(new Rect(hudX + 16, hudY + 108, hudW - 32, 20), GameLocalization.Tr(statusText), statusStyle);
             }
         }
 

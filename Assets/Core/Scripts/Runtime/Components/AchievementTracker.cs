@@ -302,7 +302,7 @@ namespace Blocks.Gameplay.Core
                 normal = { textColor = new Color(1f, 0.85f, 0.4f) },
             };
             float width = Mathf.Min(520f, Screen.width - 40f);
-            GUI.Box(new Rect((Screen.width - width) * 0.5f, 24f, width, 56f), m_CurrentToast, m_ToastStyle);
+            GUI.Box(new Rect((Screen.width - width) * 0.5f, 24f, width, 56f), GameLocalization.Tr(m_CurrentToast), m_ToastStyle);
         }
     }
 }
