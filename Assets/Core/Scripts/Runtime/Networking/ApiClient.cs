@@ -26,6 +26,7 @@ namespace Blocks.Gameplay.Core
         public static string SessionId { get; private set; }
         public static string Role { get; private set; }
         public static string AccessToken => _accessToken;
+        public static string CurrentBaseUrl => BaseUrl;
         public static bool IsLoggedIn => !string.IsNullOrEmpty(_accessToken);
 
         public static event Action OnSessionExpired;

@@ -79,7 +79,7 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
 | Danh sách trận (raw) | `GET /admin/sessions?status=Active` | Admin, Moderator |
 | Log Unity client (tìm kiếm) | `GET /mod/logs` | Admin, Moderator |
 | Log Unity client theo trận | `GET /mod/sessions/{sessionId}/logs` | Admin, Moderator |
-| Quản lý skin (kèm số lượng `stock`) | `GET/POST /admin/store/skins`, `PUT/DELETE /admin/store/skins/{skinId}` | Admin |
+| Quản lý skin (CRUD + số lượng `stock`) | `GET/POST /admin/store/skins`, `GET/PUT/DELETE /admin/store/skins/{skinId}` | Admin |
 | Dashboard doanh thu | `GET /admin/dashboard/revenue` | Admin |
 | Giao dịch | `GET /admin/transactions` | Admin |
 | Ví 1 người chơi | `GET /admin/wallets/{accountId}` | Admin |
@@ -308,7 +308,7 @@ type MyRank = { rank: number; bestTimeSec: number; pairKey: string; role: 'Dad' 
 - `GET /mod/sessions/{sessionId}/logs?level=&accountId=&search=&order=asc&page=1&limit=100`
   - Xem log của 1 game session (cả Dad và Child), mặc định theo thứ tự thời gian tăng dần (`order=asc`), kèm thông tin `session` (lobbyCode, status, players kèm `sessionRole`) và `levelCounts` theo từng mức độ.
   - Response gồm `session`, `retentionDays`, `levelCounts`, `page`, `limit`, `total`, `totalPages`, `items[]`.
-- Lưu ý: dữ liệu chỉ có khi game client gửi log qua `POST /game/logs` (bản build chưa gắn uploader sẽ trả `items: []`).
+- Lưu ý: game client tự động gửi log lên `POST /game/logs` thông qua `ClientLogUploader` (gom lô mỗi 5 giây hoặc ngay khi có lỗi, tự gắn `sessionId` khi đang trong trận). Chỉ các bản build cũ chưa có `ClientLogUploader` mới không gửi log.
 
 ---
 

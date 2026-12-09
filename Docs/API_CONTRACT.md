@@ -200,9 +200,10 @@ Tất cả endpoint dưới đây yêu cầu role `Admin`. Player và Moderator 
 | Method và endpoint | JSON gửi lên | Kết quả |
 |---|---|---|
 | GET /api/admin/store/skins | — | 200, `{"skins":[...]}` gồm cả skin đã ẩn, cùng schema với catalog (kèm `stock`). |
-| POST /api/admin/store/skins | `{"skinId":"new_outfit","name":"New Outfit","role":"Child","price":500,"isActive":true,"stock":100}` | 201, object skin mới. `isActive` mặc định `true`, `stock` mặc định `null` (không giới hạn). |
+| GET /api/admin/store/skins/{skinId} | — | 200, chi tiết 1 skin (kèm `stock`), hoặc 404 nếu không tồn tại. |
+| POST /api/admin/store/skins | `{"skinId":"new_outfit","name":"New Outfit","role":"Child","price":500,"isActive":true,"stock":100}` | 201, object skin mới (`isActive` mặc định `true`, `stock` mặc định `null`). Trùng `skinId` trả 409. |
 | PUT /api/admin/store/skins/{skinId} | `{"name":"New Name","price":450,"isActive":false,"stock":50}` | 200, object skin sau khi sửa. Chỉ gửi các trường muốn đổi (`stock: null` để gỡ giới hạn). |
-| DELETE /api/admin/store/skins/{skinId} | — | 204, ẩn khỏi danh mục bán. Chủ sở hữu vẫn trang bị được. |
+| DELETE /api/admin/store/skins/{skinId} | — | 204, ẩn khỏi danh mục bán (chủ sở hữu vẫn trang bị được). Thêm `?permanent=true` để xóa vĩnh viễn khỏi DB (trả 409 nếu đã có người mua/sở hữu). |
 | POST /api/admin/wallets/{accountId}/adjust | `{"amount":-50,"reason":"Wallet correction","requestId":"<uuid>"}` | 200, `{"coins":450,"transactionId":"<id>"}`. amount là số nguyên khác 0, reason dài 1–500 ký tự. Cùng requestId và tham số trả lại kết quả ban đầu. |
 | GET /api/admin/store/transactions | — | 200, `{"transactions":[{"transactionId":"<id>","accountId":"<id>","type":"ADJUSTMENT","amount":-50,"coins":450,"reason":"Wallet correction","adminId":"<id>","status":"COMPLETED","createdAt":"2026-01-01T00:00:00.000Z"}]}` |
 
