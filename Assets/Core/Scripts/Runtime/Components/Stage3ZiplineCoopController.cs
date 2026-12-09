@@ -592,16 +592,20 @@ namespace Blocks.Gameplay.Core
         {
             if (isZiplineReady) return;
 
-            // Xoay trống tời trên sàn cất cánh
+            // Xoay trống tời trên sàn cất cánh quanh đúng tâm hình học (tránh lệch pivot gây bay lơ lửng)
             if (winchDrum != null)
             {
-                winchDrum.Rotate(Vector3.forward, 150f * Time.deltaTime, Space.Self);
+                var drumRend = winchDrum.GetComponentInChildren<Renderer>();
+                Vector3 drumCenter = drumRend != null ? drumRend.bounds.center : winchDrum.position;
+                winchDrum.RotateAround(drumCenter, winchDrum.forward, 150f * Time.deltaTime);
             }
 
-            // Bánh răng đá khổng lồ trên kia cũng xoay nhè nhẹ theo truyền động
+            // Bánh răng đá khổng lồ xoay quanh đúng tâm hình học của nó (không bị quăng vòng tròn ra ngoài không trung)
             if (giantStoneGear != null)
             {
-                giantStoneGear.Rotate(Vector3.up, 25f * Time.deltaTime, Space.World);
+                var gearRend = giantStoneGear.GetComponentInChildren<Renderer>();
+                Vector3 gearCenter = gearRend != null ? gearRend.bounds.center : giantStoneGear.position;
+                giantStoneGear.RotateAround(gearCenter, Vector3.up, 25f * Time.deltaTime);
             }
 
             if (IsNetworkActive)

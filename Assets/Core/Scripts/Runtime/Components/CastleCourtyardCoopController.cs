@@ -49,6 +49,18 @@ namespace Blocks.Gameplay.Core
             NetworkVariableWritePermission.Server
         );
 
+        private readonly NetworkVariable<bool> netIsSunSealLit = new(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        private readonly NetworkVariable<bool> netIsMoonSealLit = new(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
         [Header("Balcony Mechanism (High-Low Co-op)")]
         [Tooltip("Cần gạt mở khóa cùm xích trên ban công")]
         [SerializeField] private Transform balconyLever;
@@ -73,9 +85,16 @@ namespace Blocks.Gameplay.Core
 
         [Header("Puzzle State")]
         [SerializeField] private bool isLocalBalconyUnlocked = false;
+        [SerializeField] private bool isLocalSunSealLit = false;
+        [SerializeField] private bool isLocalMoonSealLit = false;
         [SerializeField] private bool isLocalFatherOnPlate = false;
         [SerializeField] private bool isLocalChildOnPlate = false;
         [SerializeField] private bool isLocalGateUnlocked = false;
+
+        private Transform sunSealPillar;
+        private Transform moonSealPillar;
+        private LineRenderer sunSealBeam;
+        private LineRenderer moonSealBeam;
 
         private Vector3 gateInitialPos;
         private Vector3 gateTargetPos;
@@ -88,6 +107,9 @@ namespace Blocks.Gameplay.Core
         private float promptTimer = 0f;
 
         public bool IsBalconyUnlocked => (IsSpawned ? netIsBalconyUnlocked.Value : isLocalBalconyUnlocked);
+        public bool IsSunSealLit => (IsSpawned ? netIsSunSealLit.Value : isLocalSunSealLit);
+        public bool IsMoonSealLit => (IsSpawned ? netIsMoonSealLit.Value : isLocalMoonSealLit);
+        public bool AreBothSealsLit => IsSunSealLit && IsMoonSealLit;
         public bool IsGateUnlocked => (IsSpawned ? netIsGateUnlocked.Value : isLocalGateUnlocked);
         public bool IsFatherOnPlate => (IsSpawned ? netIsFatherOnPlate.Value : isLocalFatherOnPlate);
         public bool IsChildOnPlate => (IsSpawned ? netIsChildOnPlate.Value : isLocalChildOnPlate);
@@ -295,12 +317,15 @@ namespace Blocks.Gameplay.Core
 
             if (!IsGateUnlocked)
             {
-                UpdateBalconyLeverInteraction();
-                CheckPlateTriggers();
+                EnsureSealPillarsFound();
+                AnimateSealPillars();
+                bool nearLever = UpdateBalconyLeverInteraction();
+                bool nearSeal = UpdateSealPillarsInteraction();
+                CheckPlateTriggers(nearLever || nearSeal);
 
                 if (IsServer || !IsSpawned)
                 {
-                    if (IsBalconyUnlocked && IsFatherOnPlate && IsChildOnPlate)
+                    if (IsBalconyUnlocked && AreBothSealsLit && IsFatherOnPlate && IsChildOnPlate)
                     {
                         UnlockGate();
                     }
@@ -316,40 +341,35 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        private void UpdateBalconyLeverInteraction()
+        private bool UpdateBalconyLeverInteraction()
         {
-            if (IsBalconyUnlocked || isLeverAnimating) return;
+            if (IsBalconyUnlocked || isLeverAnimating) return false;
 
             Vector3 checkPos = balconyLever != null ? balconyLever.position : balconyLeverPos;
-            var cols = Physics.OverlapSphere(checkPos, 2.5f);
             bool playerNear = false;
 
-            foreach (var col in cols)
+            foreach (var cc in FindObjectsByType<CharacterController>(FindObjectsSortMode.None))
             {
-                if (col.isTrigger) continue;
-                Transform p = col.transform;
-                while (p != null)
+                if (cc == null || !cc.gameObject.activeInHierarchy) continue;
+                Vector3 d = cc.transform.position - checkPos;
+                float horiz = new Vector2(d.x, d.z).magnitude;
+                if (horiz <= 2.8f && Mathf.Abs(d.y) <= 2.5f)
                 {
-                    string n = p.name.ToLower();
-                    if (n.Contains("player") || n.Contains("child") || n.Contains("son") || n.Contains("dad"))
-                    {
-                        playerNear = true;
-                        break;
-                    }
-                    p = p.parent;
+                    playerNear = true;
+                    break;
                 }
-                if (playerNear) break;
             }
 
             if (playerNear)
             {
-                ShowPrompt("[E] Gạt Cần Khóa Xích Hoàng Gia", new Color(1f, 0.88f, 0.2f), 0.25f);
+                ShowPrompt("👦 [E] Gạt Cần Khóa Xích Hoàng Gia để mở khóa 2 Bệ Cổ Ngữ!", new Color(1f, 0.88f, 0.2f), 0.25f);
 
                 if (IsInteractPressed())
                 {
                     RequestPullBalconyLever();
                 }
             }
+            return playerNear;
         }
 
         private void RequestPullBalconyLever()
@@ -364,7 +384,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [Rpc(SendTo.Server)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void PullBalconyLeverServerRpc()
         {
             if (netIsBalconyUnlocked.Value) return;
@@ -442,9 +462,157 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        private void CheckPlateTriggers()
+        private void EnsureSealPillarsFound()
         {
-            float checkRadius = 1.3f;
+            if (sunSealPillar == null)
+            {
+                var go = GameObject.Find("Castle_Sun_Seal_Pillar");
+                if (go != null) sunSealPillar = go.transform;
+            }
+            if (moonSealPillar == null)
+            {
+                var go = GameObject.Find("Castle_Moon_Seal_Pillar");
+                if (go != null) moonSealPillar = go.transform;
+            }
+            if (sunSealPillar != null && sunSealBeam == null)
+            {
+                sunSealBeam = CreateSealBeam(sunSealPillar, "Sun_Seal_EnergyBeam", new Color(1f, 0.84f, 0.22f));
+            }
+            if (moonSealPillar != null && moonSealBeam == null)
+            {
+                moonSealBeam = CreateSealBeam(moonSealPillar, "Moon_Seal_EnergyBeam", new Color(0.25f, 0.92f, 1f));
+            }
+        }
+
+        private LineRenderer CreateSealBeam(Transform pillar, string beamName, Color col)
+        {
+            var go = new GameObject(beamName);
+            go.transform.SetParent(pillar, false);
+            var lr = go.AddComponent<LineRenderer>();
+            lr.positionCount = 2;
+            lr.startWidth = 0.20f;
+            lr.endWidth = 0.34f;
+            lr.useWorldSpace = true;
+            var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
+            var mat = new Material(shader) { color = col };
+            lr.material = mat;
+            lr.startColor = col;
+            lr.endColor = Color.Lerp(col, Color.white, 0.45f);
+            lr.enabled = false;
+            return lr;
+        }
+
+        private void AnimateSealPillars()
+        {
+            Vector3 daisTarget = centerDais != null ? centerDais.position + Vector3.up * 0.65f : new Vector3(0f, 25.0f, -118.5f);
+
+            if (sunSealPillar != null)
+            {
+                float speed = IsSunSealLit ? 160f : (IsBalconyUnlocked ? 55f : 12f);
+                var core = sunSealPillar.Find("Rune_Core");
+                if (core != null) core.Rotate(Vector3.up, speed * Time.deltaTime, Space.World);
+                var ring = sunSealPillar.Find("Rune_Ring");
+                if (ring != null) ring.Rotate(Vector3.up, -speed * 0.7f * Time.deltaTime, Space.World);
+                if (sunSealBeam != null)
+                {
+                    sunSealBeam.enabled = IsSunSealLit;
+                    if (IsSunSealLit)
+                    {
+                        sunSealBeam.SetPosition(0, sunSealPillar.position + Vector3.up * 2.25f);
+                        sunSealBeam.SetPosition(1, daisTarget);
+                    }
+                }
+            }
+
+            if (moonSealPillar != null)
+            {
+                float speed = IsMoonSealLit ? 160f : (IsBalconyUnlocked ? 55f : 12f);
+                var core = moonSealPillar.Find("Rune_Core");
+                if (core != null) core.Rotate(Vector3.up, speed * Time.deltaTime, Space.World);
+                var ring = moonSealPillar.Find("Rune_Ring");
+                if (ring != null) ring.Rotate(Vector3.up, -speed * 0.7f * Time.deltaTime, Space.World);
+                if (moonSealBeam != null)
+                {
+                    moonSealBeam.enabled = IsMoonSealLit;
+                    if (IsMoonSealLit)
+                    {
+                        moonSealBeam.SetPosition(0, moonSealPillar.position + Vector3.up * 2.25f);
+                        moonSealBeam.SetPosition(1, daisTarget);
+                    }
+                }
+            }
+        }
+
+        private bool UpdateSealPillarsInteraction()
+        {
+            if (!IsBalconyUnlocked || AreBothSealsLit) return false;
+
+            if (!IsSunSealLit && sunSealPillar != null)
+            {
+                if (CheckPlayerNear(sunSealPillar.position, 2.8f, true))
+                {
+                    ShowPrompt("☀️ 👨 [E] Kích Hoạt Trụ Ấn Ký MẶT TRỜI (Vàng)!", new Color(1f, 0.88f, 0.25f), 0.25f);
+                    if (IsInteractPressed())
+                    {
+                        if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+                            ActivateSealServerRpc(true);
+                        else
+                        {
+                            isLocalSunSealLit = true;
+                            UISoundManager.PlaySuccess();
+                            ShowPrompt("☀️ ĐÃ THẮP SÁNG ẤN KÝ MẶT TRỜI! Chờ Con thắp Ấn Ký Mặt Trăng (Xanh)!", new Color(1f, 0.88f, 0.25f), 3.0f);
+                        }
+                    }
+                    return true;
+                }
+            }
+
+            if (!IsMoonSealLit && moonSealPillar != null)
+            {
+                if (CheckPlayerNear(moonSealPillar.position, 2.8f, false))
+                {
+                    ShowPrompt("🌙 👦 [E] Kích Hoạt Trụ Ấn Ký MẶT TRĂNG (Xanh Lam)!", new Color(0.35f, 0.95f, 1f), 0.25f);
+                    if (IsInteractPressed())
+                    {
+                        if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+                            ActivateSealServerRpc(false);
+                        else
+                        {
+                            isLocalMoonSealLit = true;
+                            UISoundManager.PlaySuccess();
+                            ShowPrompt("🌙 ĐÃ THẮP SÁNG ẤN KÝ MẶT TRĂNG! Hai tia sáng đang hội tụ!", new Color(0.35f, 0.95f, 1f), 3.0f);
+                        }
+                    }
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        private void ActivateSealServerRpc(bool isSun)
+        {
+            if (isSun) netIsSunSealLit.Value = true;
+            else netIsMoonSealLit.Value = true;
+            ActivateSealClientRpc(isSun);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void ActivateSealClientRpc(bool isSun)
+        {
+            if (isSun) isLocalSunSealLit = true;
+            else isLocalMoonSealLit = true;
+            UISoundManager.PlaySuccess();
+            if (AreBothSealsLit)
+                ShowPrompt("✨ CẢ 2 ẤN KÝ MẶT TRỜI & MẶT TRĂNG ĐÃ HỘI TỤ! Bước lên 2 Phiến Đá giữa sân mở cổng!", new Color(0.4f, 1f, 0.6f), 4.0f);
+            else
+                ShowPrompt(isSun ? "☀️ Đã kích hoạt Trụ Mặt Trời! Chờ 👦 Con kích hoạt Trụ Mặt Trăng bên phải!" : "🌙 Đã kích hoạt Trụ Mặt Trăng! Chờ 👨 Ba kích hoạt Trụ Mặt Trời bên trái!", new Color(1f, 0.9f, 0.35f), 3.5f);
+        }
+
+        private void CheckPlateTriggers(bool nearLever)
+        {
+            float checkRadius = 1.85f;
 
             bool localDad = false;
             bool localChild = false;
@@ -480,47 +648,74 @@ namespace Blocks.Gameplay.Core
                 netIsChildOnPlate.Value = localChild;
             }
 
-            // Nếu người chơi bước lên đĩa mà chưa mở xích ban công -> hiện prompt cảnh báo mách nước
-            if (!IsBalconyUnlocked && (IsFatherOnPlate || IsChildOnPlate))
+            if (nearLever || promptTimer > 0.3f) return;
+
+            bool inCourtyard = IsAnyPlayerInCourtyard();
+            if (!inCourtyard) return;
+
+            // Hướng dẫn rõ ràng từng bước (3 Giai Đoạn Sân Lâu Đài)
+            if (!IsBalconyUnlocked)
             {
-                ShowPrompt("⚠️ Cổng sau đang bị cùm xích trên ban công khóa chặt!\nCần Ba phóng Con lên ban công gạt cần mở xích!", new Color(1f, 0.4f, 0.4f), 0.25f);
+                if (IsFatherOnPlate || IsChildOnPlate)
+                {
+                    ShowPrompt("⚠️ Cổng sau đang bị cùm xích trên ban công khóa chặt!\nCần Ba giậm/bấm [E] trên Bập Bênh bên phải phóng Con lên ban công gạt cần [E]!", new Color(1f, 0.45f, 0.35f), 0.25f);
+                }
+                else
+                {
+                    ShowPrompt("🏰 Bước 1/3: Ra Bập Bênh bên phải — 👦 Con đứng đầu Xanh, 👨 Ba giậm hoặc bấm [E] đầu Vàng phóng Con lên ban công gạt cần!", new Color(1f, 0.88f, 0.35f), 0.25f);
+                }
             }
-            else if (IsBalconyUnlocked && (IsFatherOnPlate ^ IsChildOnPlate))
+            else if (!AreBothSealsLit)
             {
-                string waitRole = IsFatherOnPlate ? "Con (Bệ Nguyệt Quang - Lam)" : "Ba (Bệ Thái Dương - Vàng)";
-                ShowPrompt($"Đang chờ {waitRole} bước lên đĩa cùng lúc...", new Color(1f, 0.88f, 0.35f), 0.25f);
+                string missing = (!IsSunSealLit && !IsMoonSealLit)
+                    ? "👨 Ba bấm [E] Trụ Mặt Trời (Vàng - trái) & 👦 Con bấm [E] Trụ Mặt Trăng (Xanh - phải)!"
+                    : (!IsSunSealLit ? "👨 Ba lại Trụ Mặt Trời (Vàng - bên trái sân) nhấn [E]!" : "👦 Con lại Trụ Mặt Trăng (Xanh - bên phải sân) nhấn [E]!");
+                ShowPrompt($"✨ Bước 2/3 (Thắp 2 Trụ Ấn Ký): {missing}", new Color(0.45f, 0.95f, 1f), 0.25f);
             }
+            else if (IsFatherOnPlate ^ IsChildOnPlate)
+            {
+                string waitRole = IsFatherOnPlate ? "👦 Con (Phiến Đá Lam)" : "👨 Ba (Phiến Đá Vàng)";
+                ShowPrompt($"⏳ Bước 3/3: Đang chờ {waitRole} bước lên phiến đá giữa sân cùng lúc!", new Color(1f, 0.88f, 0.35f), 0.25f);
+            }
+            else if (!IsFatherOnPlate && !IsChildOnPlate)
+            {
+                ShowPrompt("🔥 Bước 3/3: 2 Tia Ấn Ký đã hội tụ! 👨 Ba đứng Phiến Đá Vàng & 👦 Con đứng Phiến Đá Lam giữa thảm đỏ để mở Cổng Lâu Đài!", new Color(0.4f, 1f, 0.6f), 0.25f);
+            }
+        }
+
+        private bool IsAnyPlayerInCourtyard()
+        {
+            foreach (var cc in FindObjectsByType<CharacterController>(FindObjectsSortMode.None))
+            {
+                if (cc == null || !cc.gameObject.activeInHierarchy) continue;
+                Vector3 p = cc.transform.position;
+                if (p.z <= -104f && p.z >= -134f && p.y >= 22f && p.y <= 34f && Mathf.Abs(p.x) <= 15f)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private bool CheckPlayerNear(Vector3 center, float radius, bool isFatherCheck)
         {
-            var colliders = Physics.OverlapSphere(center, radius);
-            foreach (var col in colliders)
+            foreach (var cc in FindObjectsByType<CharacterController>(FindObjectsSortMode.None))
             {
-                if (col.isTrigger) continue;
-                string colName = col.gameObject.name.ToLower();
-                Transform p = col.transform;
-                while (p != null)
+                if (cc == null || !cc.gameObject.activeInHierarchy) continue;
+                Vector3 d = cc.transform.position - center;
+                float horiz = new Vector2(d.x, d.z).magnitude;
+                if (horiz > radius || Mathf.Abs(d.y) > 2.2f) continue;
+
+                var visuals = cc.GetComponentInParent<PlayerRoleVisuals>() ?? cc.GetComponentInChildren<PlayerRoleVisuals>();
+                if (visuals != null)
                 {
-                    string pName = p.name.ToLower();
-                    if (isFatherCheck)
-                    {
-                        if (pName.Contains("dad") || pName.Contains("father") || pName.Contains("player_1") || pName.Contains("character_dad"))
-                            return true;
-                    }
-                    else
-                    {
-                        if (pName.Contains("son") || pName.Contains("child") || pName.Contains("player_2") || pName.Contains("the child"))
-                            return true;
-                    }
-                    p = p.parent;
+                    if (visuals.IsDad == isFatherCheck) return true;
+                    continue;
                 }
 
-                // If general player tag and offline/single test
-                if (col.CompareTag("Player") || colName.Contains("player") || colName.Contains("character"))
-                {
-                    return true;
-                }
+                string n = cc.gameObject.name.ToLower();
+                if (isFatherCheck && (n.Contains("dad") || n.Contains("father"))) return true;
+                if (!isFatherCheck && (n.Contains("child") || n.Contains("son"))) return true;
             }
             return false;
         }
@@ -539,7 +734,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [Rpc(SendTo.Server)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void UnlockGateServerRpc()
         {
             if (netIsGateUnlocked.Value) return;

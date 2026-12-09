@@ -63,6 +63,13 @@ namespace Blocks.Gameplay.Core
             dialogUntil = Time.unscaledTime + dialogDuration;
         }
 
+        public void SetStageIndex(int index)
+        {
+            if (objectives.Count == 0) return;
+            currentStageIndex = Mathf.Clamp(index, 0, objectives.Count - 1);
+            UpdateBeaconPosition();
+        }
+
         private void Awake()
         {
             if (instance == null) instance = this;
@@ -353,6 +360,7 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
+            if (PlayScene3IntroCutscene.IsPlaying) return;
             if (!string.IsNullOrEmpty(dialogLine) && Time.unscaledTime < dialogUntil)
             {
                 if (dialogStyle == null)

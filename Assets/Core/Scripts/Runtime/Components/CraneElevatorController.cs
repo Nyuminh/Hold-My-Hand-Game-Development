@@ -68,7 +68,7 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private Vector3 liftLowPosition = new Vector3(-1.0f, 10.65f, -24.8f);
 
         [Tooltip("Vị trí sàn thang máy ở trạm cập bến bờ cao nguyên Zone 3")]
-        [SerializeField] private Vector3 liftHighPosition = new Vector3(-1.0f, 13.90f, -45.0f);
+        [SerializeField] private Vector3 liftHighPosition = new Vector3(-1.0f, 14.12f, -45.0f);
 
         [Tooltip("Thời gian bóng rơi tự do xuống đĩa đỏ (giây)")]
         [SerializeField] private float ballDropDuration = 0.85f;
@@ -182,6 +182,7 @@ namespace Blocks.Gameplay.Core
             NetworkVariableWritePermission.Server);
 
         private bool isGateClosed = false;
+        private string gateStatusPrompt = "";
         private Transform gateFrontLeft, gateFrontRight;
         private Transform gateBackLeft, gateBackRight;
         private BoxCollider gateFrontCol, gateBackCol;
@@ -774,14 +775,29 @@ namespace Blocks.Gameplay.Core
         }
 
         /// <summary>
-        /// Kiểm tra khoảng cách người chơi đến Cần gạt lẫy hoặc Cần tời Zone 3, hiển thị UI Prompt và bắt phím tương tác.
+        /// Kiểm tra khoảng cách người chơi ĐANG ĐIỀU KHIỂN (Local Player) đến Cần gạt lẫy / Hộp điện / Cần tời Zone 3,
+        /// phân biệt rõ vai trò Ba vs Con, hiển thị UI Prompt và bắt phím tương tác.
         /// </summary>
         private void CheckPlayerProximityAndInput()
         {
             currentPrompt = "";
 
+            Transform localPlayer = GetLocalControlledPlayer();
+            if (localPlayer == null) return;
+
+            bool localIsDad = IsPlayerDad(localPlayer);
+            Vector3 craneAnchor = capstanWheel != null ? capstanWheel.position : winchInteractPoint;
+            Vector3 z3Anchor = zone3LeverHandle != null ? zone3LeverHandle.position : zone3InteractPoint;
+            Vector3 liftAnchor = liftPlatform != null ? liftPlatform.position : liftLowPosition;
+
+            bool inElevatorZone =
+                Vector3.Distance(localPlayer.position, liftAnchor) <= 24f ||
+                Vector3.Distance(localPlayer.position, craneAnchor) <= 20f ||
+                Vector3.Distance(localPlayer.position, z3Anchor) <= 20f;
+
             if (IsMoving)
             {
+                if (!inElevatorZone) return;
                 if (currentStage == ElevatorStage.MovingToZone3_First)
                     currentPrompt = "⚙️ Thang máy đang đưa Con bay sang Zone 3...";
                 else if (currentStage == ElevatorStage.ReturningToIslet)
@@ -793,208 +809,166 @@ namespace Blocks.Gameplay.Core
 
             if (currentStage == ElevatorStage.BothCompleted)
             {
-                currentPrompt = "🎉 Hai Cha Con đã đoàn tụ trên Cao Nguyên Zone 3! Hãy cùng tiếp tục vượt ải!";
+                if (Vector3.Distance(localPlayer.position, z3Anchor) <= 10f)
+                {
+                    currentPrompt = "🎉 Hai Cha Con đã đoàn tụ trên Cao Nguyên Zone 3! Hãy cùng tiếp tục vượt ải!";
+                }
                 return;
             }
-
-            List<Transform> players = GetAllPlayerTransforms();
-            if (players.Count == 0) return;
 
             // 1. GIAI ĐOẠN 0: Cha xoay bánh ròng rọc tời để hạ quả cầu đá đưa Con sang
             if (currentStage == ElevatorStage.ReadyForFirstRide)
             {
-                Vector3 craneP = capstanWheel != null ? capstanWheel.position : winchInteractPoint;
-                Transform dadPlayer = FindDadPlayer();
-                Transform closestPlayer = null;
-                float closestDist = float.MaxValue;
-                foreach (var p in players)
-                {
-                    float d = Vector3.Distance(p.position, craneP);
-                    if (d < closestDist)
-                    {
-                        closestDist = d;
-                        closestPlayer = p;
-                    }
-                }
-
-                bool isNearCrane = closestDist <= interactDistance;
+                float distToCrane = Vector3.Distance(localPlayer.position, craneAnchor);
+                bool isNearCrane = distToCrane <= interactDistance;
 
                 if (isNearCrane)
                 {
-                    bool isActorDad = IsPlayerDad(closestPlayer);
-                    if (!isActorDad)
+                    if (!localIsDad)
                     {
                         currentPrompt = "<color=#FFAA00>⚠️ [Con] Ròng rọc này quá nặng so với Con! Chỉ có Ba mới đủ sức quay ròng rọc!</color>";
                     }
                     else
                     {
-                        Transform actor = (dadPlayer != null && Vector3.Distance(dadPlayer.position, craneP) <= interactDistance) ? dadPlayer : closestPlayer;
+                        Transform actor = localPlayer;
 
-                    if (IsInteractHeld())
-                    {
-                        // Tiêu hao thể lực của Ba khi quay tời
-                        bool hasStamina = TryDrainDadStamina(actor, staminaDrainPerSec * Time.deltaTime);
+                        if (IsInteractHeld())
+                        {
+                            // Tiêu hao thể lực của Ba khi quay tời
+                            bool hasStamina = TryDrainDadStamina(actor, staminaDrainPerSec * Time.deltaTime);
 
-                        if (!hasStamina)
-                        {
-                            currentPrompt = "<color=#FF6666>⚠️ [HẾT THỂ LỰC] Ba đã mệt! Hãy dừng lại một lát để hồi phục thể lực!</color>";
-                        }
-                        else
-                        {
-                            // Ba quay mặt về phía bánh ròng rọc
-                            if (actor != null)
+                            if (!hasStamina)
                             {
-                                Vector3 lookDir = (craneP - actor.position);
+                                currentPrompt = "<color=#FF6666>⚠️ [HẾT THỂ LỰC] Ba đã mệt! Hãy dừng lại một lát để hồi phục thể lực!</color>";
+                            }
+                            else
+                            {
+                                // Ba quay mặt về phía bánh ròng rọc
+                                Vector3 lookDir = (craneAnchor - actor.position);
                                 lookDir.y = 0f;
                                 if (lookDir.sqrMagnitude > 0.01f)
                                 {
                                     actor.rotation = Quaternion.Slerp(actor.rotation, Quaternion.LookRotation(lookDir), Time.deltaTime * 6f);
                                 }
-                            }
 
-                            // Xoay bánh ròng rọc và bánh răng
-                            if (capstanWheel != null)
-                            {
-                                capstanWheel.Rotate(Vector3.right, wheelSpinSpeed * Time.deltaTime, Space.Self);
-                            }
-                            if (cogwheel != null)
-                            {
-                                cogwheel.Rotate(Vector3.forward, wheelSpinSpeed * Time.deltaTime, Space.Self);
-                            }
-
-                            if (IsNetworkActive)
-                            {
-                                UpdateCrankProgressServerRpc(Time.deltaTime / crankDuration);
-                                int pct = (int)(netCrankProgress.Value * 100f);
-                                currentPrompt = $"⚙️ <color=#FFDD44>👨 [Ba] [GIỮ SPACE / E] Đang quay ròng rọc: {pct}% (Hao tổn thể lực...)</color>";
-                            }
-                            else
-                            {
-                                currentCrankProgress += Time.deltaTime / crankDuration;
-                                currentCrankProgress = Mathf.Clamp01(currentCrankProgress);
-                                ApplyCrankVisuals(currentCrankProgress);
-
-                                int pct = (int)(currentCrankProgress * 100f);
-                                currentPrompt = $"⚙️ <color=#FFDD44>👨 [Ba] [GIỮ SPACE / E] Đang quay ròng rọc: {pct}% (Hao tổn thể lực...)</color>";
-
-                                if (currentCrankProgress >= 1f)
+                                // Xoay bánh ròng rọc và bánh răng
+                                if (capstanWheel != null)
                                 {
-                                    currentStage = ElevatorStage.ConAtZone3_NeedsBoulder;
-                                    SetLockPinMaterial(matRedIndicator);
-                                    Debug.Log("<color=green>[CraneElevator] RẦM! CẠCH! Quả cầu đá đã đè chặt đĩa áp lực, Con đã sang bờ Zone 3 an toàn!</color>");
-                                    currentPrompt = "<color=#66FF66>✅ [HOÀN THÀNH] Đã đưa Con sang Zone 3! Máy tời mất điện, Con hãy kiểm tra hộp điện bên cạnh!</color>";
+                                    capstanWheel.Rotate(Vector3.right, wheelSpinSpeed * Time.deltaTime, Space.Self);
+                                }
+                                if (cogwheel != null)
+                                {
+                                    cogwheel.Rotate(Vector3.forward, wheelSpinSpeed * Time.deltaTime, Space.Self);
+                                }
+
+                                if (IsNetworkActive)
+                                {
+                                    UpdateCrankProgressServerRpc(Time.deltaTime / crankDuration);
+                                    int pct = (int)(netCrankProgress.Value * 100f);
+                                    currentPrompt = $"⚙️ <color=#FFDD44>👨 [Ba] [GIỮ SPACE / E] Đang quay ròng rọc: {pct}% (Hao tổn thể lực...)</color>";
+                                }
+                                else
+                                {
+                                    currentCrankProgress += Time.deltaTime / crankDuration;
+                                    currentCrankProgress = Mathf.Clamp01(currentCrankProgress);
+                                    ApplyCrankVisuals(currentCrankProgress);
+
+                                    int pct = (int)(currentCrankProgress * 100f);
+                                    currentPrompt = $"⚙️ <color=#FFDD44>👨 [Ba] [GIỮ SPACE / E] Đang quay ròng rọc: {pct}% (Hao tổn thể lực...)</color>";
+
+                                    if (currentCrankProgress >= 1f)
+                                    {
+                                        currentStage = ElevatorStage.ConAtZone3_NeedsBoulder;
+                                        SetLockPinMaterial(matRedIndicator);
+                                        Debug.Log("<color=green>[CraneElevator] RẦM! CẠCH! Quả cầu đá đã đè chặt đĩa áp lực, Con đã sang bờ Zone 3 an toàn!</color>");
+                                        currentPrompt = "<color=#66FF66>✅ [HOÀN THÀNH] Đã đưa Con sang Zone 3! Máy tời mất điện, Con hãy kiểm tra hộp điện bên cạnh!</color>";
+                                    }
                                 }
                             }
                         }
-                    }
-                    else
-                    {
-                        if (currentCrankProgress > 0f)
-                        {
-                            int pct = (int)(currentCrankProgress * 100f);
-                            currentPrompt = $"⚙️ 👨 [Ba] [GIỮ SPACE / E] Tiếp tục quay ròng rọc tời (Đã hạ: {pct}%)";
-                        }
                         else
                         {
-                            currentPrompt = "👨 [Ba] [GIỮ SPACE / E] Xoay ròng rọc tời để hạ quả cầu đá đưa Con sang Zone 3!";
+                            if (currentCrankProgress > 0f)
+                            {
+                                int pct = (int)(currentCrankProgress * 100f);
+                                currentPrompt = $"⚙️ 👨 [Ba] [GIỮ SPACE / E] Tiếp tục quay ròng rọc tời (Đã hạ: {pct}%)";
+                            }
+                            else
+                            {
+                                currentPrompt = "👨 [Ba] [GIỮ SPACE / E] Xoay ròng rọc tời để hạ quả cầu đá đưa Con sang Zone 3!";
+                            }
                         }
-                    }
                     }
                 }
             }
-            // 2. GIAI ĐOẠN 2: Con sang Zone 3 -> Con đẩy tảng đá đối trọng hoặc kiểm tra hộp điện Zone 3
+            // 2. GIAI ĐOẠN 2: Con sang Zone 3 -> CHỈ CON ở gần hộp điện / tảng đá mới tương tác được!
             else if (currentStage == ElevatorStage.ConAtZone3_NeedsBoulder)
             {
                 Vector3 boulderP = pushableBoulder != null ? pushableBoulder.position : new Vector3(-3.5f, 15.4f, -54f);
                 Vector3 boxP = zone3ElectricalBox != null ? zone3ElectricalBox.position : new Vector3(1.50f, 14.50f, -46.20f);
-                Vector3 z3P = zone3LeverHandle != null ? zone3LeverHandle.position : zone3InteractPoint;
-                bool nearBoulder = false;
-                bool nearBox = false;
-                bool nearWinch = false;
 
-                foreach (var p in players)
-                {
-                    if (Vector3.Distance(p.position, boulderP) <= interactDistance + 1.5f)
-                    {
-                        nearBoulder = true;
-                    }
-                    if (Vector3.Distance(p.position, boxP) <= interactDistance + 1.2f)
-                    {
-                        nearBox = true;
-                    }
-                    if (Vector3.Distance(p.position, z3P) <= interactDistance)
-                    {
-                        nearWinch = true;
-                    }
-                }
-
-                if (nearBoulder)
-                {
-                    currentPrompt = "👉 [Con] Nhấn [F / E] ĐẨY TẢNG ĐÁ ĐỐI TRỌNG VÀO NÔI ĐỂ NÂNG THANG ĐÓN BA!";
-                    if (IsInteractPressed() || IsInteractHeld())
-                    {
-                        TriggerRollBoulder();
-                        return;
-                    }
-                }
+                bool nearBoulder = Vector3.Distance(localPlayer.position, boulderP) <= interactDistance + 1.5f;
+                bool nearBox = Vector3.Distance(localPlayer.position, boxP) <= interactDistance + 1.2f;
+                bool nearWinch = Vector3.Distance(localPlayer.position, z3Anchor) <= interactDistance;
 
                 if (isWirePuzzleOpen)
                 {
                     currentPrompt = "⚡ [BẢNG NỐI DÂY ĐIỆN] Nối đúng 4 cặp dây cùng màu để cấp nguồn cho máy tời! (Phím [1]-[4] nối nhanh, [ESC] để đóng)";
                 }
+                else if (nearBoulder)
+                {
+                    if (localIsDad)
+                    {
+                        currentPrompt = "<color=#FFAA00>⚠️ [Ba] Tảng đá đối trọng này dành cho Con bên Zone 3 đẩy!</color>";
+                    }
+                    else
+                    {
+                        currentPrompt = "👦 [Con] Nhấn [E] ĐẨY TẢNG ĐÁ ĐỐI TRỌNG VÀO NÔI ĐỂ NÂNG THANG ĐÓN BA!";
+                        if (IsInteractPressed())
+                        {
+                            TriggerRollBoulder();
+                            return;
+                        }
+                    }
+                }
                 else if (nearBox)
                 {
-                    currentPrompt = "👦 [Con] Nhấn [E] MỞ BẢNG ĐIỀU KHIỂN NỐI DÂY CẤP NGUỒN CHO MÁY TỜI!";
-                    if (IsInteractPressed())
+                    if (localIsDad)
                     {
-                        OpenWirePuzzle();
-                        return;
+                        currentPrompt = "<color=#FFAA00>⚠️ [Ba] Bảng mạch điện quá nhỏ so với tay Ba! Chỉ có Con mới đấu nối dây được!</color>";
+                    }
+                    else
+                    {
+                        currentPrompt = "👦 [Con] Nhấn [E] MỞ BẢNG ĐIỀU KHIỂN NỐI DÂY CẤP NGUỒN CHO MÁY TỜI!";
+                        if (IsInteractPressed())
+                        {
+                            OpenWirePuzzle();
+                            return;
+                        }
                     }
                 }
                 else if (nearWinch)
                 {
                     currentPrompt = "🔒 [Cần Tời Mất Điện] Hộp điện bên cạnh bị chập đứt dây! Con hãy qua kiểm tra hộp điện!";
                 }
-                else
+                else if (inElevatorZone)
                 {
-                    currentPrompt = "👦 [Con] Hãy đến hộp điện cạnh cần tời ở Zone 3 để đấu nối cấp nguồn!";
+                    currentPrompt = localIsDad
+                        ? "⏳ [Ba] Đang chờ Con sửa hộp điện bên Zone 3 để cấp nguồn gọi thang!"
+                        : "👦 [Con] Hãy đến sát hộp điện cạnh cần tời ở Zone 3 rồi nhấn [E] để đấu nối cấp nguồn!";
                 }
             }
-            // 3. GIAI ĐOẠN 4: Con đã đặt đá -> Cần Cha bên bục Cần cẩu nhả chốt hãm cáp
+            // 3. GIAI ĐOẠN 4: Con đã đặt đá / sửa điện -> CHỈ BA đứng gần bục Cần cẩu mới nhả chốt hãm cáp!
             else if (currentStage == ElevatorStage.BoulderPlaced_WaitingDad)
             {
-                Vector3 craneP = capstanWheel != null ? capstanWheel.position : winchInteractPoint;
-                Vector3 z3P = zone3LeverHandle != null ? zone3LeverHandle.position : zone3InteractPoint;
-                bool nearCrane = false;
-                bool nearWinch = false;
-
-                foreach (var p in players)
-                {
-                    if (Vector3.Distance(p.position, craneP) <= interactDistance + 1f ||
-                        (cogwheel != null && Vector3.Distance(p.position, cogwheel.position) <= interactDistance + 1f))
-                    {
-                        nearCrane = true;
-                    }
-                    if (Vector3.Distance(p.position, z3P) <= interactDistance)
-                    {
-                        nearWinch = true;
-                    }
-                }
+                bool nearCrane =
+                    Vector3.Distance(localPlayer.position, craneAnchor) <= interactDistance + 1f ||
+                    (cogwheel != null && Vector3.Distance(localPlayer.position, cogwheel.position) <= interactDistance + 1f);
+                bool nearWinch = Vector3.Distance(localPlayer.position, z3Anchor) <= interactDistance;
 
                 if (nearCrane)
                 {
-                    Transform nearPlayer = null;
-                    foreach (var p in players)
-                    {
-                        if (Vector3.Distance(p.position, craneP) <= interactDistance + 1f ||
-                            (cogwheel != null && Vector3.Distance(p.position, cogwheel.position) <= interactDistance + 1f))
-                        {
-                            nearPlayer = p;
-                            break;
-                        }
-                    }
-
-                    if (!IsPlayerDad(nearPlayer))
+                    if (!localIsDad)
                     {
                         currentPrompt = "<color=#FFAA00>⚠️ [Con] Chốt hãm cáp này của Ba bên cần cẩu! Chỉ có Ba mới nhả được!</color>";
                     }
@@ -1010,54 +984,52 @@ namespace Blocks.Gameplay.Core
                 }
                 else if (nearWinch)
                 {
-                    currentPrompt = "⏳ [Chờ Phối Hợp] Chốt đối trọng đã cài! Đang chờ Ba nhả bánh ròng rọc bên Cần cẩu...";
+                    currentPrompt = "⏳ [Chờ Phối Hợp] Nguồn điện đã có! Đang chờ Ba nhả bánh ròng rọc bên Cần cẩu...";
                 }
-                else
+                else if (inElevatorZone)
                 {
-                    currentPrompt = "👨 [Ba] Hãy qua bục Cần cẩu xoay bánh ròng rọc nhả phanh cáp để mở khóa tời cho Con!";
+                    currentPrompt = localIsDad
+                        ? "👨 [Ba] Hãy đến bục Cần cẩu xoay bánh ròng rọc nhả phanh cáp để mở khóa tời cho Con!"
+                        : "⏳ [Con] Đang chờ Ba nhả phanh cáp bên bục Cần cẩu!";
                 }
             }
-            // 4. GIAI ĐOẠN 5: Cả 2 đã mở khóa thành công -> Con kéo cần tời gọi thang về Islet đón Cha!
+            // 4. GIAI ĐOẠN 5: Cả 2 đã mở khóa thành công -> CHỈ CON đứng gần cần tời Zone 3 kéo gọi thang về đón Ba!
             else if (currentStage == ElevatorStage.BothUnlocked_ReadyReturn)
             {
-                Vector3 z3P = zone3LeverHandle != null ? zone3LeverHandle.position : zone3InteractPoint;
-                bool isNearZ3 = false;
-                foreach (var p in players)
-                {
-                    if (Vector3.Distance(p.position, z3P) <= interactDistance ||
-                        (zone3LandingDeck != null && Vector3.Distance(p.position, zone3LandingDeck.position) <= interactDistance + 1f))
-                    {
-                        isNearZ3 = true;
-                        break;
-                    }
-                }
+                bool isNearZ3 =
+                    Vector3.Distance(localPlayer.position, z3Anchor) <= interactDistance ||
+                    (zone3LandingDeck != null && Vector3.Distance(localPlayer.position, zone3LandingDeck.position) <= interactDistance + 1f);
 
                 if (isNearZ3)
                 {
-                    currentPrompt = "👦 [Con] KHÓA ĐÃ MỞ! Nhấn [E] KÉO CẦN TỜI -> GỬI THANG VỀ ĐÓN CHA!";
-                    if (IsInteractPressed())
+                    if (localIsDad)
                     {
-                        TriggerReturnToIslet();
-                        return;
+                        currentPrompt = "<color=#FFAA00>⚠️ [Ba] Cần tời gọi thang ở Zone 3 dành cho Con điều khiển!</color>";
+                    }
+                    else
+                    {
+                        currentPrompt = "👦 [Con] KHÓA ĐÃ MỞ! Nhấn [E] KÉO CẦN TỜI -> GỬI THANG VỀ ĐÓN CHA!";
+                        if (IsInteractPressed())
+                        {
+                            TriggerReturnToIslet();
+                            return;
+                        }
                     }
                 }
+                else if (inElevatorZone)
+                {
+                    currentPrompt = localIsDad
+                        ? "⏳ [Ba] Khóa đã mở! Đang chờ Con kéo cần tời ở Zone 3 gửi thang về đón Ba!"
+                        : "👦 [Con] Hãy đến cần tời ở Zone 3 và nhấn [E] gửi thang về đón Ba!";
+                }
             }
-            // 5. GIAI ĐOẠN 7: Thang đã về đón Cha -> Con ở Zone 3 kéo tời HOẶC Cha trong thang báo hiệu sang
+            // 5. GIAI ĐOẠN 7: Thang đã về đón Ba -> Con ở Zone 3 kéo tời HOẶC Ba đang đứng ngay thang máy nhấn [E]!
             else if (currentStage == ElevatorStage.ThangAtIslet_ReadyDad)
             {
-                Vector3 z3P = zone3LeverHandle != null ? zone3LeverHandle.position : zone3InteractPoint;
-                Vector3 carriageP = liftPlatform != null ? liftPlatform.position : liftLowPosition;
+                bool nearZ3 = Vector3.Distance(localPlayer.position, z3Anchor) <= interactDistance;
+                bool nearCarriage = Vector3.Distance(localPlayer.position, liftAnchor) <= interactDistance;
 
-                bool nearZ3 = false;
-                bool nearCarriage = false;
-
-                foreach (var p in players)
-                {
-                    if (Vector3.Distance(p.position, z3P) <= interactDistance) nearZ3 = true;
-                    if (Vector3.Distance(p.position, carriageP) <= interactDistance) nearCarriage = true;
-                }
-
-                if (nearZ3)
+                if (nearZ3 && !localIsDad)
                 {
                     currentPrompt = "👦 [Con] Nhấn [E] KÉO CẦN TỜI -> ĐƯA CHA SANG ZONE 3!";
                     if (IsInteractPressed())
@@ -1066,17 +1038,51 @@ namespace Blocks.Gameplay.Core
                         return;
                     }
                 }
-
-                if (nearCarriage)
+                else if (nearCarriage && localIsDad)
                 {
-                    currentPrompt = "👨 [Cha] Nhấn [E] LÊN THANG -> BAY SANG ZONE 3 VỚI CON!";
+                    currentPrompt = "👨 [Ba] Nhấn [E] KÍCH HOẠT THANG -> BAY SANG ZONE 3 VỚI CON!";
                     if (IsInteractPressed())
                     {
                         TriggerSecondRide();
                         return;
                     }
                 }
+                else if (nearZ3 && localIsDad)
+                {
+                    currentPrompt = "<color=#FFAA00>⚠️ [Ba] Cần tời này dành cho Con kéo! Ba hãy lên thang máy bên Trụ đá!</color>";
+                }
+                else if (nearCarriage && !localIsDad)
+                {
+                    currentPrompt = "<color=#FFAA00>⚠️ [Con] Thang này đang đón Ba! Con hãy kéo cần tời bên Zone 3!</color>";
+                }
+                else if (inElevatorZone)
+                {
+                    currentPrompt = localIsDad
+                        ? "👨 [Ba] Thang máy đã về Trụ đá! Ba hãy bước vào thang (gài cổng [F]) rồi nhấn [E] sang Zone 3!"
+                        : "👦 [Con] Khi Ba đã lên thang máy, Con nhấn [E] ở cần tời Zone 3 để kéo Ba sang!";
+                }
             }
+        }
+
+        private Transform GetLocalControlledPlayer()
+        {
+            if (NetworkManager.Singleton != null &&
+                NetworkManager.Singleton.IsListening &&
+                NetworkManager.Singleton.LocalClient != null &&
+                NetworkManager.Singleton.LocalClient.PlayerObject != null)
+            {
+                return NetworkManager.Singleton.LocalClient.PlayerObject.transform;
+            }
+
+            var players = GetAllPlayerTransforms();
+            for (int i = 0; i < players.Count; i++)
+            {
+                if (players[i] != null && players[i].GetComponent<SoloCompanionDummy>() == null)
+                {
+                    return players[i];
+                }
+            }
+            return players.Count > 0 ? players[0] : null;
         }
 
         private List<Transform> GetAllPlayerTransforms()
@@ -1118,7 +1124,6 @@ namespace Blocks.Gameplay.Core
             {
                 if (Keyboard.current.eKey.wasPressedThisFrame ||
                     Keyboard.current.rKey.wasPressedThisFrame ||
-                    Keyboard.current.fKey.wasPressedThisFrame ||
                     Keyboard.current.spaceKey.wasPressedThisFrame ||
                     Keyboard.current.enterKey.wasPressedThisFrame)
                 {
@@ -1131,7 +1136,7 @@ namespace Blocks.Gameplay.Core
                 return true;
             }
 #elif ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.F))
+            if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.R))
             {
                 return true;
             }
@@ -1146,7 +1151,6 @@ namespace Blocks.Gameplay.Core
             {
                 if (Keyboard.current.spaceKey.isPressed ||
                     Keyboard.current.eKey.isPressed ||
-                    Keyboard.current.fKey.isPressed ||
                     Keyboard.current.enterKey.isPressed)
                 {
                     return true;
@@ -1158,7 +1162,7 @@ namespace Blocks.Gameplay.Core
                 return true;
             }
 #elif ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKey(KeyCode.Space) || Input.GetKey(KeyCode.E) || Input.GetKey(KeyCode.F))
+            if (Input.GetKey(KeyCode.Space) || Input.GetKey(KeyCode.E))
             {
                 return true;
             }
@@ -1843,26 +1847,40 @@ namespace Blocks.Gameplay.Core
 
         private void DrawBezierWire(Vector2 startPos, Vector2 endPos, Color wireColor, bool isDragging)
         {
-            float dx = Mathf.Max(25f, Mathf.Abs(endPos.x - startPos.x) * 0.45f);
-            float sag = Mathf.Clamp(Mathf.Abs(endPos.x - startPos.x) * 0.08f, 4f, 24f);
-            Vector2 p1 = new Vector2(startPos.x + dx, startPos.y + sag * 0.5f);
-            Vector2 p2 = new Vector2(endPos.x - dx, endPos.y + sag * 0.5f);
+            float dist = Vector2.Distance(startPos, endPos);
+            if (dist < 48f)
+            {
+                // Đoạn dây chờ ngắn gọn, thẳng mượt (không bị gấp khúc Bezier)
+                DrawThickLine(startPos, endPos, new Color(0.05f, 0.06f, 0.09f, 0.96f), 14f);
+                DrawThickLine(startPos, endPos, wireColor, 9.5f);
+                DrawThickLine(startPos, endPos, Color.Lerp(wireColor, Color.white, 0.48f), 3.0f);
+                DrawConnectorPlug(endPos, wireColor, isDragging);
+                return;
+            }
 
-            int segments = 16;
+            float dx = Mathf.Clamp(Mathf.Abs(endPos.x - startPos.x) * 0.42f, 22f, 190f);
+            float sag = Mathf.Clamp(dist * 0.07f, 4f, 22f);
+            Vector2 p1 = new Vector2(startPos.x + dx, startPos.y + sag * 0.45f);
+            Vector2 p2 = new Vector2(endPos.x - dx, endPos.y + sag * 0.45f);
+
+            int segments = 24;
             Vector2 prevPoint = startPos;
+            Color glowCol = new Color(wireColor.r, wireColor.g, wireColor.b, isDragging ? 0.35f : 0.22f);
+            Color highlight = Color.Lerp(wireColor, Color.white, 0.48f);
 
             for (int s = 1; s <= segments; s++)
             {
                 float t = s / (float)segments;
                 Vector2 currentPoint = GetCubicBezierPoint(startPos, p1, p2, endPos, t);
 
-                // Lớp vỏ bọc cao su dày bên ngoài
-                DrawThickLine(prevPoint, currentPoint, new Color(0.08f, 0.08f, 0.11f, 0.96f), 15f);
-                // Lớp màu dây cao su chính
-                DrawThickLine(prevPoint, currentPoint, wireColor, 10f);
-                // Vệt sáng 3D bóng trên thân dây
-                Color highlight = Color.Lerp(wireColor, Color.white, 0.42f);
-                DrawThickLine(prevPoint, currentPoint, highlight, 3.2f);
+                // Quầng sáng năng lượng chạy dọc dây điện
+                DrawThickLine(prevPoint, currentPoint, glowCol, 20f);
+                // Lớp vỏ bọc cách điện tối màu
+                DrawThickLine(prevPoint, currentPoint, new Color(0.06f, 0.07f, 0.10f, 0.96f), 14f);
+                // Lõi màu dây chính
+                DrawThickLine(prevPoint, currentPoint, wireColor, 9.5f);
+                // Vệt bóng phản chiếu 3D
+                DrawThickLine(prevPoint, currentPoint, highlight, 2.8f);
 
                 prevPoint = currentPoint;
             }
@@ -1874,25 +1892,37 @@ namespace Blocks.Gameplay.Core
         private void DrawConnectorPlug(Vector2 tipPos, Color wireColor, bool isDragging)
         {
             Color oldCol = GUI.color;
-            float plugW = 22f;
-            float plugH = 15f;
+            float plugW = 24f;
+            float plugH = 16f;
 
-            // Vỏ cắm kim loại xám công nghiệp
+            // Quầng sáng quanh đầu phích cắm khi đang kéo
+            if (isDragging)
+            {
+                GUI.color = new Color(wireColor.r, wireColor.g, wireColor.b, 0.35f);
+                GUI.DrawTexture(new Rect(tipPos.x - plugW * 0.5f - 5f, tipPos.y - plugH * 0.5f - 5f, plugW + 10f, plugH + 10f), Texture2D.whiteTexture);
+            }
+
+            // Viền tối tạo chiều sâu
             Rect plugRect = new Rect(tipPos.x - plugW * 0.5f, tipPos.y - plugH * 0.5f, plugW, plugH);
-            GUI.color = new Color(0.28f, 0.32f, 0.38f, 1f);
+            GUI.color = new Color(0.08f, 0.09f, 0.12f, 1f);
+            GUI.DrawTexture(new Rect(plugRect.x - 1.5f, plugRect.y - 1.5f, plugW + 3f, plugH + 3f), Texture2D.whiteTexture);
+
+            // Thân phích cắm thép xám công nghiệp
+            GUI.color = new Color(0.24f, 0.28f, 0.34f, 1f);
             GUI.DrawTexture(plugRect, Texture2D.whiteTexture);
 
-            // Vành kim loại sáng
-            GUI.color = new Color(0.50f, 0.55f, 0.65f, 1f);
-            GUI.DrawTexture(new Rect(plugRect.x, plugRect.y, 3f, plugH), Texture2D.whiteTexture);
-
-            // Vạch sơn màu nhận diện trên đầu cắm
+            // Vạch màu nhận diện sắc nét
             GUI.color = wireColor;
-            GUI.DrawTexture(new Rect(tipPos.x - 3f, tipPos.y - plugH * 0.5f, 7f, plugH), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(tipPos.x - 4f, tipPos.y - plugH * 0.5f + 2f, 8f, plugH - 4f), Texture2D.whiteTexture);
 
-            // Chấu cắm đồng nhô ra phía trước
-            GUI.color = new Color(1f, 0.78f, 0.25f, 1f);
-            GUI.DrawTexture(new Rect(tipPos.x + plugW * 0.5f, tipPos.y - 3.5f, 7f, 7f), Texture2D.whiteTexture);
+            // Cổ đồng sáng bóng
+            GUI.color = new Color(0.85f, 0.68f, 0.28f, 1f);
+            GUI.DrawTexture(new Rect(plugRect.x + plugW - 3f, plugRect.y + 1f, 3f, plugH - 2f), Texture2D.whiteTexture);
+
+            // 2 chân cắm đồng nhô ra phía trước
+            GUI.color = new Color(1f, 0.82f, 0.32f, 1f);
+            GUI.DrawTexture(new Rect(tipPos.x + plugW * 0.5f, tipPos.y - 4.5f, 7f, 3f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(tipPos.x + plugW * 0.5f, tipPos.y + 1.5f, 7f, 3f), Texture2D.whiteTexture);
 
             GUI.color = oldCol;
         }
@@ -1901,67 +1931,67 @@ namespace Blocks.Gameplay.Core
         {
             Color oldCol = GUI.color;
 
-            // Khối nền cọc kim loại
-            GUI.color = isHovered ? new Color(0.32f, 0.42f, 0.52f, 1f) : new Color(0.16f, 0.18f, 0.22f, 1f);
+            // Đổ bóng khối ổ cắm
+            GUI.color = new Color(0f, 0f, 0f, 0.45f);
+            GUI.DrawTexture(new Rect(rect.x + 3f, rect.y + 4f, rect.width, rect.height), Texture2D.whiteTexture);
+
+            // Viền ngoài kim loại / sáng khi hover hoặc đã kết nối
+            Color borderCol = isHovered
+                ? new Color(0.35f, 0.95f, 1f, 1f)
+                : (isConnected ? new Color(wireColor.r, wireColor.g, wireColor.b, 0.85f) : new Color(0.26f, 0.30f, 0.38f, 1f));
+            GUI.color = borderCol;
+            GUI.DrawTexture(new Rect(rect.x - 2f, rect.y - 2f, rect.width + 4f, rect.height + 4f), Texture2D.whiteTexture);
+
+            // Thân ổ cắm kim loại tối
+            GUI.color = isHovered ? new Color(0.18f, 0.24f, 0.32f, 1f) : new Color(0.11f, 0.13f, 0.17f, 1f);
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
 
-            // Viền sáng nếu đang hover
-            if (isHovered)
-            {
-                GUI.color = new Color(0.3f, 0.9f, 1f, 0.9f);
-                GUI.DrawTexture(new Rect(rect.x - 2f, rect.y - 2f, rect.width + 4f, 2f), Texture2D.whiteTexture);
-                GUI.DrawTexture(new Rect(rect.x - 2f, rect.y + rect.height, rect.width + 4f, 2f), Texture2D.whiteTexture);
-                GUI.DrawTexture(new Rect(rect.x - 2f, rect.y, 2f, rect.height), Texture2D.whiteTexture);
-                GUI.DrawTexture(new Rect(rect.x + rect.width, rect.y, 2f, rect.height), Texture2D.whiteTexture);
-            }
-
-            // Dải màu nhận diện của cọc
-            float stripeW = 9f;
+            // Dải màu nhận diện dày & sắc nét ở mép ngoài
+            float stripeW = 10f;
             float stripeX = isLeft ? rect.x : (rect.x + rect.width - stripeW);
             GUI.color = wireColor;
             GUI.DrawTexture(new Rect(stripeX, rect.y, stripeW, rect.height), Texture2D.whiteTexture);
 
-            // Đèn LED trạng thái trên cọc (Đặc biệt cho cọc B bên phải)
-            if (!isLeft)
+            // Đèn LED trạng thái (trái: đèn nguồn; phải: đèn báo nối mạch xanh)
+            float ledSize = 10f;
+            float ledX = isLeft ? (rect.x + 18f) : (rect.x + 14f);
+            float ledY = rect.y + (rect.height - ledSize) * 0.5f;
+            Color ledCol = isConnected
+                ? new Color(0.22f, 1f, 0.45f, 1f)
+                : (isLeft ? new Color(wireColor.r, wireColor.g, wireColor.b, 0.9f) : new Color(0.32f, 0.10f, 0.12f, 1f));
+            GUI.color = ledCol;
+            GUI.DrawTexture(new Rect(ledX, ledY, ledSize, ledSize), Texture2D.whiteTexture);
+            if (isConnected || isLeft)
             {
-                float ledSize = 11f;
-                float ledX = rect.x + 12f;
-                float ledY = rect.y + (rect.height - ledSize) * 0.5f;
-
-                GUI.color = isConnected ? new Color(0.2f, 1f, 0.35f, 1f) : new Color(0.35f, 0.10f, 0.10f, 1f);
-                GUI.DrawTexture(new Rect(ledX, ledY, ledSize, ledSize), Texture2D.whiteTexture);
-
-                if (isConnected)
-                {
-                    // Hào quang LED xanh phát sáng
-                    GUI.color = new Color(0.2f, 1f, 0.35f, 0.38f);
-                    GUI.DrawTexture(new Rect(ledX - 4f, ledY - 4f, ledSize + 8f, ledSize + 8f), Texture2D.whiteTexture);
-                }
+                GUI.color = new Color(ledCol.r, ledCol.g, ledCol.b, 0.32f);
+                GUI.DrawTexture(new Rect(ledX - 4f, ledY - 4f, ledSize + 8f, ledSize + 8f), Texture2D.whiteTexture);
             }
 
-            // Tên màu cọc
+            // Tên màu cọc rõ ràng
             GUI.color = oldCol;
             GUIStyle labelStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 13,
+                fontSize = 14,
                 fontStyle = FontStyle.Bold,
-                alignment = isLeft ? TextAnchor.MiddleCenter : TextAnchor.MiddleRight,
-                normal = { textColor = isConnected ? wireColor : Color.white }
+                alignment = TextAnchor.MiddleCenter,
+                normal = { textColor = isConnected ? Color.Lerp(wireColor, Color.white, 0.35f) : new Color(0.92f, 0.95f, 1f) }
             };
-            float textOffset = isLeft ? 10f : -18f;
-            Rect labelRect = new Rect(rect.x + textOffset, rect.y, rect.width - 20f, rect.height);
+            Rect labelRect = new Rect(rect.x + 26f, rect.y, rect.width - 42f, rect.height);
             GUI.Label(labelRect, name, labelStyle);
 
-            // Lỗ cắm chốt kim loại (Port)
-            float portSize = 16f;
+            // Ổ cắm đồng tròn/vuông sắc nét ở mép trong
+            float portSize = 18f;
             float portX = isLeft ? (rect.x + rect.width - portSize * 0.5f) : (rect.x - portSize * 0.5f);
             float portY = rect.y + (rect.height - portSize) * 0.5f;
 
-            GUI.color = new Color(0.06f, 0.07f, 0.09f, 1f);
-            GUI.DrawTexture(new Rect(portX, portY, portSize, portSize), Texture2D.whiteTexture);
+            GUI.color = new Color(0.75f, 0.58f, 0.24f, 1f);
+            GUI.DrawTexture(new Rect(portX - 1f, portY - 1f, portSize + 2f, portSize + 2f), Texture2D.whiteTexture);
 
-            GUI.color = new Color(0.40f, 0.44f, 0.50f, 1f);
-            GUI.DrawTexture(new Rect(portX + 3f, portY + 3f, portSize - 6f, portSize - 6f), Texture2D.whiteTexture);
+            GUI.color = new Color(0.05f, 0.06f, 0.08f, 1f);
+            GUI.DrawTexture(new Rect(portX + 2f, portY + 2f, portSize - 4f, portSize - 4f), Texture2D.whiteTexture);
+
+            GUI.color = isConnected ? new Color(0.25f, 1f, 0.5f, 1f) : new Color(0.38f, 0.42f, 0.50f, 1f);
+            GUI.DrawTexture(new Rect(portX + 5f, portY + 5f, portSize - 10f, portSize - 10f), Texture2D.whiteTexture);
 
             GUI.color = oldCol;
         }
@@ -1997,36 +2027,58 @@ namespace Blocks.Gameplay.Core
             GUI.color = new Color(0f, 0f, 0f, 0.75f);
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
 
-            float panelW = 760f;
-            float panelH = 510f;
+            float panelW = 790f;
+            float panelH = 540f;
             float startX = (Screen.width - panelW) / 2f;
             float startY = (Screen.height - panelH) / 2f;
 
-            // Khung viền kim loại tối kiểu Goose Goose Duck / Among Us
-            GUI.color = new Color(0.12f, 0.14f, 0.18f, 0.98f);
-            GUI.DrawTexture(new Rect(startX - 6f, startY - 6f, panelW + 12f, panelH + 12f), Texture2D.whiteTexture);
+            // Khung vỏ tủ điện công nghiệp đồng-thép sang trọng
+            GUI.color = new Color(0.04f, 0.05f, 0.07f, 0.96f);
+            GUI.DrawTexture(new Rect(startX - 10f, startY - 10f, panelW + 20f, panelH + 20f), Texture2D.whiteTexture);
 
-            GUI.color = buzzTimer > 0f ? new Color(1f, 0.2f, 0.2f, 0.9f) : new Color(0.24f, 0.28f, 0.36f, 1f);
-            GUI.DrawTexture(new Rect(startX - 2f, startY - 2f, panelW + 4f, panelH + 4f), Texture2D.whiteTexture);
+            // Viền đồng / đỏ báo đoản mạch
+            GUI.color = buzzTimer > 0f ? new Color(1f, 0.22f, 0.22f, 1f) : new Color(0.78f, 0.60f, 0.24f, 0.95f);
+            GUI.DrawTexture(new Rect(startX - 3f, startY - 3f, panelW + 6f, panelH + 6f), Texture2D.whiteTexture);
 
-            GUI.color = new Color(0.08f, 0.09f, 0.12f, 1f);
+            // Nền tủ điện xanh đen công nghiệp
+            GUI.color = new Color(0.07f, 0.09f, 0.13f, 1f);
             GUI.DrawTexture(new Rect(startX, startY, panelW, panelH), Texture2D.whiteTexture);
-            GUI.color = prevColor;
 
-            // Đường mạch ngầm bo mạch
-            Color traceColor = new Color(0.15f, 0.18f, 0.24f, 0.6f);
-            DrawThickLine(new Vector2(startX + 160f, startY + 60f), new Vector2(startX + 160f, startY + panelH - 40f), traceColor, 2f);
-            DrawThickLine(new Vector2(startX + panelW - 160f, startY + 60f), new Vector2(startX + panelW - 160f, startY + panelH - 40f), traceColor, 2f);
-            DrawThickLine(new Vector2(startX + 160f, startY + 250f), new Vector2(startX + panelW - 160f, startY + 250f), traceColor, 2f);
+            // Thanh tiêu đề tối nổi bật
+            GUI.color = new Color(0.11f, 0.14f, 0.20f, 1f);
+            GUI.DrawTexture(new Rect(startX, startY, panelW, 68f), Texture2D.whiteTexture);
+            GUI.color = new Color(0.78f, 0.60f, 0.24f, 0.65f);
+            GUI.DrawTexture(new Rect(startX, startY + 68f, panelW, 2f), Texture2D.whiteTexture);
+
+            // 4 ốc tán đồng ở 4 góc tủ điện
+            GUI.color = new Color(0.65f, 0.52f, 0.26f, 0.9f);
+            float rivet = 8f;
+            GUI.DrawTexture(new Rect(startX + 10f, startY + 10f, rivet, rivet), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(startX + panelW - 18f, startY + panelH - 18f, rivet, rivet), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(startX + 10f, startY + panelH - 18f, rivet, rivet), Texture2D.whiteTexture);
+
+            // Khoang bo mạch trung tâm (lưới mạch điện mờ tinh tế)
+            float bayX = startX + 172f;
+            float bayY = startY + 84f;
+            float bayW = panelW - 344f;
+            float bayH = panelH - 166f;
+            GUI.color = new Color(0.045f, 0.06f, 0.09f, 0.95f);
+            GUI.DrawTexture(new Rect(bayX, bayY, bayW, bayH), Texture2D.whiteTexture);
+            GUI.color = new Color(0.16f, 0.24f, 0.34f, 0.32f);
+            for (int gx = 1; gx <= 5; gx++)
+                GUI.DrawTexture(new Rect(bayX + bayW * (gx / 6f), bayY, 1f, bayH), Texture2D.whiteTexture);
+            for (int gy = 1; gy <= 4; gy++)
+                GUI.DrawTexture(new Rect(bayX, bayY + bayH * (gy / 5f), bayW, 1f), Texture2D.whiteTexture);
+            GUI.color = prevColor;
 
             GUIStyle headerStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 18,
+                fontSize = 19,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = new Color(0.35f, 0.85f, 1f) }
+                normal = { textColor = new Color(1f, 0.85f, 0.35f) }
             };
-            GUI.Label(new Rect(startX, startY + 12f, panelW, 26f), "⚡ HỆ THỐNG ĐẤU NỐI MẠCH ĐIỆN TỜI // ZONE 3 ⚡", headerStyle);
+            GUI.Label(new Rect(startX, startY + 10f, panelW, 28f), "⚡ BẢNG ĐIỀU KHIỂN MẠCH ĐIỆN TỜI // ZONE 3 ⚡", headerStyle);
 
             int connectedCount = 0;
             for (int k = 0; k < 4; k++) if (wireConnected[k]) connectedCount++;
@@ -2035,11 +2087,11 @@ namespace Blocks.Gameplay.Core
             {
                 fontSize = 13,
                 alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = new Color(0.75f, 0.80f, 0.88f) }
+                normal = { textColor = new Color(0.78f, 0.86f, 0.96f) }
             };
-            GUI.Label(new Rect(startX, startY + 38f, panelW, 22f), "DÙNG CHUỘT NHẤP VÀ KÉO ĐẦU DÂY BÊN A ➔ KÉO DÃN DÂY NỐI VÀO CỌC CÙNG MÀU BÊN B", tipStyle);
+            GUI.Label(new Rect(startX, startY + 38f, panelW, 22f), "GIỮ CHUỘT TRÁI KÉO ĐẦU DÂY TỪ CỌC PHÁT (A) ➔ CẮM VÀO CỌC CÙNG MÀU BÊN NHẬN (B)", tipStyle);
 
-            if (GUI.Button(new Rect(startX + panelW - 42f, startY + 10f, 32f, 26f), "✕"))
+            if (GUI.Button(new Rect(startX + panelW - 44f, startY + 14f, 32f, 28f), "✕"))
             {
                 CloseWirePuzzle();
                 return;
@@ -2208,12 +2260,24 @@ namespace Blocks.Gameplay.Core
                 DrawElectricSparkEffect(sparkPos);
             }
 
-            float statusY = startY + panelH - 52f;
+            // Thanh tiến độ nạp điện năng (0/4 -> 4/4) — ĐÃ BỎ NÚT NỐI TỰ ĐỘNG (SKIP)
+            float barW = 420f;
+            float barH = 12f;
+            float barX = startX + (panelW - barW) * 0.5f;
+            float barY = startY + panelH - 34f;
+            GUI.color = new Color(0.14f, 0.17f, 0.22f, 1f);
+            GUI.DrawTexture(new Rect(barX, barY, barW, barH), Texture2D.whiteTexture);
+            GUI.color = connectedCount >= 4 ? new Color(0.22f, 1f, 0.45f, 1f) : new Color(0.25f, 0.82f, 1f, 1f);
+            GUI.DrawTexture(new Rect(barX, barY, barW * (connectedCount / 4f), barH), Texture2D.whiteTexture);
+            GUI.color = prevColor;
+
+            float statusY = startY + panelH - 64f;
             GUIStyle statusStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 15,
                 fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
+                alignment = TextAnchor.MiddleCenter,
+                richText = true
             };
 
             if (connectedCount >= 4)
@@ -2227,38 +2291,52 @@ namespace Blocks.Gameplay.Core
             }
             else
             {
-                statusStyle.normal.textColor = Color.white;
-                GUI.Label(new Rect(startX, statusY, panelW, 26f), $"Tiến độ: {connectedCount}/4 cọc dây đã kết nối", statusStyle);
-            }
-
-            if (GUI.Button(new Rect(startX + 35f, startY + panelH - 36f, 160f, 26f), "⚡ Nối Tự Động (Skip)"))
-            {
-                for (int k = 0; k < 4; k++) wireConnected[k] = true;
-                CheckAllWiresConnected();
+                statusStyle.normal.textColor = new Color(0.88f, 0.94f, 1f);
+                GUI.Label(new Rect(startX, statusY, panelW, 26f), $"Nguồn điện máy tời: {connectedCount}/4 cọc dây đã kết nối", statusStyle);
             }
         }
 
         private void OnGUI()
         {
+            if (PlayScene3IntroCutscene.IsPlaying) return;
             if (isWirePuzzleOpen)
             {
                 DrawWireConnectingPuzzleGUI();
+                return;
             }
 
-            if (!string.IsNullOrEmpty(currentPrompt) && !isWirePuzzleOpen)
+            if (!string.IsNullOrEmpty(currentPrompt))
             {
                 GUIStyle style = new GUIStyle(GUI.skin.box);
-                style.fontSize = 20;
+                style.fontSize = 19;
                 style.fontStyle = FontStyle.Bold;
                 style.normal.textColor = Color.yellow;
                 style.alignment = TextAnchor.MiddleCenter;
+                style.richText = true;
+                style.wordWrap = true;
 
-                float width = 580f;
-                float height = 55f;
+                float width = 660f;
+                float height = 56f;
                 float x = (Screen.width - width) / 2f;
-                float y = Screen.height - 130f;
+                float y = Screen.height - 135f;
 
                 GUI.Box(new Rect(x, y, width, height), currentPrompt, style);
+            }
+
+            if (!string.IsNullOrEmpty(gateStatusPrompt))
+            {
+                GUIStyle gateStyle = new GUIStyle(GUI.skin.box);
+                gateStyle.fontSize = 15;
+                gateStyle.fontStyle = FontStyle.Bold;
+                gateStyle.normal.textColor = IsGateClosed ? new Color(1f, 0.78f, 0.35f) : new Color(0.55f, 1f, 0.65f);
+                gateStyle.alignment = TextAnchor.MiddleCenter;
+
+                float gw = 480f;
+                float gh = 34f;
+                float gx = (Screen.width - gw) / 2f;
+                float gy = string.IsNullOrEmpty(currentPrompt) ? (Screen.height - 110f) : (Screen.height - 178f);
+
+                GUI.Box(new Rect(gx, gy, gw, gh), gateStatusPrompt, gateStyle);
             }
         }
 
@@ -2277,6 +2355,42 @@ namespace Blocks.Gameplay.Core
             {
                 rb.isKinematic = true;
                 rb.interpolation = RigidbodyInterpolation.None;
+            }
+
+            // Nâng xà ngang trên nóc cabin thang máy cao thêm để Ba (1.8m) đi qua thoải mái không bị vướng đầu
+            if (liftHighPosition.y < 14.10f)
+            {
+                liftHighPosition.y = 14.12f;
+            }
+            var hangerBar = liftPlatform.Find("Carriage_Hanger_Bar");
+            if (hangerBar != null)
+            {
+                var lp = hangerBar.localPosition;
+                lp.y = 2.55f;
+                hangerBar.localPosition = lp;
+            }
+            foreach (var legName in new[] { "Carriage_Hanger_Leg_L", "Carriage_Hanger_Leg_R" })
+            {
+                var leg = liftPlatform.Find(legName);
+                if (leg != null)
+                {
+                    var lp = leg.localPosition;
+                    lp.y = 1.275f;
+                    leg.localPosition = lp;
+                    var ls = leg.localScale;
+                    ls.y = 2.55f;
+                    leg.localScale = ls;
+                }
+            }
+            foreach (var rollerName in new[] { "Trolley_Roller_L", "Trolley_Roller_R" })
+            {
+                var roller = liftPlatform.Find(rollerName);
+                if (roller != null)
+                {
+                    var lp = roller.localPosition;
+                    lp.y = 2.65f;
+                    roller.localPosition = lp;
+                }
             }
 
             // Đảm bảo có ElevatorPassengerCarrier ngay trên liftPlatform hoặc con của nó
@@ -2376,6 +2490,7 @@ namespace Blocks.Gameplay.Core
 
         private void HandleSafetyGateInteraction()
         {
+            gateStatusPrompt = "";
             if (liftPlatform == null) return;
 
             // Xoay mượt 2 cánh cổng kiểu Minecraft (mở đôi đối xứng ±90 độ)
@@ -2385,27 +2500,23 @@ namespace Blocks.Gameplay.Core
             if (gateBackLeft != null) gateBackLeft.localRotation = Quaternion.Slerp(gateBackLeft.localRotation, Quaternion.Inverse(gateLeftTargetRot), t);
             if (gateBackRight != null) gateBackRight.localRotation = Quaternion.Slerp(gateBackRight.localRotation, Quaternion.Inverse(gateRightTargetRot), t);
 
-            bool nearPlatform = false;
-            var players = GetAllPlayerTransforms();
-            for (int i = 0; i < players.Count; i++)
-            {
-                if (players[i] == null) continue;
-                if (Vector3.Distance(players[i].position, liftPlatform.position) <= 3.8f)
-                {
-                    nearPlatform = true;
-                    break;
-                }
-            }
+            if (isWirePuzzleOpen) return;
 
-            if (!nearPlatform) return;
+            // Cho phép nhấn [F] đóng/mở cổng BẤT CỨ LÚC NÀO khi người chơi ở khu vực thang máy / cần cẩu / Zone 3
+            Transform localPlayer = GetLocalControlledPlayer();
+            if (localPlayer == null) return;
+
+            Vector3 craneAnchor = capstanWheel != null ? capstanWheel.position : winchInteractPoint;
+            bool inGateControlZone =
+                Vector3.Distance(localPlayer.position, liftPlatform.position) <= 22f ||
+                Vector3.Distance(localPlayer.position, craneAnchor) <= 18f;
+
+            if (!inGateControlZone) return;
 
             bool closed = IsGateClosed;
-            if (string.IsNullOrEmpty(currentPrompt))
-            {
-                currentPrompt = closed
-                    ? "🔒 Cổng thang máy ĐANG ĐÓNG — Nhấn [F] để MỞ cổng đi ra"
-                    : "🚪 Cổng thang máy ĐANG MỞ — Nhấn [F] để ĐÓNG cổng gài lại";
-            }
+            gateStatusPrompt = closed
+                ? "🔒 Cổng thang máy: ĐANG ĐÓNG — Nhấn [F] bất cứ lúc nào để MỞ"
+                : "🚪 Cổng thang máy: ĐANG MỞ — Nhấn [F] bất cứ lúc nào để ĐÓNG";
 
             bool pressedF = false;
 #if ENABLE_INPUT_SYSTEM

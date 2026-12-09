@@ -49,6 +49,10 @@ namespace Blocks.Gameplay.Core
         private Quaternion doorLeftOpenRot;
         private Quaternion doorRightOpenRot;
 
+        private readonly System.Collections.Generic.List<Transform> portcullisParts = new System.Collections.Generic.List<Transform>();
+        private readonly System.Collections.Generic.List<Vector3> portcullisClosedPositions = new System.Collections.Generic.List<Vector3>();
+        private readonly System.Collections.Generic.List<Vector3> portcullisOpenPositions = new System.Collections.Generic.List<Vector3>();
+
         public bool IsUnlocked => (IsSpawned ? netIsUnlocked.Value : isLocalUnlocked);
 
         private void Awake()
@@ -117,6 +121,25 @@ namespace Blocks.Gameplay.Core
                 doorRightClosedRot = doorRight.rotation;
                 doorRightOpenRot = doorRightClosedRot * Quaternion.Euler(0f, 0f, -openAngle);
             }
+
+            // Thu thập toàn bộ thanh song sắt & chốt cổng kéo (Portcullis) ở (0, ~26.5, -105.25) để nhấc lên khi mở khóa!
+            portcullisParts.Clear();
+            portcullisClosedPositions.Clear();
+            portcullisOpenPositions.Clear();
+            foreach (var t in FindObjectsByType<Transform>(FindObjectsSortMode.None))
+            {
+                if (t == null) continue;
+                string n = t.name;
+                if (n.StartsWith("Castle_Gate_IronBar_") ||
+                    n.StartsWith("Castle_Gate_CrossBar_") ||
+                    n.StartsWith("Castle_Gate_BarTip_") ||
+                    n.StartsWith("Castle_Gate_LiftRod"))
+                {
+                    portcullisParts.Add(t);
+                    portcullisClosedPositions.Add(t.position);
+                    portcullisOpenPositions.Add(t.position + Vector3.up * 4.4f);
+                }
+            }
         }
 
         private void Update()
@@ -160,10 +183,21 @@ namespace Blocks.Gameplay.Core
                 if (playerNear) break;
             }
 
+            foreach (var cc in FindObjectsByType<CharacterController>(FindObjectsSortMode.None))
+            {
+                if (cc != null && cc.gameObject.activeInHierarchy && Vector3.Distance(cc.transform.position, center) <= interactRadius)
+                {
+                    playerNear = true;
+                    break;
+                }
+            }
+
             if (playerNear)
             {
                 showPrompt = true;
-                if (CastleKeyPickup.HasKey)
+                bool hasKey = CastleKeyPickup.HasKey ||
+                              (ShipwreckCoopController.Instance != null && ShipwreckCoopController.Instance.HasCaptainKey);
+                if (hasKey)
                 {
                     promptText = "🔑 [E] Tra Chìa Khóa Cổ Thành để Mở Cửa Lâu Đài";
                     promptColor = new Color(1f, 0.85f, 0.2f);
@@ -210,7 +244,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [Rpc(SendTo.Server)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void UnlockCastleGateServerRpc()
         {
             if (netIsUnlocked.Value) return;
@@ -238,10 +272,29 @@ namespace Blocks.Gameplay.Core
             if (unlockAudio != null) unlockAudio.Play();
             if (unlockParticles != null) unlockParticles.Play();
 
-            // Disable lock visual
+            // Disable lock visual & gate blocking colliders
             if (lockObject != null)
             {
                 lockObject.gameObject.SetActive(false);
+            }
+            foreach (var p in portcullisParts)
+            {
+                if (p == null) continue;
+                foreach (var col in p.GetComponentsInChildren<Collider>(true))
+                {
+                    if (col != null) col.enabled = false;
+                }
+            }
+            foreach (var blockerName in new[] { "FrontHarrow", "BackHarrow", "WallGate" })
+            {
+                var b = GameObject.Find(blockerName);
+                if (b != null && Mathf.Abs(b.transform.position.z - (-105.15f)) < 2.5f)
+                {
+                    foreach (var col in b.GetComponentsInChildren<Collider>(true))
+                    {
+                        if (col != null) col.enabled = false;
+                    }
+                }
             }
         }
 
@@ -252,12 +305,22 @@ namespace Blocks.Gameplay.Core
             if (doorLeft != null) doorLeft.rotation = doorLeftOpenRot;
             if (doorRight != null) doorRight.rotation = doorRightOpenRot;
             if (lockObject != null) lockObject.gameObject.SetActive(false);
+            for (int i = 0; i < portcullisParts.Count; i++)
+            {
+                if (portcullisParts[i] == null) continue;
+                portcullisParts[i].position = portcullisOpenPositions[i];
+                foreach (var col in portcullisParts[i].GetComponentsInChildren<Collider>(true))
+                {
+                    if (col != null) col.enabled = false;
+                }
+            }
         }
 
         private void UpdateDoorSwing()
         {
             bool leftDone = true;
             bool rightDone = true;
+            bool barsDone = true;
 
             if (doorLeft != null)
             {
@@ -271,7 +334,15 @@ namespace Blocks.Gameplay.Core
                 if (Quaternion.Angle(doorRight.rotation, doorRightOpenRot) > 1.0f) rightDone = false;
             }
 
-            if (leftDone && rightDone)
+            for (int i = 0; i < portcullisParts.Count; i++)
+            {
+                var p = portcullisParts[i];
+                if (p == null) continue;
+                p.position = Vector3.Lerp(p.position, portcullisOpenPositions[i], Time.deltaTime * swingSpeed);
+                if (Vector3.Distance(p.position, portcullisOpenPositions[i]) > 0.05f) barsDone = false;
+            }
+
+            if (leftDone && rightDone && barsDone)
             {
                 isSwinging = false;
             }

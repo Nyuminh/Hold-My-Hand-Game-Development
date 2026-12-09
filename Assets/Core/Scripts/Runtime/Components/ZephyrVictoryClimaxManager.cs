@@ -68,12 +68,33 @@ namespace Blocks.Gameplay.Core
         private List<CharacterController> attachedPlayers = new List<CharacterController>();
         private List<Vector3> playerOffsetsOnDeck = new List<Vector3>();
 
-        // Procedural Fireworks
+        // Procedural Fireworks, Sky Lanterns, Burner Flame & Golden-Hour Cinema
         private List<ParticleSystem> proceduralFireworks = new List<ParticleSystem>();
+        private List<Light> fireworkFlashLights = new List<Light>();
+        private List<Vector3> fireworkBaseOffsets = new List<Vector3>();
+        private ParticleSystem burnerFlamePs;
+        private ParticleSystem slipstreamTrailPs;
+        private List<Transform> skyLanterns = new List<Transform>();
+        private List<float> lanternSeeds = new List<float>();
+        private Texture2D cachedGlowTexture;
+        private bool originalFogEnabled;
+        private float originalFogStart;
+        private float originalFogEnd;
+        private float originalFogDensity;
+        private bool fogSaved;
+        private Light mainDirectionalLight;
+        private Color originalSunColor;
+        private float originalSunIntensity;
+        private Color originalAmbientColor;
+        private bool lightingSaved;
 
-        // UI Banner State
+        // UI Banner & Cinema Letterbox State
         private bool showVictoryBanner = false;
         private float bannerAlpha = 0f;
+        private float letterboxAlpha = 0f;
+        private string activeMovieCaption = "";
+        private float activeCaptionAlpha = 0f;
+        private float ignitionShake = 0f;
 
         private void Awake()
         {
@@ -86,6 +107,113 @@ namespace Blocks.Gameplay.Core
             mainCam = Camera.main;
             FindAirshipPropellersAndLights();
             CreateProceduralFireworksLaunchers();
+            CreateAirshipTakeoffVFX();
+        }
+
+        private void CreateAirshipTakeoffVFX()
+        {
+            if (airshipFlightRoot == null) return;
+
+            // 1. Ngọn lửa lò đốt khinh khí cầu bùng cháy ấm áp dưới quả cầu
+            var burnerGo = new GameObject("Zephyr_Burner_Flame");
+            burnerGo.transform.SetParent(airshipFlightRoot, false);
+            burnerGo.transform.localPosition = new Vector3(0f, 4.6f, -0.5f);
+            burnerGo.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+            burnerFlamePs = burnerGo.AddComponent<ParticleSystem>();
+            burnerFlamePs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var bMain = burnerFlamePs.main;
+            bMain.loop = true;
+            bMain.playOnAwake = false;
+            bMain.duration = 2.0f;
+            bMain.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.85f);
+            bMain.startSpeed = new ParticleSystem.MinMaxCurve(4.5f, 8.5f);
+            bMain.startSize = new ParticleSystem.MinMaxCurve(1.1f, 2.2f);
+            bMain.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.92f, 0.45f), new Color(1f, 0.42f, 0.08f));
+            var bEmit = burnerFlamePs.emission;
+            bEmit.rateOverTime = 45f;
+            var bShape = burnerFlamePs.shape;
+            bShape.shapeType = ParticleSystemShapeType.Cone;
+            bShape.angle = 14f;
+            bShape.radius = 0.45f;
+            var bRend = burnerGo.GetComponent<ParticleSystemRenderer>();
+            bRend.material = CreateAdditiveParticleMaterial("Mat_Zephyr_BurnerFlame", new Color(1f, 0.65f, 0.18f));
+
+            // 2. Dải bụi sao vàng lấp lánh kéo theo sau đuôi khinh khí cầu khi bay vút lên trời
+            var trailGo = new GameObject("Zephyr_Flight_SparkleTrail");
+            trailGo.transform.SetParent(airshipFlightRoot, false);
+            trailGo.transform.localPosition = new Vector3(0f, 3.2f, 6.5f);
+            slipstreamTrailPs = trailGo.AddComponent<ParticleSystem>();
+            slipstreamTrailPs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var tMain = slipstreamTrailPs.main;
+            tMain.loop = true;
+            tMain.playOnAwake = false;
+            tMain.duration = 4.0f;
+            tMain.startLifetime = new ParticleSystem.MinMaxCurve(2.2f, 3.8f);
+            tMain.startSpeed = new ParticleSystem.MinMaxCurve(1.0f, 3.0f);
+            tMain.startSize = new ParticleSystem.MinMaxCurve(0.35f, 0.85f);
+            tMain.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.88f, 0.35f), new Color(0.55f, 0.92f, 1f));
+            tMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            var tEmit = slipstreamTrailPs.emission;
+            tEmit.rateOverTime = 42f;
+            var tShape = slipstreamTrailPs.shape;
+            tShape.shapeType = ParticleSystemShapeType.Box;
+            tShape.scale = new Vector3(7.5f, 4.5f, 2.0f);
+            var tRend = trailGo.GetComponent<ParticleSystemRenderer>();
+            tRend.material = CreateAdditiveParticleMaterial("Mat_Zephyr_Slipstream", new Color(1f, 0.88f, 0.45f));
+        }
+
+        private void SpawnSkyLanterns()
+        {
+            if (skyLanterns.Count > 0 || airshipFlightRoot == null) return;
+
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var lanternMat = new Material(shader) { name = "Mat_SkyLantern_Glow", color = new Color(1f, 0.72f, 0.25f) };
+            lanternMat.EnableKeyword("_EMISSION");
+            lanternMat.SetColor("_EmissionColor", new Color(1f, 0.62f, 0.16f) * 3.8f);
+
+            Vector3 origin = airshipFlightRoot.position;
+            for (int i = 0; i < 36; i++)
+            {
+                var lantern = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                lantern.name = $"Zephyr_SkyLantern_{i}";
+                Destroy(lantern.GetComponent<Collider>());
+                lantern.GetComponent<MeshRenderer>().sharedMaterial = lanternMat;
+
+                float ang = (i / 36f) * Mathf.PI * 2f + UnityEngine.Random.Range(-0.25f, 0.25f);
+                float dist = UnityEngine.Random.Range(10f, 48f);
+                float yOff = UnityEngine.Random.Range(-8f, 22f);
+                lantern.transform.position = origin + new Vector3(Mathf.Cos(ang) * dist, yOff, Mathf.Sin(ang) * dist - UnityEngine.Random.Range(0f, 35f));
+                float s = UnityEngine.Random.Range(0.45f, 0.95f);
+                lantern.transform.localScale = new Vector3(s * 0.72f, s * 0.95f, s * 0.72f);
+
+                // Gắn thêm đèn PointLight ấm cho vài đèn trời gần nhất
+                if (i % 6 == 0)
+                {
+                    var pl = lantern.AddComponent<Light>();
+                    pl.type = LightType.Point;
+                    pl.color = new Color(1f, 0.68f, 0.22f);
+                    pl.range = 14f;
+                    pl.intensity = 2.4f;
+                }
+
+                skyLanterns.Add(lantern.transform);
+                lanternSeeds.Add(UnityEngine.Random.Range(0f, 100f));
+            }
+        }
+
+        private void UpdateSkyLanterns(float dt)
+        {
+            for (int i = 0; i < skyLanterns.Count; i++)
+            {
+                var t = skyLanterns[i];
+                if (t == null) continue;
+                float seed = lanternSeeds[i];
+                float riseSpeed = 2.8f + (i % 5) * 0.55f;
+                float swayX = Mathf.Sin(Time.time * 1.1f + seed) * 1.4f;
+                float swayZ = Mathf.Cos(Time.time * 0.9f + seed) * 1.4f;
+                t.position += new Vector3(swayX * dt, riseSpeed * dt, (-2.8f + swayZ) * dt);
+                t.Rotate(Vector3.up, 22f * dt, Space.World);
+            }
         }
 
         public override void OnNetworkSpawn()
@@ -131,21 +259,50 @@ namespace Blocks.Gameplay.Core
             initialAirshipPos = airshipFlightRoot.position;
             initialAirshipRot = airshipFlightRoot.rotation;
 
-            // Tìm và ghi nhớ tất cả các bộ phận của khinh khí cầu Zephyr mà KHÔNG dùng SetParent
-            // (tránh vi phạm Netcode re-parenting khi NetworkManager chưa listening hoặc trên client)
+            // Tìm và ghi nhớ tất cả các bộ phận của khinh khí cầu Zephyr (BAO GỒM CẢ Zephyr_Deck là transform này!)
+            // Chỉ lấy các node top-level để tránh nhân đôi biến đổi parent + child.
             zephyrParts.Clear();
             zephyrPartInitialLocalPositions.Clear();
             zephyrPartInitialLocalRotations.Clear();
 
+            var candidateSet = new HashSet<Transform>();
             var allTransforms = FindObjectsByType<Transform>();
+            Vector3 deckCenter = transform.position;
+
             foreach (var t in allTransforms)
             {
-                if (t != null && t != airshipFlightRoot && t != transform && t.name.StartsWith("Zephyr_"))
+                if (t == null || t == airshipFlightRoot) continue;
+                bool isZephyrPart = (t == transform) || t.name.StartsWith("Zephyr_");
+                // Bao gồm cả các rương/đạo cụ đặt trực tiếp trên sàn Zephyr_Deck (không bị rớt lại trên không)
+                bool isDeckProp = !isZephyrPart && t.name == "Chest" &&
+                    Mathf.Abs(t.position.y - deckCenter.y) < 3.0f &&
+                    Vector2.Distance(new Vector2(t.position.x, t.position.z), new Vector2(deckCenter.x, deckCenter.z)) < 8.5f;
+
+                if (isZephyrPart || isDeckProp)
                 {
-                    zephyrParts.Add(t);
-                    zephyrPartInitialLocalPositions.Add(airshipFlightRoot.InverseTransformPoint(t.position));
-                    zephyrPartInitialLocalRotations.Add(Quaternion.Inverse(airshipFlightRoot.rotation) * t.rotation);
+                    candidateSet.Add(t);
                 }
+            }
+
+            foreach (var t in candidateSet)
+            {
+                // Bỏ qua nếu cha của nó đã nằm trong candidateSet (tránh move 2 lần)
+                bool ancestorIncluded = false;
+                Transform p = t.parent;
+                while (p != null)
+                {
+                    if (candidateSet.Contains(p))
+                    {
+                        ancestorIncluded = true;
+                        break;
+                    }
+                    p = p.parent;
+                }
+                if (ancestorIncluded) continue;
+
+                zephyrParts.Add(t);
+                zephyrPartInitialLocalPositions.Add(airshipFlightRoot.InverseTransformPoint(t.position));
+                zephyrPartInitialLocalRotations.Add(Quaternion.Inverse(airshipFlightRoot.rotation) * t.rotation);
             }
         }
 
@@ -181,65 +338,160 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        private Texture2D GetOrCreateGlowTexture()
+        {
+            if (cachedGlowTexture != null) return cachedGlowTexture;
+            const int size = 64;
+            cachedGlowTexture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            cachedGlowTexture.wrapMode = TextureWrapMode.Clamp;
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dy = (y - half) / half;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(1f - d);
+                    a = a * a * (3f - 2f * a);
+                    cachedGlowTexture.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                }
+            }
+            cachedGlowTexture.Apply();
+            return cachedGlowTexture;
+        }
+
         private void CreateProceduralFireworksLaunchers()
         {
             proceduralFireworks.Clear();
+            fireworkFlashLights.Clear();
+            fireworkBaseOffsets.Clear();
+
             Color[] colors = new Color[]
             {
-                new Color(1f, 0.88f, 0.2f),   // Golden Sun
-                new Color(0.2f, 0.95f, 1f),   // Sky Cyan
-                new Color(1f, 0.35f, 0.45f),  // Imperial Crimson
-                new Color(0.4f, 1f, 0.5f),    // Emerald
-                new Color(0.9f, 0.45f, 1f)    // Magenta Star
+                new Color(1f, 0.85f, 0.15f),   // Golden Sun
+                new Color(1f, 0.22f, 0.35f),   // Festival Crimson
+                new Color(0.15f, 0.92f, 1f),   // Electric Cyan
+                new Color(0.35f, 1f, 0.45f),   // Emerald Spark
+                new Color(1f, 0.35f, 0.95f),   // Royal Magenta
+                new Color(1f, 0.55f, 0.12f)    // Tangerine Flame
             };
 
+            // 12 điểm nổ pháo hoa hoành tráng bao quanh khinh khí cầu và trên nền trời rộng
             Vector3[] launcherOffsets = new Vector3[]
             {
-                new Vector3(-5.5f, 4.0f, -2.0f),
-                new Vector3(5.5f, 4.0f, -2.0f),
-                new Vector3(0.0f, 5.0f, 7.0f),
-                new Vector3(0.0f, 5.0f, -12.0f),
-                new Vector3(-12.0f, -4.0f, 15.0f),
-                new Vector3(12.0f, -4.0f, 15.0f)
+                new Vector3(-11f, 10f, -6f),
+                new Vector3(11f, 10f, -6f),
+                new Vector3(-16f, 16f, 8f),
+                new Vector3(16f, 16f, 8f),
+                new Vector3(0f, 20f, -18f),
+                new Vector3(-22f, 14f, -14f),
+                new Vector3(22f, 14f, -14f),
+                new Vector3(-10f, 24f, 16f),
+                new Vector3(10f, 24f, 16f),
+                new Vector3(-26f, 8f, 4f),
+                new Vector3(26f, 8f, 4f),
+                new Vector3(0f, 26f, 4f)
             };
 
             for (int i = 0; i < launcherOffsets.Length; i++)
             {
+                Color primary = colors[i % colors.Length];
+                Color secondary = colors[(i + 2) % colors.Length];
+
                 var psGo = new GameObject($"Procedural_Firework_Launcher_{i}");
                 psGo.transform.SetParent(airshipFlightRoot, false);
                 psGo.transform.localPosition = launcherOffsets[i];
 
                 var ps = psGo.AddComponent<ParticleSystem>();
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                 var main = ps.main;
                 main.loop = false;
                 main.playOnAwake = false;
-                main.startLifetime = 2.2f;
-                main.startSpeed = 24.0f;
-                main.startSize = 0.55f;
-                main.startColor = colors[i % colors.Length];
-                main.gravityModifier = 0.35f;
+                main.duration = 2.6f;
+                main.startLifetime = new ParticleSystem.MinMaxCurve(1.6f, 2.5f);
+                main.startSpeed = new ParticleSystem.MinMaxCurve(14.0f, 30.0f);
+                main.startSize = new ParticleSystem.MinMaxCurve(1.1f, 2.2f);
+                main.startColor = primary;
+                main.gravityModifier = 0.42f;
+                main.maxParticles = 300;
+                main.simulationSpace = ParticleSystemSimulationSpace.World;
 
                 var emission = ps.emission;
                 emission.enabled = true;
-                emission.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0.0f, 45, 60) });
+                emission.rateOverTime = 0f;
+                emission.SetBursts(new ParticleSystem.Burst[]
+                {
+                    new ParticleSystem.Burst(0.0f, 110, 150),
+                    new ParticleSystem.Burst(0.22f, 45, 65)
+                });
 
                 var shape = ps.shape;
-                shape.shapeType = ParticleSystemShapeType.Hemisphere;
-                shape.radius = 0.6f;
+                shape.shapeType = ParticleSystemShapeType.Sphere;
+                shape.radius = 0.85f;
+
+                // Giảm tốc nhanh tạo hình tán pháo hoa nở bung rực rỡ
+                var limitVel = ps.limitVelocityOverLifetime;
+                limitVel.enabled = true;
+                limitVel.dampen = 0.08f;
+                limitVel.limit = 10f;
+
+                var sizeOverLife = ps.sizeOverLifetime;
+                sizeOverLife.enabled = true;
+                AnimationCurve sizeCurve = new AnimationCurve(
+                    new Keyframe(0f, 0.5f),
+                    new Keyframe(0.15f, 1.25f),
+                    new Keyframe(0.75f, 0.8f),
+                    new Keyframe(1f, 0.0f)
+                );
+                sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, sizeCurve);
 
                 var colorOverLifetime = ps.colorOverLifetime;
                 colorOverLifetime.enabled = true;
                 Gradient grad = new Gradient();
                 grad.SetKeys(
-                    new GradientColorKey[] { new GradientColorKey(colors[i % colors.Length], 0f), new GradientColorKey(Color.white, 0.4f), new GradientColorKey(colors[(i + 1) % colors.Length], 1f) },
-                    new GradientAlphaKey[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.7f), new GradientAlphaKey(0f, 1f) }
+                    new GradientColorKey[]
+                    {
+                        new GradientColorKey(Color.white, 0f),
+                        new GradientColorKey(primary, 0.2f),
+                        new GradientColorKey(secondary, 0.72f),
+                        new GradientColorKey(Color.white, 1f)
+                    },
+                    new GradientAlphaKey[]
+                    {
+                        new GradientAlphaKey(1f, 0f),
+                        new GradientAlphaKey(1f, 0.65f),
+                        new GradientAlphaKey(0f, 1f)
+                    }
                 );
                 colorOverLifetime.color = grad;
 
+                // Đuôi sao băng kéo dài sau từng tia pháo hoa
+                var trails = ps.trails;
+                trails.enabled = true;
+                trails.ratio = 0.65f;
+                trails.lifetime = 0.32f;
+                trails.minVertexDistance = 0.25f;
+                trails.dieWithParticles = true;
+                trails.inheritParticleColor = true;
+                AnimationCurve trailWidth = new AnimationCurve(new Keyframe(0f, 0.45f), new Keyframe(1f, 0f));
+                trails.widthOverTrail = new ParticleSystem.MinMaxCurve(1f, trailWidth);
+
+                var mat = CreateAdditiveParticleMaterial($"Mat_Firework_{i}", primary);
                 var rend = psGo.GetComponent<ParticleSystemRenderer>();
-                rend.material = CreateAdditiveParticleMaterial($"Mat_Firework_{i}", colors[i % colors.Length]);
+                rend.material = mat;
+                rend.trailMaterial = mat;
+
+                // Ánh chớp PointLight mỗi khi pháo hoa nổ
+                var flash = psGo.AddComponent<Light>();
+                flash.type = LightType.Point;
+                flash.color = primary;
+                flash.range = 42f;
+                flash.intensity = 0f;
 
                 proceduralFireworks.Add(ps);
+                fireworkFlashLights.Add(flash);
+                fireworkBaseOffsets.Add(launcherOffsets[i]);
             }
         }
 
@@ -250,7 +502,18 @@ namespace Blocks.Gameplay.Core
                 ?? Shader.Find("Legacy Shaders/Particles/Additive");
             var mat = new Material(shader);
             mat.name = name;
-            mat.color = tint;
+            Texture2D glowTex = GetOrCreateGlowTexture();
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", glowTex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", glowTex);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint * 2.2f);
+            mat.color = tint * 2.2f;
+            // Bật Additive blending trên URP Particles/Unlit để pháo hoa rực sáng nổi bật trên nền trời
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 2f);
+            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            mat.SetInt("_ZWrite", 0);
+            mat.renderQueue = 3000;
             return mat;
         }
 
@@ -280,7 +543,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [Rpc(SendTo.Server)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void RequestVictoryServerRpc()
         {
             if (netIsVictoryTriggered.Value) return;
@@ -304,51 +567,76 @@ namespace Blocks.Gameplay.Core
             isLocalVictoryTriggered = true;
             Debug.Log("<color=gold>🎈🎉 [ZephyrVictoryClimaxManager] KÍCH HOẠT ĐẠI KẾT CỤC ENDGAME: KHINH KHÍ CẦU ZEPHYR CẤT CÁNH & BẮN PHÁO HOA!</color>");
 
-            // 1. Cố định người chơi lên sàn tàu Zephyr
+            // 1. Cố định người chơi lên sàn tàu Zephyr & mở khóa con trỏ khi xong
             AttachPlayersToDeck();
 
-            // 2. Âm thanh chuông báo chiến thắng & còi tàu
+            // 2. Âm thanh chiến thắng + Bật lửa lò đốt + Bụi sao bay + 36 Đèn Trời (Sky Lanterns) bay lên trời!
             UISoundManager.PlaySuccess();
             if (victoryMusicAudio != null) victoryMusicAudio.Play();
+            if (burnerFlamePs != null) burnerFlamePs.Play();
+            if (slipstreamTrailPs != null) slipstreamTrailPs.Play();
+            SpawnSkyLanterns();
+            ignitionShake = 0.45f;
 
-            // 3. Hiện lời thoại người cha ấm áp
-            if (PlayScene3ObjectiveDirector.Instance != null)
+            // 3. Bật Camera điện ảnh, lưu sương mù & ánh sáng để chuyển sang hoàng hôn vàng rực rỡ
+            SetupCinematicCamera();
+            if (!fogSaved)
             {
-                PlayScene3ObjectiveDirector.Instance.ShowDialog(dadSpeaker, dadVictoryLine, dialogueDuration);
+                originalFogEnabled = RenderSettings.fog;
+                originalFogStart = RenderSettings.fogStartDistance;
+                originalFogEnd = RenderSettings.fogEndDistance;
+                originalFogDensity = RenderSettings.fogDensity;
+                fogSaved = true;
+            }
+            if (!lightingSaved)
+            {
+                foreach (var l in FindObjectsByType<Light>())
+                {
+                    if (l.type == LightType.Directional && l.enabled)
+                    {
+                        mainDirectionalLight = l;
+                        originalSunColor = l.color;
+                        originalSunIntensity = l.intensity;
+                        break;
+                    }
+                }
+                originalAmbientColor = RenderSettings.ambientLight;
+                lightingSaved = true;
             }
 
-            // 4. Bật Camera điện ảnh
-            SetupCinematicCamera();
+            // Bắn loạt pháo hoa mở màn rực rỡ (tên lửa vút lên rồi nổ bung!)
+            StartCoroutine(LaunchFireworkRocketCoroutine(0));
+            StartCoroutine(LaunchFireworkRocketCoroutine(1));
+            StartCoroutine(LaunchFireworkRocketCoroutine(4));
 
-            // 5. Tiến trình cất cánh, quay cánh quạt và bắn pháo hoa
+            // 4. Tiến trình cất cánh điện ảnh (18 giây + vòng lặp lơ lửng bất tận phía sau)
             float elapsed = 0f;
             float fireworkTimer = 0f;
             int fireworkIndex = 0;
-            bool childDialogueShown = false;
 
-            while (elapsed < ascentDuration)
+            while (true)
             {
                 elapsed += Time.deltaTime;
+                cutsceneTimer = elapsed;
                 float progress = Mathf.Clamp01(elapsed / ascentDuration);
 
-                // Đường cong bay lên mượt mà (Ease-in-out)
+                // Đường cong bay lên mượt mà (sau 18s vẫn lơ lửng trôi nhẹ nhàng, không bị đơ cứng!)
                 float t = Mathf.SmoothStep(0f, 1f, progress);
+                float extraGlide = elapsed > ascentDuration ? (elapsed - ascentDuration) * 1.2f : 0f;
 
-                // Khinh khí cầu bốc cao và lướt về phía chân trời mây
-                float currentLift = Mathf.Lerp(0f, targetLiftHeight, t);
-                float currentForward = Mathf.Lerp(0f, -targetForwardDistance, t);
+                float currentLift = Mathf.Lerp(0f, targetLiftHeight, t) + Mathf.Sin(elapsed * 0.7f) * 0.6f;
+                float currentForward = Mathf.Lerp(0f, -targetForwardDistance, t) - extraGlide;
 
-                // Hiệu ứng bồng bềnh lơ lửng hữu cơ
-                float bobbing = Mathf.Sin(elapsed * 1.5f) * 0.45f;
-                float gentleRoll = Mathf.Sin(elapsed * 0.8f) * 2.5f;
+                float bobbing = Mathf.Sin(elapsed * 1.4f) * 0.42f;
+                float gentleRoll = Mathf.Sin(elapsed * 0.75f) * 2.2f;
+                float gentlePitch = Mathf.Sin(elapsed * 0.55f) * 1.5f;
 
                 if (airshipFlightRoot != null)
                 {
                     Vector3 targetPos = initialAirshipPos + new Vector3(0f, currentLift + bobbing, currentForward);
                     airshipFlightRoot.position = targetPos;
-                    airshipFlightRoot.rotation = initialAirshipRot * Quaternion.Euler(0f, 0f, gentleRoll);
+                    airshipFlightRoot.rotation = initialAirshipRot * Quaternion.Euler(gentlePitch, 0f, gentleRoll);
 
-                    // Đồng bộ vị trí và góc quay của toàn bộ các bộ phận Zephyr theo airshipFlightRoot
                     for (int p = 0; p < zephyrParts.Count; p++)
                     {
                         var part = zephyrParts[p];
@@ -361,7 +649,7 @@ namespace Blocks.Gameplay.Core
                 }
 
                 // Cánh quạt quay tăng tốc
-                float currentPropSpeed = Mathf.Lerp(60f, maxPropellerSpeed, Mathf.Clamp01(elapsed / 4.0f));
+                float currentPropSpeed = Mathf.Lerp(90f, maxPropellerSpeed, Mathf.Clamp01(elapsed / 3.0f));
                 foreach (var blade in propellerBlades)
                 {
                     if (blade != null)
@@ -373,44 +661,153 @@ namespace Blocks.Gameplay.Core
                 // Lò nhiệt bùng sáng nhấp nháy ấm áp
                 if (balloonBurnerLight != null)
                 {
-                    balloonBurnerLight.intensity = 3.5f + Mathf.PingPong(elapsed * 3f, 2.0f);
+                    balloonBurnerLight.intensity = 5.5f + Mathf.PingPong(elapsed * 5f, 3.2f);
                 }
 
-                // Bắn pháo hoa liên hoàn theo từng đợt
+                // Đèn trời bay bổng lên trời cao
+                UpdateSkyLanterns(Time.deltaTime);
+
+                // Đẩy lùi sương mù & chuyển ánh sáng sang Hoàng Hôn Vàng Kim (Golden Hour) để pháo hoa và đèn trời nổi bần bật!
+                float sunsetT = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / 6.0f));
+                if (RenderSettings.fog)
+                {
+                    RenderSettings.fogStartDistance = Mathf.Lerp(originalFogStart, 460f, sunsetT);
+                    RenderSettings.fogEndDistance = Mathf.Lerp(originalFogEnd, 1500f, sunsetT);
+                    RenderSettings.fogDensity = Mathf.Lerp(originalFogDensity, 0.0009f, sunsetT);
+                }
+                if (mainDirectionalLight != null)
+                {
+                    mainDirectionalLight.color = Color.Lerp(originalSunColor, new Color(1f, 0.68f, 0.36f), sunsetT);
+                    mainDirectionalLight.intensity = Mathf.Lerp(originalSunIntensity, Mathf.Max(0.75f, originalSunIntensity * 0.72f), sunsetT);
+                }
+                RenderSettings.ambientLight = Color.Lerp(originalAmbientColor, new Color(0.24f, 0.22f, 0.34f), sunsetT * 0.7f);
+
+                // Bắn pháo hoa tên lửa liên hoàn (đỉnh cao Grand Finale Barrage từ giây 9 -> 15!)
+                float interval = (elapsed >= 9.0f && elapsed <= 15.5f) ? 0.32f : (elapsed > ascentDuration ? 0.95f : 0.48f);
                 fireworkTimer += Time.deltaTime;
-                if (fireworkTimer >= 0.75f && progress < 0.92f)
+                if (fireworkTimer >= interval)
                 {
                     fireworkTimer = 0f;
-                    LaunchNextFirework(fireworkIndex);
+                    StartCoroutine(LaunchFireworkRocketCoroutine(fireworkIndex));
+                    if (elapsed <= 16.0f) StartCoroutine(LaunchFireworkRocketCoroutine(fireworkIndex + 5));
+                    if (elapsed >= 9.0f && elapsed <= 15.5f) StartCoroutine(LaunchFireworkRocketCoroutine(fireworkIndex + 9));
                     fireworkIndex++;
                 }
 
-                // Cập nhật vị trí camera điện ảnh theo sau khinh khí cầu
-                UpdateCinematicCamera(elapsed);
-
-                // Lời thoại người con đáp lại sau 6 giây
-                if (elapsed >= 6.5f && !childDialogueShown)
+                // Tắt dần ánh chớp đèn pháo hoa & rung máy khi khởi động
+                for (int fl = 0; fl < fireworkFlashLights.Count; fl++)
                 {
-                    childDialogueShown = true;
-                    if (PlayScene3ObjectiveDirector.Instance != null)
+                    if (fireworkFlashLights[fl] != null && fireworkFlashLights[fl].intensity > 0.01f)
                     {
-                        PlayScene3ObjectiveDirector.Instance.ShowDialog(childSpeaker, childVictoryLine, dialogueDuration);
+                        fireworkFlashLights[fl].intensity = Mathf.MoveTowards(fireworkFlashLights[fl].intensity, 0f, Time.deltaTime * 15f);
                     }
                 }
+                if (ignitionShake > 0f) ignitionShake = Mathf.MoveTowards(ignitionShake, 0f, Time.deltaTime * 0.35f);
 
-                // Hiện bảng Chúc Mừng Chiến Thắng từ giây thứ 7 trở đi
-                if (elapsed >= 7.0f)
+                // Dải Letterbox điện ảnh + Phụ đề phim cảm xúc
+                letterboxAlpha = Mathf.MoveTowards(letterboxAlpha, 1f, Time.deltaTime * 1.4f);
+                if (elapsed >= 0.6f && elapsed < 4.8f)
+                {
+                    activeMovieCaption = $"👨 {dadSpeaker}: \"{dadVictoryLine}\"";
+                    activeCaptionAlpha = Mathf.MoveTowards(activeCaptionAlpha, 1f, Time.deltaTime * 2.5f);
+                }
+                else if (elapsed >= 5.2f && elapsed < 9.5f)
+                {
+                    activeMovieCaption = $"👦 {childSpeaker}: \"{childVictoryLine}\"";
+                    activeCaptionAlpha = Mathf.MoveTowards(activeCaptionAlpha, 1f, Time.deltaTime * 2.5f);
+                }
+                else if (elapsed >= 9.8f && elapsed < 12.6f)
+                {
+                    activeMovieCaption = "✨  H O L D   M Y   H A N D  ·  H À N H   T R Ì N H   T R Ọ N   V Ẹ N  ✨";
+                    activeCaptionAlpha = Mathf.MoveTowards(activeCaptionAlpha, 1f, Time.deltaTime * 2.2f);
+                }
+                else
+                {
+                    activeCaptionAlpha = Mathf.MoveTowards(activeCaptionAlpha, 0f, Time.deltaTime * 2.5f);
+                }
+
+                // Cập nhật 4 cú máy quay điện ảnh
+                UpdateCinematicCamera(elapsed);
+
+                // Hiện bảng Chúc Mừng Chiến Thắng thanh lịch sau khi đã thưởng thức trọn cảnh đẹp (từ giây 12.5)
+                if (elapsed >= 12.5f)
                 {
                     showVictoryBanner = true;
-                    bannerAlpha = Mathf.MoveTowards(bannerAlpha, 1.0f, Time.deltaTime * 0.8f);
+                    bannerAlpha = Mathf.MoveTowards(bannerAlpha, 1.0f, Time.deltaTime * 0.75f);
+                    Cursor.lockState = CursorLockMode.None;
+                    Cursor.visible = true;
                 }
 
                 yield return null;
             }
+        }
 
-            // Hoàn tất cutscene
-            showVictoryBanner = true;
-            bannerAlpha = 1.0f;
+        private IEnumerator LaunchFireworkRocketCoroutine(int index)
+        {
+            if (proceduralFireworks.Count == 0 || airshipFlightRoot == null) yield break;
+
+            int idx = index % proceduralFireworks.Count;
+            var pps = proceduralFireworks[idx];
+            if (pps == null) yield break;
+
+            Vector3 baseOff = idx < fireworkBaseOffsets.Count ? fireworkBaseOffsets[idx] : new Vector3(12f, 14f, 0f);
+            Vector3 targetLocal = baseOff + new Vector3(
+                UnityEngine.Random.Range(-5.5f, 5.5f),
+                UnityEngine.Random.Range(-2.0f, 6.0f),
+                UnityEngine.Random.Range(-5.5f, 5.5f)
+            );
+            Vector3 startWorld = airshipFlightRoot.TransformPoint(targetLocal + Vector3.down * 22f);
+
+            // Tạo quả tên lửa pháo hoa sáng rực bay vút lên trời trước khi nổ bung!
+            var rocket = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            rocket.name = "Firework_Rocket_Streak";
+            Destroy(rocket.GetComponent<Collider>());
+            rocket.transform.localScale = Vector3.one * 0.42f;
+            rocket.transform.position = startWorld;
+
+            var tr = rocket.AddComponent<TrailRenderer>();
+            tr.time = 0.35f;
+            tr.startWidth = 0.32f;
+            tr.endWidth = 0.02f;
+            tr.material = CreateAdditiveParticleMaterial("Mat_RocketTrail", new Color(1f, 0.85f, 0.35f));
+            rocket.GetComponent<MeshRenderer>().sharedMaterial = tr.material;
+
+            float flyDur = UnityEngine.Random.Range(0.42f, 0.62f);
+            float t = 0f;
+            while (t < flyDur)
+            {
+                t += Time.deltaTime;
+                if (airshipFlightRoot == null) break;
+                Vector3 endWorld = airshipFlightRoot.TransformPoint(targetLocal);
+                float ease = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / flyDur), 2f);
+                rocket.transform.position = Vector3.Lerp(startWorld, endWorld, ease);
+                yield return null;
+            }
+
+            if (rocket != null) Destroy(rocket, 0.25f);
+            LaunchNextFireworkAt(idx, targetLocal);
+        }
+
+        private void LaunchNextFireworkAt(int idx, Vector3 targetLocal)
+        {
+            if (victoryFireworks != null && victoryFireworks.Length > 0)
+            {
+                var ps = victoryFireworks[idx % victoryFireworks.Length];
+                if (ps != null) ps.Play();
+            }
+
+            if (idx >= 0 && idx < proceduralFireworks.Count && proceduralFireworks[idx] != null)
+            {
+                var pps = proceduralFireworks[idx];
+                pps.transform.localPosition = targetLocal;
+                pps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                pps.Play();
+            }
+            if (idx >= 0 && idx < fireworkFlashLights.Count && fireworkFlashLights[idx] != null)
+            {
+                fireworkFlashLights[idx].intensity = 12f;
+            }
+            UISoundManager.PlayConfirm();
         }
 
         private void AttachPlayersToDeck()
@@ -484,15 +881,64 @@ namespace Blocks.Gameplay.Core
         {
             if (!isCinematicCamActive || mainCam == null || airshipFlightRoot == null) return;
 
-            // Góc quay điện ảnh: Lùi xa 30m, chếch góc 45 độ ngắm khinh khí cầu bay vào tầng mây
             Vector3 shipPos = airshipFlightRoot.position;
-            Vector3 camTargetOffset = new Vector3(22.0f, 12.0f, 32.0f);
-            Vector3 desiredCamPos = shipPos + camTargetOffset;
+            Vector3 desiredCamPos;
+            Vector3 lookTarget;
+            float targetFov = 62f;
 
-            mainCam.transform.position = Vector3.Lerp(mainCam.transform.position, desiredCamPos, Time.deltaTime * 2.0f);
-            Vector3 lookTarget = shipPos + Vector3.up * 4.0f;
+            // Giai đoạn 1 (0 -> 2.2s): Góc quay rộng toàn thân khinh khí cầu từ dưới chếch lên đầy hùng tráng
+            if (elapsed < 2.2f)
+            {
+                float p1 = Mathf.SmoothStep(0f, 1f, elapsed / 2.2f);
+                Vector3 wideOffset = Vector3.Lerp(new Vector3(17f, 4.5f, 15f), new Vector3(28f, 10f, 22f), p1);
+                desiredCamPos = shipPos + wideOffset;
+                lookTarget = shipPos + new Vector3(0f, 5.0f, -1.5f);
+                targetFov = Mathf.Lerp(60f, 64f, p1);
+            }
+            // Giai đoạn 2 (2.2 -> 8.5s): Lia cần cẩu góc xa (42–54m) vòng quanh khinh khí cầu giữa bầu trời pháo hoa
+            else if (elapsed < 8.5f)
+            {
+                float p2 = Mathf.SmoothStep(0f, 1f, (elapsed - 2.2f) / 6.3f);
+                float angle = Mathf.Lerp(40f, 138f, p2) * Mathf.Deg2Rad;
+                float radius = Mathf.Lerp(36f, 54f, p2);
+                float height = Mathf.Lerp(11f, 22f, p2);
+                desiredCamPos = shipPos + new Vector3(Mathf.Sin(angle) * radius, height, Mathf.Cos(angle) * radius);
+                lookTarget = shipPos + new Vector3(0f, 6.0f, -2.0f);
+                targetFov = Mathf.Lerp(64f, 67f, p2);
+            }
+            // Giai đoạn 3 (8.5 -> 14.5s): Đại cảnh toàn hòn đảo từ trên cao (khinh khí cầu bay vút qua nền Lâu Đài, Tháp Canh, Vịnh Tàu Đắm & pháo hoa)
+            else if (elapsed < 14.5f)
+            {
+                float p3 = Mathf.SmoothStep(0f, 1f, (elapsed - 8.5f) / 6.0f);
+                float angle = Mathf.Lerp(138f, 195f, p3) * Mathf.Deg2Rad;
+                float radius = Mathf.Lerp(54f, 68f, p3);
+                float height = Mathf.Lerp(22f, 29f, p3);
+                desiredCamPos = shipPos + new Vector3(Mathf.Sin(angle) * radius, height, Mathf.Cos(angle) * radius);
+                Vector3 islandVistaTarget = Vector3.Lerp(shipPos + Vector3.up * 5.5f, new Vector3(0f, 26f, -105f), p3 * 0.72f);
+                lookTarget = islandVistaTarget;
+                targetFov = Mathf.Lerp(67f, 70f, p3);
+            }
+            // Giai đoạn 4 (14.5s+): Bay lượn thanh bình quanh khinh khí cầu giữa trời hoàng hôn & đèn trời
+            else
+            {
+                float t4 = elapsed - 14.5f;
+                float angle = (195f + t4 * 7.5f) * Mathf.Deg2Rad;
+                float radius = 58f + Mathf.Sin(t4 * 0.4f) * 6f;
+                float height = 24f + Mathf.Sin(t4 * 0.3f) * 3f;
+                desiredCamPos = shipPos + new Vector3(Mathf.Sin(angle) * radius, height, Mathf.Cos(angle) * radius);
+                lookTarget = shipPos + Vector3.up * 5.0f;
+                targetFov = 68f;
+            }
+
+            if (ignitionShake > 0.001f)
+            {
+                desiredCamPos += UnityEngine.Random.insideUnitSphere * ignitionShake;
+            }
+
+            mainCam.transform.position = Vector3.Lerp(mainCam.transform.position, desiredCamPos, Time.deltaTime * 2.2f);
             Quaternion desiredCamRot = Quaternion.LookRotation(lookTarget - mainCam.transform.position, Vector3.up);
-            mainCam.transform.rotation = Quaternion.Slerp(mainCam.transform.rotation, desiredCamRot, Time.deltaTime * 2.5f);
+            mainCam.transform.rotation = Quaternion.Slerp(mainCam.transform.rotation, desiredCamRot, Time.deltaTime * 2.4f);
+            mainCam.fieldOfView = Mathf.Lerp(mainCam.fieldOfView, targetFov, Time.deltaTime * 2.0f);
         }
 
         private void LaunchNextFirework(int index)
@@ -504,14 +950,26 @@ namespace Blocks.Gameplay.Core
                 if (ps != null) ps.Play();
             }
 
-            // 2. Procedural Fireworks đa màu sắc
+            // 2. Procedural Fireworks đa màu sắc kèm ánh chớp sáng
             if (proceduralFireworks.Count > 0)
             {
-                var pps = proceduralFireworks[index % proceduralFireworks.Count];
+                int idx = index % proceduralFireworks.Count;
+                var pps = proceduralFireworks[idx];
                 if (pps != null)
                 {
+                    // Tạo biến thiên vị trí ngẫu nhiên quanh điểm gốc để pháo hoa nổ khắp bầu trời tự nhiên (không bị trôi)
+                    Vector3 baseOff = idx < fireworkBaseOffsets.Count ? fireworkBaseOffsets[idx] : pps.transform.localPosition;
+                    pps.transform.localPosition = baseOff + new Vector3(
+                        UnityEngine.Random.Range(-3.5f, 3.5f),
+                        UnityEngine.Random.Range(-2.0f, 3.5f),
+                        UnityEngine.Random.Range(-3.5f, 3.5f)
+                    );
                     pps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                     pps.Play();
+                }
+                if (idx < fireworkFlashLights.Count && fireworkFlashLights[idx] != null)
+                {
+                    fireworkFlashLights[idx].intensity = 10f;
                 }
             }
 
@@ -520,72 +978,107 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
-            if (!showVictoryBanner || bannerAlpha <= 0.01f) return;
+            if (!isCutsceneActive && (!showVictoryBanner || bannerAlpha <= 0.01f)) return;
 
             GUI.depth = -200;
             Color prevColor = GUI.color;
+
+            // 1. Hai dải Letterbox đen điện ảnh trên & dưới
+            if (letterboxAlpha > 0.01f)
+            {
+                float barH = Mathf.Round(Screen.height * 0.088f * letterboxAlpha);
+                GUI.color = new Color(0.02f, 0.02f, 0.04f, 0.94f * letterboxAlpha);
+                GUI.DrawTexture(new Rect(0, 0, Screen.width, barH), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(0, Screen.height - barH, Screen.width, barH), Texture2D.whiteTexture);
+
+                // Viền vàng mỏng tinh tế
+                GUI.color = new Color(1f, 0.82f, 0.30f, 0.35f * letterboxAlpha);
+                GUI.DrawTexture(new Rect(0, barH, Screen.width, 1.5f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(0, Screen.height - barH - 1.5f, Screen.width, 1.5f), Texture2D.whiteTexture);
+
+                // Phụ đề điện ảnh nằm gọn trong dải dưới
+                if (activeCaptionAlpha > 0.02f && !string.IsNullOrEmpty(activeMovieCaption))
+                {
+                    var capStyle = new GUIStyle(GUI.skin.label)
+                    {
+                        alignment = TextAnchor.MiddleCenter,
+                        fontSize = Mathf.RoundToInt(Screen.width > 1200 ? 20 : 16),
+                        fontStyle = FontStyle.Bold,
+                        wordWrap = true,
+                        normal = { textColor = new Color(1f, 0.96f, 0.84f, activeCaptionAlpha) }
+                    };
+                    GUI.color = Color.white;
+                    GUI.Label(new Rect(40f, Screen.height - barH, Screen.width - 80f, barH), activeMovieCaption, capStyle);
+                }
+            }
+
+            if (!showVictoryBanner || bannerAlpha <= 0.01f)
+            {
+                GUI.color = prevColor;
+                return;
+            }
+
             GUI.color = new Color(1f, 1f, 1f, bannerAlpha);
 
-            float cardW = Mathf.Min(860f, Screen.width * 0.9f);
-            float cardH = 260f;
+            float cardW = Mathf.Min(780f, Screen.width * 0.86f);
+            float cardH = 232f;
             float startX = (Screen.width - cardW) * 0.5f;
             float startY = Screen.height * 0.12f;
 
-            // Khung nền đen pha vàng kim huyền ảo
+            // Khung nền bán trong suốt thanh lịch để vẫn ngắm trọn pháo hoa & đèn trời phía sau
             var cardBoxStyle = new GUIStyle(GUI.skin.box);
             cardBoxStyle.normal.background = Texture2D.whiteTexture;
 
-            GUI.backgroundColor = new Color(0.04f, 0.06f, 0.10f, 0.94f * bannerAlpha);
+            GUI.backgroundColor = new Color(0.04f, 0.05f, 0.09f, 0.78f * bannerAlpha);
             GUI.Box(new Rect(startX, startY, cardW, cardH), GUIContent.none, cardBoxStyle);
 
             // Viền vàng kim tinh tế
-            GUI.backgroundColor = new Color(1f, 0.85f, 0.25f, 0.85f * bannerAlpha);
-            GUI.Box(new Rect(startX, startY, cardW, 4f), GUIContent.none, cardBoxStyle);
-            GUI.Box(new Rect(startX, startY + cardH - 4f, cardW, 4f), GUIContent.none, cardBoxStyle);
+            GUI.backgroundColor = new Color(1f, 0.85f, 0.25f, 0.90f * bannerAlpha);
+            GUI.Box(new Rect(startX, startY, cardW, 3f), GUIContent.none, cardBoxStyle);
+            GUI.Box(new Rect(startX, startY + cardH - 3f, cardW, 3f), GUIContent.none, cardBoxStyle);
 
             // Tiêu đề lớn
             var titleStyle = new GUIStyle(GUI.skin.label);
             titleStyle.alignment = TextAnchor.MiddleCenter;
-            titleStyle.fontSize = Mathf.RoundToInt(Screen.width > 1200 ? 32 : 24);
+            titleStyle.fontSize = Mathf.RoundToInt(Screen.width > 1200 ? 30 : 22);
             titleStyle.fontStyle = FontStyle.Bold;
-            titleStyle.normal.textColor = new Color(1f, 0.88f, 0.25f, bannerAlpha);
+            titleStyle.normal.textColor = new Color(1f, 0.88f, 0.28f, bannerAlpha);
 
-            GUI.Label(new Rect(startX, startY + 18f, cardW, 42f), "✨ CHÚC MỪNG CHIẾN THẮNG! ✨", titleStyle);
+            GUI.Label(new Rect(startX, startY + 14f, cardW, 40f), "✨ CHÚC MỪNG CHIẾN THẮNG! ✨", titleStyle);
 
             // Phụ đề cảm xúc
             var subStyle = new GUIStyle(GUI.skin.label);
             subStyle.alignment = TextAnchor.MiddleCenter;
-            subStyle.fontSize = Mathf.RoundToInt(Screen.width > 1200 ? 17 : 14);
+            subStyle.fontSize = Mathf.RoundToInt(Screen.width > 1200 ? 16 : 13);
             subStyle.fontStyle = FontStyle.Normal;
-            subStyle.normal.textColor = new Color(0.9f, 0.95f, 1f, bannerAlpha);
+            subStyle.normal.textColor = new Color(0.92f, 0.96f, 1f, bannerAlpha);
 
-            GUI.Label(new Rect(startX + 20f, startY + 68f, cardW - 40f, 32f),
-                "HAI CHA CON ĐÃ CÙNG NHAU VƯỢT QUA TẤT CẢ VỰC THẲM ĐỂ TRỞ VỀ NHÀ BÌNH AN!", subStyle);
+            GUI.Label(new Rect(startX + 20f, startY + 58f, cardW - 40f, 30f),
+                "HAI CHA CON ĐÃ CÙNG NHAU VƯỢT QUA MỌI THỬ THÁCH ĐỂ TRỞ VỀ NHÀ BÌNH AN!", subStyle);
 
             // Thống kê thành tích
             var statStyle = new GUIStyle(GUI.skin.label);
             statStyle.alignment = TextAnchor.MiddleCenter;
             statStyle.fontSize = 13;
             statStyle.fontStyle = FontStyle.Bold;
-            statStyle.normal.textColor = new Color(0.4f, 0.9f, 0.6f, bannerAlpha);
+            statStyle.normal.textColor = new Color(0.45f, 0.95f, 0.65f, bannerAlpha);
 
-            GUI.Label(new Rect(startX, startY + 105f, cardW, 26f),
-                "🏆 3 MÀN CHƠI HOÀN THÀNH  ·  11 NHIỆM VỤ CO-OP VƯỢT QUA  ·  TÌNH PHỤ TỬ: VĨNH CỬU ❤️", statStyle);
+            GUI.Label(new Rect(startX, startY + 92f, cardW, 24f),
+                "🏆 3 MÀN CHƠI HOÀN THÀNH  ·  11 NHIỆM VỤ CO-OP  ·  TÌNH PHỤ TỬ: VĨNH CỬU ❤️", statStyle);
 
             // Các nút lựa chọn
-            float btnW = 220f;
-            float btnH = 48f;
-            float gap = 30f;
+            float btnW = 215f;
+            float btnH = 44f;
+            float gap = 28f;
             float totalBtnW = btnW * 2 + gap;
             float btnStartX = startX + (cardW - totalBtnW) * 0.5f;
-            float btnY = startY + 165f;
+            float btnY = startY + 148f;
 
             var btnStyle = new GUIStyle(GUI.skin.button);
             btnStyle.fontSize = 14;
             btnStyle.fontStyle = FontStyle.Bold;
             btnStyle.alignment = TextAnchor.MiddleCenter;
 
-            // Nút Về Sảnh
             GUI.backgroundColor = new Color(0.95f, 0.72f, 0.15f, bannerAlpha);
             btnStyle.normal.textColor = Color.black;
             if (GUI.Button(new Rect(btnStartX, btnY, btnW, btnH), "🏰 TRỞ VỀ SẢNH CHỜ", btnStyle))
@@ -593,8 +1086,7 @@ namespace Blocks.Gameplay.Core
                 ReturnToLobby();
             }
 
-            // Nút Chơi Lại Màn 3
-            GUI.backgroundColor = new Color(0.2f, 0.25f, 0.35f, bannerAlpha);
+            GUI.backgroundColor = new Color(0.18f, 0.24f, 0.34f, bannerAlpha);
             btnStyle.normal.textColor = Color.white;
             if (GUI.Button(new Rect(btnStartX + btnW + gap, btnY, btnW, btnH), "🔄 CHƠI LẠI MÀN 3", btnStyle))
             {

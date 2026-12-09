@@ -39,7 +39,7 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private Transform mastBaseLever;
 
         [Tooltip("Vị trí tương tác trên đài quan sát (Crow's Nest)")]
-        [SerializeField] private Vector3 crowsNestInteractPos = new Vector3(42.50f, 16.20f, -55.00f);
+        [SerializeField] private Vector3 crowsNestInteractPos = new Vector3(42.68f, 16.82f, -55.08f);
 
         [Header("Phase 2: Steering Wheel & Solar Beacon")]
         [Tooltip("Bánh lái tàu cổ (Ship_SteeringWheel)")]
@@ -125,10 +125,11 @@ namespace Blocks.Gameplay.Core
         private float lastUpdateTime = 0f;
 
         private Vector3 ladderBottomPos = new Vector3(42.05f, 5.40f, -54.50f);
-        private Vector3 pedestalPos = new Vector3(49.84f, 7.82f, -55.80f);
-        private Vector3 wheelPos = new Vector3(50.12f, 8.25f, -55.20f);
-        private Vector3 chestPos = new Vector3(50.40f, 7.10f, -53.30f);
-        private Vector3 cliffRunePos = new Vector3(19.30f, 11.45f, -73.40f);
+        private Vector3 mastPrismPedestalPos = new Vector3(44.15f, 16.32f, -56.20f);
+        private Vector3 pedestalPos = new Vector3(49.89f, 7.96f, -55.82f);
+        private Vector3 wheelPos = new Vector3(49.89f, 7.34f, -55.82f);
+        private Vector3 chestPos = new Vector3(40.55f, 5.42f, -51.25f);
+        private Vector3 cliffRunePos = new Vector3(19.30f, 14.25f, -73.40f);
 
         private bool isClimbing = false;
         private Vector3 hiddenStaircaseRaisedPos;
@@ -138,6 +139,8 @@ namespace Blocks.Gameplay.Core
         private Quaternion m_WheelInitialRot;
         private bool m_WheelInitRecorded;
         private float m_WheelTurnedTotal;
+        private float m_PendingWheelRpcStep;
+        private float m_NextWheelRpcTime;
         private ParticleSystem m_GoldSparkles;
         private Light m_GoldLight;
 
@@ -151,11 +154,14 @@ namespace Blocks.Gameplay.Core
         // Visual Props Procedural
         private GameObject m_CounterweightPlateGo;
         private GameObject m_SolarLensPickupGo;
+        private GameObject m_ChildHeldPrismGo;
         private GameObject m_SolarPedestalGo;
         private LineRenderer m_SolarBeamLine;
+        private LineRenderer m_ReflectedBeamLine;
         private Light m_SolarBeamLight;
         private GameObject m_CliffRuneGo;
         private Light m_CliffRuneLight;
+        private GameObject m_TreasureChestCoverGo;
         private List<GameObject> m_AscentTorches = new List<GameObject>();
 
         private bool m_HasPlayedIntroDialogue = false;
@@ -206,7 +212,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [Rpc(SendTo.Server)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void CollectSolarLensServerRpc()
         {
             netHasSolarLens.Value = true;
@@ -232,7 +238,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [Rpc(SendTo.Server)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void InstallSolarLensServerRpc()
         {
             netIsLensInstalled.Value = true;
@@ -250,7 +256,15 @@ namespace Blocks.Gameplay.Core
             float step = 110f * Time.deltaTime;
             if (IsSpawned && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
             {
-                TurnWheelServerRpc(step);
+                // Gom góc xoay và gửi RPC ở tần suất ~15Hz thay vì mỗi frame để tránh nghẽn mạng khi 2 người chơi
+                m_PendingWheelRpcStep += step;
+                if (Time.time >= m_NextWheelRpcTime)
+                {
+                    m_NextWheelRpcTime = Time.time + 0.066f;
+                    float toSend = m_PendingWheelRpcStep;
+                    m_PendingWheelRpcStep = 0f;
+                    TurnWheelServerRpc(toSend);
+                }
             }
             else
             {
@@ -258,7 +272,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [Rpc(SendTo.Server)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void TurnWheelServerRpc(float step)
         {
             if (netIsBeaconAligned.Value) return;
@@ -302,8 +316,8 @@ namespace Blocks.Gameplay.Core
             hasSolarLens = true;
             if (deckBridge != null)
             {
-                deckBridge.position = new Vector3(43.70f, 5.85f, -55.00f);
-                deckBridge.rotation = Quaternion.Euler(0f, 0f, 0f);
+                deckBridge.position = new Vector3(42.85f, 5.68f, -52.79f);
+                deckBridge.rotation = Quaternion.Euler(0f, 0f, 8f);
             }
             if (m_SolarLensPickupGo != null)
             {
@@ -345,8 +359,17 @@ namespace Blocks.Gameplay.Core
                 m_CliffRuneLight.range = 25f;
                 m_CliffRuneLight.intensity = 8.0f;
             }
+            if (m_ReflectedBeamLine != null)
+            {
+                m_ReflectedBeamLine.enabled = true;
+                m_ReflectedBeamLine.SetPosition(0, cliffRunePos);
+                m_ReflectedBeamLine.SetPosition(1, chestPos + Vector3.up * 0.45f);
+            }
+            if (m_TreasureChestCoverGo != null)
+            {
+                m_TreasureChestCoverGo.transform.localRotation = Quaternion.Euler(-75f, 0f, 0f);
+            }
             if (chestLid != null) chestLid.localRotation = Quaternion.Euler(-75f, 0f, 0f);
-            if (exitGangplank != null) exitGangplank.rotation = Quaternion.Euler(14f, 40f, 0f);
         }
 
         private void Start()
@@ -354,12 +377,12 @@ namespace Blocks.Gameplay.Core
             mainCamera = Camera.main;
             CachePlayers();
 
-            // Khởi tạo cầu gỗ gập: ban đầu dựng nghiêng 65° nếu chưa giải xong
+            // Khởi tạo cầu gỗ gập: đặt đúng tọa độ bản lề Shipwreck_Deck_Bridge, không đẩy sang Z=-55
             if (deckBridge == null) EnsureDeckBridgeExists();
             if (deckBridge != null)
             {
-                deckBridge.position = new Vector3(43.70f, 5.85f, -55.00f);
-                deckBridge.rotation = isBridgeLowered ? Quaternion.Euler(0f, 0f, 0f) : Quaternion.Euler(0f, 15f, -65f);
+                deckBridge.position = new Vector3(42.85f, 5.68f, -52.79f);
+                deckBridge.rotation = isBridgeLowered ? Quaternion.Euler(0f, 0f, 8f) : Quaternion.Euler(0f, 0f, -52f);
                 var plankCol = deckBridge.GetComponentInChildren<BoxCollider>();
                 if (plankCol != null) plankCol.isTrigger = false;
             }
@@ -408,17 +431,27 @@ namespace Blocks.Gameplay.Core
 
         public void AutoSetupShipwreckProps()
         {
-            var functionalWheel = GameObject.Find("Ship_SteeringWheel_Functional_Pivot");
+            var functionalWheel = GameObject.Find("Ship_SteeringWheel_Functional_Pivot") ?? GameObject.Find("Ship_SteeringWheel");
             if (functionalWheel != null) steeringWheel = functionalWheel.transform;
 
-            var tc = GameObject.Find("HMH_West_Chest");
-            if (tc != null) treasureChest = tc.transform;
+            // Thay thế rương cũ HMH_West_Chest bằng Treasure_Chest_Cove đẹp hơn
+            var oldChest = GameObject.Find("HMH_West_Chest");
+            if (oldChest != null) oldChest.SetActive(false);
+            var oldLid = GameObject.Find("HMH_West_ChestLid");
+            if (oldLid != null) oldLid.SetActive(false);
+            var oldGold = GameObject.Find("HMH_West_ChestGold");
+            if (oldGold != null) oldGold.SetActive(false);
 
-            var cl = GameObject.Find("HMH_West_ChestLid");
-            if (cl != null) chestLid = cl.transform;
-
-            var cg = GameObject.Find("HMH_West_ChestGold");
-            if (cg != null) chestGold = cg.transform;
+            var coveChest = GameObject.Find("Treasure_Chest_Cove");
+            if (coveChest != null)
+            {
+                treasureChest = coveChest.transform;
+                var chestRend = coveChest.GetComponentInChildren<Renderer>(true);
+                if (chestRend != null)
+                {
+                    chestPos = chestRend.bounds.center;
+                }
+            }
 
             var gp = GameObject.Find("Cove_Gangplank_Ship");
             if (gp != null) exitGangplank = gp.transform;
@@ -428,6 +461,15 @@ namespace Blocks.Gameplay.Core
 
             var hs = GameObject.Find("Shipwreck_Hidden_Staircase");
             if (hs != null) hiddenStaircase = hs.transform;
+
+            // Dọn sạch Ship_Cliff_Torch nếu có sẵn trong scene
+            foreach (var go in Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None))
+            {
+                if (go != null && go.name.StartsWith("Ship_Cliff_Torch"))
+                {
+                    go.SetActive(false);
+                }
+            }
         }
 
         private void EnsureDeckBridgeExists()
@@ -453,10 +495,37 @@ namespace Blocks.Gameplay.Core
 
         private void BuildProceduralProps()
         {
-            Material matGold = CreateGlowMaterial("Mat_Ship_GoldSun", new Color(1f, 0.82f, 0.2f), 2.2f);
-            Material matIron = CreateStandardMaterial("Mat_Ship_DarkIron", new Color(0.2f, 0.22f, 0.25f), 0.7f);
+            Material matGold = CreateGlowMaterial("Mat_Ship_GoldSun", new Color(1f, 0.84f, 0.25f), 2.4f);
+            Material matIron = CreateStandardMaterial("Mat_Ship_DarkIron", new Color(0.22f, 0.24f, 0.28f), 0.7f);
             Material matWood = CreateStandardMaterial("Mat_Ship_SturdyTimber", new Color(0.42f, 0.28f, 0.16f), 0.1f);
-            Material matCyan = CreateGlowMaterial("Mat_Ship_CyanCrystal", new Color(0.2f, 0.85f, 1f), 2.5f);
+            Material matCyan = CreateGlowMaterial("Mat_Ship_CyanCrystal", new Color(0.25f, 0.88f, 1f), 2.5f);
+            Material matDiamond = CreateGlowMaterial("Mat_Ship_WhiteCyanDiamond", new Color(0.75f, 0.95f, 1f), 1.15f);
+            matDiamond.SetFloat("_Smoothness", 0.95f);
+
+            // 0. Sàn đứng vững chắc trên Đài Quan Sát (Crow's Nest) để Con trèo lên đứng thoải mái & nhìn thấy ngay Lăng Kính
+            if (GameObject.Find("Ship_CrowsNest_WalkDeck") == null)
+            {
+                var deckGo = new GameObject("Ship_CrowsNest_WalkDeck");
+                deckGo.transform.position = new Vector3(crowsNestInteractPos.x, crowsNestInteractPos.y - 0.16f, crowsNestInteractPos.z);
+
+                var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                floor.name = "CrowsNest_Floor";
+                floor.transform.SetParent(deckGo.transform, false);
+                floor.transform.localScale = new Vector3(2.2f, 0.18f, 2.2f);
+                floor.GetComponent<MeshRenderer>().sharedMaterial = matWood;
+
+                // Lan can thấp xung quanh chừa hướng thang dây
+                for (int s = 0; s < 3; s++)
+                {
+                    var rail = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    rail.name = $"CrowsNest_Rail_{s}";
+                    rail.transform.SetParent(deckGo.transform, false);
+                    rail.GetComponent<MeshRenderer>().sharedMaterial = matWood;
+                    if (s == 0) { rail.transform.localPosition = new Vector3(0f, 0.48f, -1.02f); rail.transform.localScale = new Vector3(2.15f, 0.12f, 0.12f); }
+                    else if (s == 1) { rail.transform.localPosition = new Vector3(1.02f, 0.48f, 0f); rail.transform.localScale = new Vector3(0.12f, 0.12f, 2.15f); }
+                    else { rail.transform.localPosition = new Vector3(0f, 0.48f, 1.02f); rail.transform.localScale = new Vector3(2.15f, 0.12f, 0.12f); }
+                }
+            }
 
             // 1. Điểm đứng ghì đối trọng chân cột buồm (Mast Counterweight Stand)
             if (m_CounterweightPlateGo == null)
@@ -477,81 +546,179 @@ namespace Blocks.Gameplay.Core
                 }
             }
 
-            // 2. Thấu Kính Mặt Trời trên đài quan sát (Solar Lens Pickup)
+            // Ẩn thấu kính tĩnh cũ bị trùng lặp ở giữa đài quan sát
+            var oldLens = GameObject.Find("Lens_Crystal");
+            if (oldLens != null) oldLens.SetActive(false);
+            var oldLensFrame = GameObject.Find("Lens_Frame_Ring");
+            if (oldLensFrame != null) oldLensFrame.SetActive(false);
+
+            // 2. Bệ đồng & Viên Kim Cương Lăng Kính đặt nổi bật ở góc đài quan sát (Con trèo lên phải nhìn thấy và đi lại gần mới bấm [E] nhặt)
+            if (GameObject.Find("Ship_Mast_Prism_Pedestal") == null)
+            {
+                Material matBrassPed = CreateStandardMaterial("Mat_Mast_PedestalBrass", new Color(0.84f, 0.66f, 0.24f), 0.28f);
+                matBrassPed.SetFloat("_Metallic", 0.85f);
+                var pedGo = new GameObject("Ship_Mast_Prism_Pedestal");
+                pedGo.transform.position = mastPrismPedestalPos;
+
+                var baseCyl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                baseCyl.name = "Pedestal_Base";
+                baseCyl.transform.SetParent(pedGo.transform, false);
+                baseCyl.transform.localPosition = new Vector3(0f, 0.12f, 0f);
+                baseCyl.transform.localScale = new Vector3(0.85f, 0.12f, 0.85f);
+                baseCyl.GetComponent<MeshRenderer>().sharedMaterial = matIron;
+                DestroyImmediate(baseCyl.GetComponent<Collider>());
+
+                var colCyl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                colCyl.name = "Pedestal_Column";
+                colCyl.transform.SetParent(pedGo.transform, false);
+                colCyl.transform.localPosition = new Vector3(0f, 0.48f, 0f);
+                colCyl.transform.localScale = new Vector3(0.42f, 0.34f, 0.42f);
+                colCyl.GetComponent<MeshRenderer>().sharedMaterial = matBrassPed;
+                DestroyImmediate(colCyl.GetComponent<Collider>());
+
+                var crownCyl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                crownCyl.name = "Pedestal_Crown";
+                crownCyl.transform.SetParent(pedGo.transform, false);
+                crownCyl.transform.localPosition = new Vector3(0f, 0.82f, 0f);
+                crownCyl.transform.localScale = new Vector3(0.66f, 0.08f, 0.66f);
+                crownCyl.GetComponent<MeshRenderer>().sharedMaterial = matBrassPed;
+                DestroyImmediate(crownCyl.GetComponent<Collider>());
+            }
+
             if (m_SolarLensPickupGo == null && !hasSolarLens)
             {
                 m_SolarLensPickupGo = GameObject.Find("Ship_Solar_Lens_Pickup");
                 if (m_SolarLensPickupGo == null)
                 {
-                    m_SolarLensPickupGo = new GameObject("Ship_Solar_Lens_Pickup");
-                    m_SolarLensPickupGo.transform.position = crowsNestInteractPos + Vector3.up * 0.4f;
-
-                    var crystal = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    crystal.name = "Lens_Crystal";
-                    crystal.transform.SetParent(m_SolarLensPickupGo.transform, false);
-                    crystal.transform.localScale = new Vector3(0.55f, 0.85f, 0.55f);
-                    crystal.GetComponent<MeshRenderer>().sharedMaterial = matGold;
-                    DestroyImmediate(crystal.GetComponent<Collider>());
+                    m_SolarLensPickupGo = CreateDiamondCrystalObject("Ship_Solar_Lens_Pickup", matDiamond, 0.62f);
+                    m_SolarLensPickupGo.transform.position = mastPrismPedestalPos + new Vector3(0f, 1.32f, 0f);
 
                     var l = m_SolarLensPickupGo.AddComponent<Light>();
                     l.type = LightType.Point;
-                    l.color = new Color(1f, 0.85f, 0.3f);
-                    l.range = 6.0f;
-                    l.intensity = 3.0f;
+                    l.color = new Color(0.55f, 0.96f, 1f);
+                    l.range = 9.0f;
+                    l.intensity = 4.2f;
                 }
             }
 
-            // 3. Khớp gắn Thấu Kính Mặt Trời trên Bánh Lái Tàu (Ship Helm Binnacle)
+            // 3. Khung Gắn Lăng Kính bằng đồng vàng ngay TRỤC GIỮA Bánh Lái Tàu (Bước 1: Khung rỗng -> Bước 2: Gắn lăng kính -> Bước 3: Phát sáng)
             if (m_SolarPedestalGo == null)
             {
-                var helmBinnacle = GameObject.Find("Helm_Binnacle");
-                if (helmBinnacle != null)
+                Material matBrass = CreateStandardMaterial("Mat_Helm_OrnateBrass", new Color(0.84f, 0.68f, 0.28f), 0.25f);
+                matBrass.SetFloat("_Metallic", 0.85f);
+                Material matDarkInner = CreateStandardMaterial("Mat_Helm_DarkSocket", new Color(0.10f, 0.08f, 0.06f), 0.6f);
+
+                m_SolarPedestalGo = GameObject.Find("Helm_Prism_Socket");
+                if (m_SolarPedestalGo == null)
                 {
-                    m_SolarPedestalGo = helmBinnacle;
-                }
-                else
-                {
-                    m_SolarPedestalGo = new GameObject("Ship_Solar_Pedestal");
-                    m_SolarPedestalGo.transform.position = pedestalPos;
+                    m_SolarPedestalGo = new GameObject("Helm_Prism_Socket");
+                    if (steeringWheel != null)
+                    {
+                        m_SolarPedestalGo.transform.SetParent(steeringWheel, false);
+                        // Nhô ra mặt trước (-X) của trục bánh lái, thoáng hẳn khỏi nan hoa để nhìn rõ toàn bộ khung đồng & kim cương
+                        m_SolarPedestalGo.transform.localPosition = new Vector3(-0.34f, 0f, 0f);
+                        m_SolarPedestalGo.transform.localRotation = Quaternion.identity;
+                    }
+                    else
+                    {
+                        m_SolarPedestalGo.transform.position = wheelPos;
+                    }
+
+                    // Vành đồng vàng chạm trổ bọc quanh trục bánh lái (mặt phẳng Y-Z, trục xoay X)
+                    var outerBezel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    outerBezel.name = "Brass_Bezel_Outer";
+                    outerBezel.transform.SetParent(m_SolarPedestalGo.transform, false);
+                    outerBezel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                    outerBezel.transform.localScale = new Vector3(0.48f, 0.08f, 0.48f);
+                    outerBezel.GetComponent<MeshRenderer>().sharedMaterial = matBrass;
+                    DestroyImmediate(outerBezel.GetComponent<Collider>());
+
+                    // Lõi hốc rỗng tối màu ở giữa (nhìn rõ trạng thái Bước 1: Khung rỗng trước khi gắn lăng kính)
+                    var innerWell = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    innerWell.name = "Hollow_Center_Well";
+                    innerWell.transform.SetParent(m_SolarPedestalGo.transform, false);
+                    innerWell.transform.localPosition = new Vector3(-0.02f, 0f, 0f);
+                    innerWell.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                    innerWell.transform.localScale = new Vector3(0.28f, 0.09f, 0.28f);
+                    innerWell.GetComponent<MeshRenderer>().sharedMaterial = matDarkInner;
+                    DestroyImmediate(innerWell.GetComponent<Collider>());
+
+                    // 6 chấu ngàm đồng giữ viên kim cương hướng ra mặt trước (-X)
+                    for (int k = 0; k < 6; k++)
+                    {
+                        float ang = k * 60f * Mathf.Deg2Rad;
+                        var prong = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        prong.name = $"Brass_Claw_{k}";
+                        prong.transform.SetParent(m_SolarPedestalGo.transform, false);
+                        prong.transform.localPosition = new Vector3(-0.06f, Mathf.Cos(ang) * 0.16f, Mathf.Sin(ang) * 0.16f);
+                        prong.transform.localRotation = Quaternion.Euler(k * 60f, 0f, 0f);
+                        prong.transform.localScale = new Vector3(0.18f, 0.045f, 0.032f);
+                        prong.GetComponent<MeshRenderer>().sharedMaterial = matBrass;
+                        DestroyImmediate(prong.GetComponent<Collider>());
+                    }
                 }
 
-                // Thấu kính khi lắp vào bệ bánh lái
+                // Viên kim cương lăng kính gắn lọt lòng vào khung đồng mặt trước bánh lái (Bước 2)
                 var socket = m_SolarPedestalGo.transform.Find("Mounted_Lens");
                 GameObject socketGo = socket != null ? socket.gameObject : null;
                 if (socketGo == null)
                 {
-                    socketGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    socketGo.name = "Mounted_Lens";
+                    socketGo = CreateDiamondCrystalObject("Mounted_Lens", matDiamond, 0.28f);
                     socketGo.transform.SetParent(m_SolarPedestalGo.transform, false);
-                    socketGo.transform.localPosition = new Vector3(0f, 0.22f, 0f);
-                    socketGo.transform.localScale = new Vector3(0.35f, 0.45f, 0.35f);
-                    socketGo.GetComponent<MeshRenderer>().sharedMaterial = matGold;
-                    DestroyImmediate(socketGo.GetComponent<Collider>());
+                    socketGo.transform.localPosition = new Vector3(-0.08f, 0f, 0f);
                 }
                 socketGo.SetActive(isLensInstalled);
 
-                // LineRenderer cho Tia Sáng Mặt Trời
+                // Tia sáng chính bắn THẲNG từ tâm lăng kính trên bánh lái -> Watchtower_Cliff_Sun_Rune (Bước 3)
                 m_SolarBeamLine = m_SolarPedestalGo.GetComponent<LineRenderer>();
                 if (m_SolarBeamLine == null) m_SolarBeamLine = m_SolarPedestalGo.AddComponent<LineRenderer>();
                 m_SolarBeamLine.positionCount = 2;
-                m_SolarBeamLine.startWidth = 0.22f;
-                m_SolarBeamLine.endWidth = 0.45f;
-                m_SolarBeamLine.material = matGold;
-                m_SolarBeamLine.startColor = new Color(1f, 0.9f, 0.4f, 0.95f);
-                m_SolarBeamLine.endColor = new Color(1f, 0.75f, 0.1f, 0.6f);
+                m_SolarBeamLine.startWidth = 0.20f;
+                m_SolarBeamLine.endWidth = 0.44f;
+                m_SolarBeamLine.material = matDiamond;
+                m_SolarBeamLine.startColor = new Color(0.88f, 0.97f, 1f, 0.98f);
+                m_SolarBeamLine.endColor = new Color(0.65f, 0.90f, 1f, 0.85f);
                 m_SolarBeamLine.enabled = isLensInstalled;
 
-                m_SolarBeamLight = m_SolarPedestalGo.GetComponent<Light>();
-                if (m_SolarBeamLight == null) m_SolarBeamLight = m_SolarPedestalGo.AddComponent<Light>();
+                // Tia sáng phản xạ từ Watchtower_Cliff_Sun_Rune -> Treasure_Chest_Cove
+                var reflectedGo = GameObject.Find("SunRune_Reflected_Beam");
+                if (reflectedGo == null)
+                {
+                    reflectedGo = new GameObject("SunRune_Reflected_Beam");
+                }
+                m_ReflectedBeamLine = reflectedGo.GetComponent<LineRenderer>();
+                if (m_ReflectedBeamLine == null) m_ReflectedBeamLine = reflectedGo.AddComponent<LineRenderer>();
+                m_ReflectedBeamLine.positionCount = 2;
+                m_ReflectedBeamLine.startWidth = 0.28f;
+                m_ReflectedBeamLine.endWidth = 0.48f;
+                m_ReflectedBeamLine.material = matGold;
+                m_ReflectedBeamLine.startColor = new Color(1f, 0.95f, 0.55f, 0.96f);
+                m_ReflectedBeamLine.endColor = new Color(1f, 0.82f, 0.2f, 0.90f);
+                m_ReflectedBeamLine.enabled = isBeaconAligned;
+
+                // Tạo đèn SpotLight trên GameObject riêng (KHÔNG gắn trực tiếp lên Helm_Prism_Socket
+                // để tránh UpdateSolarBeamVisuals ghi đè góc xoay của lõi đồng tách khỏi bánh lái gỗ!)
+                var oldLightOnSocket = m_SolarPedestalGo.GetComponent<Light>();
+                if (oldLightOnSocket != null) Destroy(oldLightOnSocket);
+
+                var beamLightGo = GameObject.Find("Helm_SolarBeam_SpotLight");
+                if (beamLightGo == null)
+                {
+                    beamLightGo = new GameObject("Helm_SolarBeam_SpotLight");
+                    if (steeringWheel != null && steeringWheel.parent != null)
+                        beamLightGo.transform.SetParent(steeringWheel.parent, false);
+                }
+                m_SolarBeamLight = beamLightGo.GetComponent<Light>();
+                if (m_SolarBeamLight == null) m_SolarBeamLight = beamLightGo.AddComponent<Light>();
                 m_SolarBeamLight.type = LightType.Spot;
-                m_SolarBeamLight.color = new Color(1f, 0.88f, 0.4f);
-                m_SolarBeamLight.range = 45f;
+                m_SolarBeamLight.color = new Color(0.82f, 0.95f, 1f);
+                m_SolarBeamLight.range = 55f;
                 m_SolarBeamLight.spotAngle = 24f;
-                m_SolarBeamLight.intensity = isLensInstalled ? 5.0f : 0f;
+                m_SolarBeamLight.intensity = isLensInstalled ? 5.5f : 0f;
                 m_SolarBeamLight.enabled = isLensInstalled;
             }
 
-            // 4. Viên Ngọc Mặt Trời Phong Ấn Trên Vách Núi Tháp Canh (Cliff Rune)
+            // 4. Viên Ngọc Mặt Trời trên vách núi (Watchtower_Cliff_Sun_Rune)
             if (m_CliffRuneGo == null)
             {
                 m_CliffRuneGo = GameObject.Find("Watchtower_Cliff_Sun_Rune");
@@ -559,65 +726,67 @@ namespace Blocks.Gameplay.Core
                 {
                     m_CliffRuneGo = new GameObject("Watchtower_Cliff_Sun_Rune");
                     m_CliffRuneGo.transform.position = cliffRunePos;
-
-                    var runeDisc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                    runeDisc.name = "Rune_Disc";
-                    runeDisc.transform.SetParent(m_CliffRuneGo.transform, false);
-                    runeDisc.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                    runeDisc.transform.localScale = new Vector3(2.4f, 0.25f, 2.4f);
-                    runeDisc.GetComponent<MeshRenderer>().sharedMaterial = matIron;
-
-                    var runeCore = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    runeCore.name = "Rune_Core_Gem";
-                    runeCore.transform.SetParent(m_CliffRuneGo.transform, false);
-                    runeCore.transform.localScale = new Vector3(1.2f, 1.2f, 1.2f);
-                    runeCore.GetComponent<MeshRenderer>().sharedMaterial = isBeaconAligned ? matGold : matCyan;
                 }
                 m_CliffRuneLight = m_CliffRuneGo.GetComponent<Light>();
                 if (m_CliffRuneLight == null) m_CliffRuneLight = m_CliffRuneGo.AddComponent<Light>();
                 m_CliffRuneLight.type = LightType.Point;
-                m_CliffRuneLight.color = isBeaconAligned ? new Color(1f, 0.85f, 0.3f) : new Color(0.2f, 0.85f, 1f);
-                m_CliffRuneLight.range = isBeaconAligned ? 18f : 8f;
-                m_CliffRuneLight.intensity = isBeaconAligned ? 5.5f : 1.5f;
+                m_CliffRuneLight.color = isBeaconAligned ? new Color(1f, 0.88f, 0.35f) : new Color(0.35f, 0.9f, 1f);
+                m_CliffRuneLight.range = isBeaconAligned ? 20f : 8f;
+                m_CliffRuneLight.intensity = isBeaconAligned ? 6.0f : 1.5f;
             }
 
-            // 5. Cầu ván gỗ nối mạn tàu sang thềm đá Tháp Canh
+            // 5. Chuẩn bị ánh sáng & nắp mở cho Treasure_Chest_Cove
+            if (treasureChest != null && m_TreasureChestCoverGo == null)
+            {
+                m_TreasureChestCoverGo = GameObject.Find("Treasure_Chest_Cove_OpenGlow");
+                if (m_TreasureChestCoverGo == null)
+                {
+                    m_TreasureChestCoverGo = new GameObject("Treasure_Chest_Cove_OpenGlow");
+                    m_TreasureChestCoverGo.transform.position = chestPos + new Vector3(0f, 0.32f, 0f);
+                    var glowOrb = CreateDiamondCrystalObject("Chest_Reward_Core", matGold, 0.28f);
+                    glowOrb.transform.SetParent(m_TreasureChestCoverGo.transform, false);
+                    glowOrb.transform.localPosition = new Vector3(0f, 0.38f, 0f);
+                    m_TreasureChestCoverGo.SetActive(isChestOpened);
+                }
+            }
+
+            // 6. Giữ nguyên Cove_Gangplank_Ship ở vị trí chuẩn trong Scene
             EnsureExitGangplankSetup(matWood, matIron);
+        }
+
+        private GameObject CreateDiamondCrystalObject(string name, Material mat, float scale)
+        {
+            var root = new GameObject(name);
+            var top = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            top.name = "Diamond_Upper";
+            top.transform.SetParent(root.transform, false);
+            top.transform.localScale = new Vector3(scale * 0.72f, scale * 1.15f, scale * 0.72f);
+            top.transform.localRotation = Quaternion.Euler(45f, 45f, 0f);
+            top.GetComponent<MeshRenderer>().sharedMaterial = mat;
+            DestroyImmediate(top.GetComponent<Collider>());
+
+            var inner = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            inner.name = "Diamond_Core";
+            inner.transform.SetParent(root.transform, false);
+            inner.transform.localScale = new Vector3(scale * 0.65f, scale * 0.65f, scale * 0.65f);
+            inner.transform.localRotation = Quaternion.Euler(0f, 45f, 45f);
+            inner.GetComponent<MeshRenderer>().sharedMaterial = mat;
+            DestroyImmediate(inner.GetComponent<Collider>());
+            return root;
         }
 
         private void EnsureExitGangplankSetup(Material matWood, Material matIron)
         {
             var gp = GameObject.Find("Cove_Gangplank_Ship");
-            if (gp == null)
+            if (gp != null)
             {
-                gp = new GameObject("Cove_Gangplank_Ship");
+                // Giữ nguyên transform & mesh đã đặt chuẩn trong Scene (không ghi đè làm biến mất khi Play!)
+                gp.SetActive(true);
+                foreach (var rend in gp.GetComponentsInChildren<Renderer>(true)) rend.enabled = true;
+                foreach (var col in gp.GetComponentsInChildren<Collider>(true)) col.enabled = true;
+                exitGangplank = gp.transform;
+                return;
             }
-
-            // Đặt cầu ván bắc từ mép boong sau tàu (46.2f, 5.8f, -56.5f) vươn sang gờ đá bờ (38.5f, 3.8f, -63.5f)
-            gp.transform.position = new Vector3(45.50f, 5.80f, -56.80f);
-            gp.transform.rotation = isGangplankLowered ? Quaternion.Euler(14f, 40f, 0f) : Quaternion.Euler(75f, 40f, 0f);
-
-            if (gp.transform.childCount == 0)
-            {
-                var plank = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                plank.name = "Gangplank_Plank_Surface";
-                plank.transform.SetParent(gp.transform, false);
-                plank.transform.localPosition = new Vector3(0f, -0.05f, 4.5f);
-                plank.transform.localScale = new Vector3(2.2f, 0.22f, 9.5f);
-                if (matWood != null) plank.GetComponent<MeshRenderer>().sharedMaterial = matWood;
-
-                for (int s = -1; s <= 1; s += 2)
-                {
-                    var beam = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    beam.name = "Gangplank_Rail_" + (s < 0 ? "L" : "R");
-                    beam.transform.SetParent(gp.transform, false);
-                    beam.transform.localPosition = new Vector3(s * 1.05f, 0.45f, 4.5f);
-                    beam.transform.localScale = new Vector3(0.14f, 0.14f, 9.5f);
-                    if (matIron != null) beam.GetComponent<MeshRenderer>().sharedMaterial = matIron;
-                    DestroyImmediate(beam.GetComponent<Collider>());
-                }
-            }
-            exitGangplank = gp.transform;
         }
 
         private Material CreateStandardMaterial(string name, Color col, float roughness)
@@ -666,11 +835,11 @@ namespace Blocks.Gameplay.Core
             // -------------------------------------------------------------
             // GIAI ĐOẠN 1: BA ĐÈ BỆ ĐỐI TRỌNG — CON LEO LẤY THẤU KÍNH & HẠ CẦU
             // -------------------------------------------------------------
-            if (!isBridgeLowered)
+            if (!IsBridgeLowered)
             {
-                PlayerRoleVisuals visualsLadder;
-                var playerNearLadder = GetNearestPlayer(ladderBottomPos, 3.2f, out visualsLadder);
                 bool dadAnchoring = IsDadNear(ladderBottomPos, dadAnchorRadius);
+                var childNearLadder = GetPlayerByRoleInRange(ladderBottomPos, 3.8f, wantDad: false);
+                var dadNearLadder = GetPlayerByRoleInRange(ladderBottomPos, 3.8f, wantDad: true);
 
                 // Hiệu ứng bệ đối trọng lún xuống khi Ba đứng lên
                 if (m_CounterweightPlateGo != null)
@@ -679,28 +848,24 @@ namespace Blocks.Gameplay.Core
                     m_CounterweightPlateGo.transform.position = Vector3.Lerp(m_CounterweightPlateGo.transform.position, targetPlatePos, Time.deltaTime * 6f);
                 }
 
-                if (playerNearLadder != null && !isClimbing)
+                if (childNearLadder != null && !isClimbing)
                 {
-                    bool isDad = visualsLadder != null ? visualsLadder.IsDad : playerNearLadder.name.ToLower().Contains("dad");
-                    if (!isDad)
+                    if (!dadAnchoring)
                     {
-                        if (!dadAnchoring)
-                        {
-                            ShowPrompt("👶 Gọi 👨 Ba ra đứng đè bệ đối trọng chân buồm mới leo được!", Color.yellow);
-                        }
-                        else
-                        {
-                            ShowPrompt("👶 [E] Bám Thang Dây Leo Lên Đài Quan Sát (Ba đang ghì chặt chân buồm!)", Color.cyan);
-                            if (IsInteractPressed())
-                            {
-                                StartCoroutine(ClimbLadderRoutine(playerNearLadder, true));
-                            }
-                        }
+                        ShowPrompt("👶 Gọi 👨 Ba ra đứng đè bệ đối trọng chân buồm mới leo được!", Color.yellow);
                     }
                     else
                     {
-                        ShowPrompt("👨 Ba đứng đè bệ đối trọng giữ chân thang — Con mau lại gần thang nhấn [E] leo lên!", Color.green);
+                        ShowPrompt("👶 [E] Bám Thang Dây Leo Lên Đài Quan Sát (Ba đang ghì chặt chân buồm!)", Color.cyan);
+                        if (IsInteractPressed())
+                        {
+                            StartCoroutine(ClimbLadderRoutine(childNearLadder, true));
+                        }
                     }
+                }
+                else if (dadNearLadder != null && !isClimbing)
+                {
+                    ShowPrompt("👨 Ba đứng đè bệ đối trọng giữ chân thang — Con mau lại gần thang nhấn [E] leo lên!", Color.green);
                 }
                 else if (!isClimbing && !dadAnchoring)
                 {
@@ -710,22 +875,34 @@ namespace Blocks.Gameplay.Core
                         ShowPrompt("👨 Ba ra đè bệ đối trọng chân buồm + 👶 Con leo lên Đài Quan Sát!", Color.yellow);
                 }
 
-                // Con trên đài quan sát (Crow's Nest): Nhặt Thấu Kính Mặt Trời và hạ cầu
+                // Con trên đài quan sát (Crow's Nest): phải đi lại gần bệ Lăng Kính Kim Cương phát sáng rồi mới bấm [E] nhặt
                 PlayerRoleVisuals visualsNest;
-                var playerInNest = GetNearestPlayer(crowsNestInteractPos, 3.5f, out visualsNest);
+                var playerInNest = GetNearestPlayer(crowsNestInteractPos, 4.8f, out visualsNest);
                 if (playerInNest != null && !isClimbing)
                 {
                     bool isDad = visualsNest != null ? visualsNest.IsDad : playerInNest.name.ToLower().Contains("dad");
                     if (!isDad)
                     {
-                        ShowPrompt("👶 [E] Nhặt Thấu Kính Mặt Trời & Tháo Dây Neo Hạ Cầu | [F] Tuột Thang Xuống", Color.cyan);
-                        if (IsInteractPressed())
+                        float distToPrism = Vector3.Distance(playerInNest.transform.position, mastPrismPedestalPos);
+                        if (distToPrism <= 2.15f)
                         {
-                            RequestCollectSolarLens();
+                            ShowPrompt("💎 👶 [E] Nhặt Lăng Kính Kim Cương & Tháo Chốt Hạ Cầu | [F] Tuột Thang Xuống", Color.cyan);
+                            if (IsInteractPressed())
+                            {
+                                RequestCollectSolarLens();
+                            }
+                            else if (IsFPressed())
+                            {
+                                StartCoroutine(ClimbLadderRoutine(playerInNest, false));
+                            }
                         }
-                        else if (IsFPressed())
+                        else
                         {
-                            StartCoroutine(ClimbLadderRoutine(playerInNest, false));
+                            ShowPrompt("👀 👶 Con nhìn sang góc đài quan sát — đi lại gần bệ Lăng Kính Kim Cương phát sáng để nhặt! | [F] Tuột Thang", Color.yellow);
+                            if (IsFPressed())
+                            {
+                                StartCoroutine(ClimbLadderRoutine(playerInNest, false));
+                            }
                         }
                     }
                 }
@@ -752,72 +929,72 @@ namespace Blocks.Gameplay.Core
             // -------------------------------------------------------------
             // GIAI ĐOẠN 2: LẮP THẤU KÍNH & XOAY BÁNH LÁI QUANG HỌC
             // -------------------------------------------------------------
-            if (!isLensInstalled)
+            Vector3 actualPedestalPos = m_SolarPedestalGo != null ? m_SolarPedestalGo.transform.position : pedestalPos;
+            Vector3 actualWheelPos = steeringWheel != null ? steeringWheel.position : wheelPos;
+
+            if (!IsLensInstalled)
             {
-                // Con đến gần Bệ Đài Gương để lắp Thấu Kính Mặt Trời
-                PlayerRoleVisuals vPedestal;
-                var pNearPedestal = GetNearestPlayer(pedestalPos, 3.2f, out vPedestal);
-                if (pNearPedestal != null)
+                // Tìm riêng Con trong vùng Bệ Đài Gương (không bị Ba đứng cạnh bánh lái chặn mất tương tác)
+                var childNearPedestal = GetPlayerByRoleInRange(actualPedestalPos, 4.2f, wantDad: false);
+                if (childNearPedestal != null)
                 {
-                    bool isDad = vPedestal != null ? vPedestal.IsDad : pNearPedestal.name.ToLower().Contains("dad");
-                    if (!isDad)
+                    if (HasSolarLens)
                     {
-                        if (hasSolarLens)
+                        ShowPrompt("👶 [E] Lắp Thấu Kính Pha Lê Mặt Trời vào Bệ Gương Quang Học!", Color.yellow);
+                        if (IsInteractPressed())
                         {
-                            ShowPrompt("👶 [E] Lắp Thấu Kính Pha Lê Mặt Trời vào Bệ Gương Quang Học!", Color.yellow);
-                            if (IsInteractPressed())
-                            {
-                                RequestInstallSolarLens();
-                            }
-                        }
-                        else
-                        {
-                            ShowPrompt("⚠️ Cần Thấu Kính Mặt Trời từ đỉnh Cột Buồm để lắp vào bệ gương!", Color.red);
+                            RequestInstallSolarLens();
                         }
                     }
                     else
                     {
-                        ShowPrompt("👨 Nhường 👦 Con đem Thấu Kính Mặt Trời lại lắp vào bệ gương!", Color.yellow);
+                        ShowPrompt("⚠️ Cần Thấu Kính Mặt Trời từ đỉnh Cột Buồm để lắp vào bệ gương!", Color.red);
                     }
                 }
                 else
                 {
-                    // Hướng dẫn nếu chưa lắp
-                    PlayerRoleVisuals vAft;
-                    var anyAft = GetNearestPlayer(wheelPos, 8f, out vAft);
-                    if (anyAft != null)
-                        ShowPrompt("👦 Con đem Thấu Kính Mặt Trời lại bệ gương quang học [E] để kích hoạt tia sáng!", Color.yellow);
+                    var dadNearPedestal = GetPlayerByRoleInRange(actualPedestalPos, 3.8f, wantDad: true);
+                    if (dadNearPedestal != null)
+                    {
+                        ShowPrompt("👨 Nhường 👦 Con đem Thấu Kính Mặt Trời lại lắp vào bệ gương!", Color.yellow);
+                    }
+                    else
+                    {
+                        PlayerRoleVisuals vAft;
+                        var anyAft = GetNearestPlayer(actualWheelPos, 8f, out vAft);
+                        if (anyAft != null)
+                            ShowPrompt("👦 Con đem Thấu Kính Mặt Trời lại bệ gương quang học [E] để kích hoạt tia sáng!", Color.yellow);
+                    }
                 }
                 return;
             }
 
             // Sau khi thấu kính đã lắp: Ba xoay Bánh Lái Tàu điều chỉnh Tia Sáng Mặt Trời
-            if (!isBeaconAligned)
+            if (!IsBeaconAligned)
             {
-                PlayerRoleVisuals visuals;
-                var playerNearWheel = GetNearestPlayer(wheelPos, 3.5f, out visuals);
-                if (playerNearWheel != null)
+                var dadNearWheel = GetPlayerByRoleInRange(actualWheelPos, 4.2f, wantDad: true);
+                if (dadNearWheel != null)
                 {
-                    bool isDad = visuals != null ? visuals.IsDad : playerNearWheel.name.ToLower().Contains("dad");
-                    if (isDad)
+                    ShowPrompt($"👨 [Giữ SPACE / E] Xoay Bánh Lái Tàu điều chỉnh Tia Sáng Mặt Trời ({Mathf.RoundToInt(WheelTurnProgress * 100)}%)", Color.green);
+                    if (IsInteractHeld())
                     {
-                        ShowPrompt($"👨 [Giữ SPACE / E] Xoay Bánh Lái Tàu điều chỉnh Tia Sáng Mặt Trời ({Mathf.RoundToInt(wheelTurnProgress * 100)}%)", Color.green);
-                        if (IsInteractHeld())
-                        {
-                            RequestWheelTurn();
-                        }
-                    }
-                    else
-                    {
-                        ShowPrompt("👦 Ba ơi! Bánh lái rất nặng, ba mau dùng sức xoay bánh lái hướng tia sáng vào vách núi đi ba!", Color.yellow);
+                        RequestWheelTurn();
                     }
                 }
                 else
                 {
-                    PlayerRoleVisuals vPrompt;
-                    var anyPlayer = GetNearestPlayer(wheelPos, 10f, out vPrompt);
-                    if (anyPlayer != null)
-                        ShowPrompt("👨 Ba mau lên bục thuyền trưởng xoay Bánh Lái Tàu hướng tia sáng vào Viên Ngọc Phong Ấn!", Color.green);
+                    var childNearWheel = GetPlayerByRoleInRange(actualWheelPos, 3.8f, wantDad: false);
+                    if (childNearWheel != null)
+                    {
+                        ShowPrompt("👦 Ba ơi! Bánh lái rất nặng, ba mau dùng sức xoay bánh lái hướng tia sáng vào vách núi đi ba!", Color.yellow);
+                    }
+                    else
+                    {
+                        PlayerRoleVisuals vPrompt;
+                        var anyPlayer = GetNearestPlayer(actualWheelPos, 10f, out vPrompt);
+                        if (anyPlayer != null)
+                            ShowPrompt("👨 Ba mau lên bục thuyền trưởng xoay Bánh Lái Tàu hướng tia sáng vào Viên Ngọc Phong Ấn!", Color.green);
+                    }
                 }
                 return;
             }
@@ -834,12 +1011,26 @@ namespace Blocks.Gameplay.Core
                     ShowPrompt("🔑 [E] Thu Thập Chìa Khóa Cổ Thành để mở Cổng Lâu Đài!", Color.yellow);
                     if (IsInteractPressed())
                     {
-                        if (CastleKeyPickup.Instance != null)
-                        {
-                            CastleKeyPickup.Instance.CollectKey();
-                        }
+                        CastleKeyPickup.MarkKeyCollected();
                         hasKey = true;
-                        ShowPrompt("✨ ĐÃ NHẬN CHÌA KHÓA CỔ THÀNH! Cầu ván đã hạ, mau tiến lên Tháp Canh!", Color.green, 6.0f);
+
+                        // Ẩn ngay chìa khóa & lõi sáng trên rương sau khi bấm [E] nhặt
+                        if (m_TreasureChestCoverGo != null) m_TreasureChestCoverGo.SetActive(false);
+                        if (m_GoldSparkles != null) m_GoldSparkles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                        if (m_GoldLight != null) m_GoldLight.enabled = false;
+                        foreach (var root in gameObject.scene.GetRootGameObjects())
+                        {
+                            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                            {
+                                if (t.name == "Castle_Sun_Key")
+                                {
+                                    t.gameObject.SetActive(false);
+                                    break;
+                                }
+                            }
+                        }
+
+                        ShowPrompt("✨ ĐÃ NHẬN CHÌA KHÓA CỔ THÀNH! Mang lên mở Cổng Lâu Đài!", Color.green, 6.0f);
                     }
                 }
             }
@@ -860,10 +1051,26 @@ namespace Blocks.Gameplay.Core
                 m_SolarLensPickupGo = null;
             }
 
+            // Gắn viên kim cương trắng-xanh lên tay/vai Con để nhìn thấy rõ Con đang cầm lăng kính mang xuống
+            AttachHeldPrismToChild();
+
             UISoundManager.PlayConfirm();
-            ShowPrompt("✨ 👦 Con: 'Con lấy được Thấu Kính Mặt Trời rồi! Dây neo mở rồi ba ơi!'", Color.yellow, 4.0f);
+            ShowPrompt("✨ 👦 Con: 'Con lấy được Lăng Kính Kim Cương rồi! Đem xuống lắp vào khung trên bánh lái thôi ba ơi!'", Color.cyan, 4.5f);
 
             StartCoroutine(LowerDeckBridgeRoutine());
+        }
+
+        private void AttachHeldPrismToChild()
+        {
+            if (m_ChildHeldPrismGo != null) return;
+            var childCc = GetPlayerByRoleInRange(crowsNestInteractPos, 8f, wantDad: false)
+                          ?? GetPlayerByRoleInRange(ladderBottomPos, 40f, wantDad: false);
+            if (childCc == null) return;
+
+            Material matDiamond = CreateGlowMaterial("Mat_Ship_HeldDiamond", new Color(0.75f, 0.96f, 1f), 3.4f);
+            m_ChildHeldPrismGo = CreateDiamondCrystalObject("Child_Held_Prism", matDiamond, 0.34f);
+            m_ChildHeldPrismGo.transform.SetParent(childCc.transform, false);
+            m_ChildHeldPrismGo.transform.localPosition = new Vector3(0.32f, 0.96f, 0.42f);
         }
 
         private IEnumerator LowerDeckBridgeRoutine()
@@ -873,10 +1080,10 @@ namespace Blocks.Gameplay.Core
             if (deckBridge != null)
             {
                 Vector3 startPos = deckBridge.position;
-                Vector3 endPos = new Vector3(43.70f, 5.85f, -55.00f);
+                Vector3 endPos = new Vector3(42.85f, 5.68f, -52.79f);
                 Quaternion startRot = deckBridge.rotation;
-                Quaternion endRot = Quaternion.Euler(0f, 0f, 0f);
-                float dur = 2.0f;
+                Quaternion endRot = Quaternion.Euler(0f, 0f, 8f);
+                float dur = 1.6f;
                 float elapsed = 0f;
 
                 while (elapsed < dur)
@@ -910,26 +1117,27 @@ namespace Blocks.Gameplay.Core
             }
             UISoundManager.PlayConfirm();
 
-            // Hiển thị thấu kính trên bệ đài gương
+            if (m_ChildHeldPrismGo != null)
+            {
+                Destroy(m_ChildHeldPrismGo);
+                m_ChildHeldPrismGo = null;
+            }
+
+            // Hiển thị lăng kính kim cương ngay trên khung bánh lái
             if (m_SolarPedestalGo != null)
             {
                 var socket = m_SolarPedestalGo.transform.Find("Mounted_Lens");
-                if (socket == null)
-                {
-                    var dish = m_SolarPedestalGo.transform.Find("Reflector_Dish");
-                    if (dish != null) socket = dish.Find("Mounted_Lens");
-                }
                 if (socket != null) socket.gameObject.SetActive(true);
 
                 if (m_SolarBeamLine != null) m_SolarBeamLine.enabled = true;
                 if (m_SolarBeamLight != null)
                 {
                     m_SolarBeamLight.enabled = true;
-                    m_SolarBeamLight.intensity = 5.0f;
+                    m_SolarBeamLight.intensity = 5.5f;
                 }
             }
 
-            ShowPrompt("✨ 👦 Con: 'Thấu kính đã vào khớp rồi ba! Ba xoay bánh lái điều chỉnh tia sáng về phía viên ngọc vách núi!'", Color.green, 6.0f);
+            ShowPrompt("✨ 👦 Con: 'Đã lắp lăng kính vào khung trên bánh lái! Ba xoay bánh lái chiếu tia sáng tới bia đá đi ba!'", Color.green, 6.0f);
         }
 
         private void PerformWheelTurning()
@@ -999,14 +1207,26 @@ namespace Blocks.Gameplay.Core
         {
             if (!isLensInstalled || m_SolarBeamLine == null || m_SolarPedestalGo == null) return;
 
-            Vector3 origin = m_SolarPedestalGo.transform.position + Vector3.up * 0.25f;
+            // Tia sáng bắn thẳng từ tâm viên kim cương Mounted_Lens gắn giữa khung đồng bánh lái
+            var mounted = m_SolarPedestalGo.transform.Find("Mounted_Lens");
+            Vector3 origin = mounted != null ? mounted.position : m_SolarPedestalGo.transform.position;
 
-            // Góc quét theo tiến độ xoay bánh lái (từ quét lệch sang khóa mục tiêu vào cliffRunePos)
+            // Góc quét từ lăng kính trên bánh lái hướng về Watchtower_Cliff_Sun_Rune
             float t = isBeaconAligned ? 1.0f : wheelTurnProgress;
             Vector3 sweepTarget = Vector3.Lerp(cliffRunePos + new Vector3(15f, -4f, 10f), cliffRunePos, Mathf.SmoothStep(0f, 1f, t));
 
             m_SolarBeamLine.SetPosition(0, origin);
             m_SolarBeamLine.SetPosition(1, sweepTarget);
+
+            if (m_ReflectedBeamLine != null)
+            {
+                m_ReflectedBeamLine.enabled = isBeaconAligned;
+                if (isBeaconAligned)
+                {
+                    m_ReflectedBeamLine.SetPosition(0, cliffRunePos);
+                    m_ReflectedBeamLine.SetPosition(1, chestPos + Vector3.up * 0.45f);
+                }
+            }
 
             if (m_SolarBeamLight != null)
             {
@@ -1017,98 +1237,44 @@ namespace Blocks.Gameplay.Core
 
         private IEnumerator LowerExitGangplankRoutine()
         {
-            if (exitGangplank == null) yield break;
-
-            UISoundManager.PlayConfirm();
-            Quaternion startRot = exitGangplank.rotation;
-            Quaternion endRot = Quaternion.Euler(14f, 40f, 0f);
-            float dur = 2.4f;
-            float elapsed = 0f;
-
-            while (elapsed < dur)
-            {
-                elapsed += Time.deltaTime;
-                float t = Mathf.SmoothStep(0f, 1f, elapsed / dur);
-                exitGangplank.rotation = Quaternion.Slerp(startRot, endRot, t);
-                yield return null;
-            }
-            exitGangplank.rotation = endRot;
             isGangplankLowered = true;
             if (IsServer)
             {
                 netIsGangplankLowered.Value = true;
             }
-
-            // Thắp sáng dàn đuốc trên vách đá Tháp Canh
-            LightUpCliffTorches();
-
-            ShowPrompt("✨ CẦU VÁN ĐÃ HẠ! LỐI LÊN THÁP CANH ĐÃ RỰC SÁNG! Hai Cha Con hãy tiến lên Tháp Canh!", Color.green, 8.0f);
-        }
-
-        private void LightUpCliffTorches()
-        {
-            Vector3[] torchCoords = new Vector3[]
-            {
-                new Vector3(34.5f, 5.2f, -65.5f),
-                new Vector3(29.0f, 6.8f, -70.5f),
-                new Vector3(25.6f, 9.2f, -73.4f),
-                new Vector3(21.0f, 12.5f, -73.5f)
-            };
-
-            for (int i = 0; i < torchCoords.Length; i++)
-            {
-                var torch = new GameObject($"Ship_Cliff_Torch_{i}");
-                torch.transform.position = torchCoords[i];
-
-                var post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                post.name = "Torch_Post";
-                post.transform.SetParent(torch.transform, false);
-                post.transform.localScale = new Vector3(0.2f, 0.8f, 0.2f);
-                post.transform.localPosition = new Vector3(0f, 0.8f, 0f);
-                DestroyImmediate(post.GetComponent<Collider>());
-
-                var flame = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                flame.name = "Torch_Flame";
-                flame.transform.SetParent(torch.transform, false);
-                flame.transform.localPosition = new Vector3(0f, 1.7f, 0f);
-                flame.transform.localScale = new Vector3(0.35f, 0.45f, 0.35f);
-                flame.GetComponent<MeshRenderer>().sharedMaterial = CreateGlowMaterial("Mat_Torch_Flame", new Color(1f, 0.65f, 0.1f), 3.0f);
-                DestroyImmediate(flame.GetComponent<Collider>());
-
-                var l = torch.AddComponent<Light>();
-                l.type = LightType.Point;
-                l.color = new Color(1f, 0.7f, 0.2f);
-                l.range = 8.0f;
-                l.intensity = 2.8f;
-
-                m_AscentTorches.Add(torch);
-            }
+            yield break;
         }
 
         private IEnumerator OpenCaptainChestRoutine()
         {
             UISoundManager.PlayConfirm();
 
-            if (chestLid != null)
+            if (m_ReflectedBeamLine != null)
             {
-                Quaternion startRot = chestLid.localRotation;
-                Quaternion endRot = startRot * Quaternion.Euler(75f, 0f, 0f);
-                float dur = 1.2f;
-                float elapsed = 0f;
+                m_ReflectedBeamLine.enabled = true;
+                m_ReflectedBeamLine.SetPosition(0, cliffRunePos);
+                m_ReflectedBeamLine.SetPosition(1, chestPos + Vector3.up * 0.45f);
+            }
 
+            // Mở sáng Treasure_Chest_Cove + nhấc nhẹ tạo hiệu ứng bật mở kho báu
+            if (m_TreasureChestCoverGo != null)
+            {
+                m_TreasureChestCoverGo.SetActive(true);
+            }
+            if (treasureChest != null)
+            {
+                SpawnGoldSparkles(treasureChest);
+                Vector3 basePos = treasureChest.position;
+                float dur = 0.9f;
+                float elapsed = 0f;
                 while (elapsed < dur)
                 {
                     elapsed += Time.deltaTime;
-                    float t = Mathf.SmoothStep(0f, 1f, elapsed / dur);
-                    chestLid.localRotation = Quaternion.Slerp(startRot, endRot, t);
+                    float pulse = Mathf.Sin((elapsed / dur) * Mathf.PI) * 0.14f;
+                    treasureChest.position = basePos + Vector3.up * pulse;
                     yield return null;
                 }
-            }
-
-            if (chestGold != null)
-            {
-                chestGold.gameObject.SetActive(true);
-                SpawnGoldSparkles(chestGold);
+                treasureChest.position = basePos;
             }
 
             isChestOpened = true;
@@ -1118,7 +1284,8 @@ namespace Blocks.Gameplay.Core
             }
             ActivateCaptainGoldKey();
             UISoundManager.PlaySuccess();
-            Debug.Log("[ShipwreckCoop] Rương thuyền trưởng đã mở, kho báu phát sáng!");
+            ShowPrompt("✨ TIA SÁNG ĐÃ PHẢN XẠ VÀO TREASURE_CHEST_COVE! Rương kho báu đã mở!", Color.green, 6.0f);
+            Debug.Log("[ShipwreckCoop] Tia sáng phản xạ từ Watchtower_Cliff_Sun_Rune vào Treasure_Chest_Cove đã mở rương!");
         }
 
         private IEnumerator ClimbLadderRoutine(CharacterController player, bool climbUp)
@@ -1163,6 +1330,7 @@ namespace Blocks.Gameplay.Core
                 {
                     if (child.name != "Castle_Sun_Key") continue;
                     child.gameObject.SetActive(true);
+                    child.position = chestPos + new Vector3(0f, 0.95f, 0f);
                     return;
                 }
             }
@@ -1237,6 +1405,34 @@ namespace Blocks.Gameplay.Core
             return nearest;
         }
 
+        private CharacterController GetPlayerByRoleInRange(Vector3 targetPos, float maxDist, bool wantDad)
+        {
+            if (cachedControllers == null) return null;
+
+            CharacterController best = null;
+            float minDistSq = maxDist * maxDist;
+
+            for (int i = 0; i < cachedControllers.Length; i++)
+            {
+                var cc = cachedControllers[i];
+                if (cc == null || !cc.gameObject.activeInHierarchy) continue;
+
+                var v = cc.GetComponentInParent<PlayerRoleVisuals>();
+                bool isDad = v != null ? v.IsDad : cc.name.ToLower().Contains("dad");
+                if (isDad != wantDad) continue;
+
+                // Ưu tiên bỏ qua Dummy khi chọn người chơi đang điều khiển cục bộ để bấm tương tác
+                float distSq = (cc.transform.position - targetPos).sqrMagnitude;
+                if (distSq < minDistSq)
+                {
+                    minDistSq = distSq;
+                    best = cc;
+                }
+            }
+
+            return best;
+        }
+
         private bool IsDadNear(Vector3 targetPos, float maxDist)
         {
             if (cachedControllers == null) return false;
@@ -1273,6 +1469,12 @@ namespace Blocks.Gameplay.Core
         private void TickAmbientLife()
         {
             m_AmbientT += Time.deltaTime;
+            if (m_SolarLensPickupGo != null)
+            {
+                m_SolarLensPickupGo.transform.Rotate(Vector3.up, 75f * Time.deltaTime, Space.World);
+                Vector3 p = mastPrismPedestalPos + new Vector3(0f, 1.32f + Mathf.Sin(m_AmbientT * 2.6f) * 0.14f, 0f);
+                m_SolarLensPickupGo.transform.position = p;
+            }
         }
 
         private bool IsInteractPressed()

@@ -190,6 +190,8 @@ namespace Blocks.Gameplay.Core
                 if (lp != null) UnlockLocalPlayerForSolo(lp.gameObject);
             }
 
+            if (PlayScene3IntroCutscene.IsPlaying) return;
+
             if (WasSwitchRolePressed())
             {
                 StartCoroutine(SwitchRoleKeepPositionsRoutine());
@@ -486,7 +488,7 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
-            if (!IsSoloPracticeActive) return;
+            if (!IsSoloPracticeActive || PlayScene3IntroCutscene.IsPlaying) return;
 
             if (m_BoxStyle == null)
             {

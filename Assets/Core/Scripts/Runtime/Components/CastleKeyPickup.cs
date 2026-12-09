@@ -40,6 +40,11 @@ namespace Blocks.Gameplay.Core
             s_OfflineHasKey = false;
         }
 
+        private void OnEnable()
+        {
+            startPos = transform.position;
+        }
+
         private void Start()
         {
             startPos = transform.position;
@@ -139,7 +144,17 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        [Rpc(SendTo.Server)]
+        public static void MarkKeyCollected()
+        {
+            s_OfflineHasKey = true;
+            if (Instance != null)
+            {
+                Instance.CollectKey();
+                Instance.ApplyPickedUpVisuals();
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void CollectKeyServerRpc()
         {
             if (netIsPickedUp.Value) return;
@@ -180,24 +195,36 @@ namespace Blocks.Gameplay.Core
         {
             isLocalPickedUp = true;
             s_OfflineHasKey = true;
-            var r = GetComponent<Renderer>() ?? GetComponentInChildren<Renderer>();
-            if (r != null) r.enabled = false;
+            foreach (var rend in GetComponentsInChildren<Renderer>(true))
+            {
+                if (rend != null) rend.enabled = false;
+            }
+            foreach (var col in GetComponentsInChildren<Collider>(true))
+            {
+                if (col != null) col.enabled = false;
+            }
+            foreach (var l in GetComponentsInChildren<Light>(true))
+            {
+                if (l != null) l.enabled = false;
+            }
             if (keyLight != null) keyLight.enabled = false;
         }
 
         private System.Collections.IEnumerator LiftCollector()
         {
-            var visual = GetComponent<Renderer>() ?? GetComponentInChildren<Renderer>();
             Vector3 start = transform.position;
-            if (visual != null) visual.enabled = true;
             float elapsed = 0f;
-            while (elapsed < 0.5f)
+            while (elapsed < 0.35f)
             {
                 elapsed += Time.deltaTime;
-                transform.position = start + Vector3.up * (0.5f * Mathf.Clamp01(elapsed / 0.5f));
+                transform.position = start + Vector3.up * (0.45f * Mathf.Clamp01(elapsed / 0.35f));
                 yield return null;
             }
-            if (visual != null) visual.enabled = false;
+            ApplyPickedUpVisuals();
+            if (!IsSpawned)
+            {
+                gameObject.SetActive(false);
+            }
         }
 
         private void OnGUI()
