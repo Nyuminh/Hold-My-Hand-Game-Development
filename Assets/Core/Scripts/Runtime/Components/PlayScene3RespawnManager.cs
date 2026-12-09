@@ -6,26 +6,34 @@ using Unity.Netcode;
 namespace Blocks.Gameplay.Core
 {
     /// <summary>
-    /// Quản lý Điểm Kiểm Tra (Checkpoints), Khu Vực Rơi Chết (Damage / Kill Zone)
-    /// và Cơ Chế Hồi Sinh (Respawn) chuẩn cho PlayScene3.
-    /// Hoạt động 100% trơn tru cả khi Test 1 mình (Solo Offline) lẫn Chơi mạng 2 người (Netcode Co-op).
+    /// Hệ thống Chết Khi Rơi Vực & Hồi Sinh An Toàn (Fall-Death & Checkpoint Respawn) cho PlayScene3.
+    /// Thiết kế chống chết oan tuyệt đối ("đang đi không bao giờ chết"):
+    /// 1. Ghi nhận liên tục vị trí mặt đất an toàn gần nhất (lastSafePos) của từng nhân vật khi đứng vững trên sàn cố định.
+    /// 2. Chỉ kích hoạt chết khi rơi THẬT SỰ:
+    ///    - Chạm mặt biển / vực sâu toàn cục (Y <= oceanKillY = 0.6m, thấp hơn hẳn bãi biển Cove Y ≈ 3.2m), HOẶC
+    ///    - Rơi tự do liên tục trên không >= 1.15s, vận tốc rơi < -5.5 m/s và tụt sâu >= 13.5m so với vị trí an toàn gần nhất.
+    /// 3. Tự động miễn nhiễm khi đang đi cáp treo Zipline, leo thang dây, bay bập bênh, Cutscene mở màn/kết thúc hoặc trong 2.0s sau khi hồi sinh.
+    /// 4. Đồng bộ chuẩn cho cả Solo Mode và Co-op 2 người (chỉ chủ sở hữu nhân vật bị rơi mới hiện hiệu ứng tối màn hình & dịch chuyển mượt).
     /// </summary>
     [DefaultExecutionOrder(-10)]
     public class PlayScene3RespawnManager : NetworkBehaviour
     {
         public static PlayScene3RespawnManager Instance { get; private set; }
 
-        [Header("Fall & Death Settings")]
-        [Tooltip("Cao độ sàn rơi xuống vực kích hoạt chết và hồi sinh toàn cục (mét)")]
-        [SerializeField] private float killPlaneY = -3.5f;
+        [Header("Fall & Death Settings (Anti False-Death)")]
+        [Tooltip("Cao độ mặt nước biển / vực sâu toàn cục (mọi mặt đất đi được đều > 2.8m)")]
+        [SerializeField] private float oceanKillY = 0.6f;
 
-        [Tooltip("Thời gian chờ hồi sinh giữa các lần (giây) để tránh trigger liên tục")]
-#pragma warning disable CS0414
-        [SerializeField] private float respawnCooldown = 0.5f;
-#pragma warning restore CS0414
+        [Tooltip("Độ sâu rơi tự do so với điểm đứng an toàn gần nhất để kích hoạt chết khi rơi từ đảo bay/cầu cao")]
+        [SerializeField] private float freefallDropThreshold = 13.5f;
+
+        [Tooltip("Thời gian rơi liên tục trên không tối thiểu (giây) mới tính là rơi vực")]
+        [SerializeField] private float minAirborneSeconds = 1.15f;
+
+        [Tooltip("Thời gian miễn nhiễm sau khi hồi sinh để tránh chết lặp (giây)")]
+        [SerializeField] private float respawnGraceSeconds = 2.0f;
 
         [Header("Checkpoints Configuration")]
-        [Tooltip("Danh sách các điểm kiểm tra cố định trong PlayScene3")]
         [SerializeField] private List<CheckpointData> checkpoints = new List<CheckpointData>();
 
         [System.Serializable]
@@ -36,7 +44,7 @@ namespace Blocks.Gameplay.Core
             public float triggerRadius;
             public bool isReached;
 
-            public CheckpointData(string n, Vector3 pos, float r = 5.0f)
+            public CheckpointData(string n, Vector3 pos, float r = 6.0f)
             {
                 name = n;
                 position = pos;
@@ -45,7 +53,17 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        // NetworkVariable đồng bộ checkpoint index cao nhất đạt được giữa Host và Client
+        private class PlayerFallState
+        {
+            public Vector3 lastSafePos;
+            public bool hasSafePos;
+            public Vector3 prevPos;
+            public float airborneTimer;
+            public float safeRecordTimer;
+            public float graceUntil;
+            public bool isRespawning;
+        }
+
         private readonly NetworkVariable<int> currentCheckpointIndex = new NetworkVariable<int>(
             0,
             NetworkVariableReadPermission.Everyone,
@@ -53,14 +71,23 @@ namespace Blocks.Gameplay.Core
         );
 
         private int localSoloCheckpoint = 0;
-        private readonly Dictionary<Transform, float> lastRespawnTime = new Dictionary<Transform, float>();
-        private string activeDeathPrompt = "";
-        private float promptDismissTime = 0f;
-        private float flashUntil;
-        private Color flashColor = new Color(0.7f, 0.05f, 0.05f, 0.4f);
-        private string reviveCenterText;
-        private float reviveCenterUntil;
-        private Color reviveCenterColor = Color.white;
+        private readonly Dictionary<Transform, PlayerFallState> playerStates = new Dictionary<Transform, PlayerFallState>();
+        private readonly List<CharacterController> cachedPlayers = new List<CharacterController>();
+        private float nextCacheTime;
+        private Transform windmillJumpPadRef;
+        private Vector3 windmillJumpPadSpawnPos = new Vector3(-0.11f, 38.85f, -173.09f);
+
+        // UI Feedback (chỉ hiển thị cho người chơi cục bộ bị rơi hoặc khi lưu checkpoint)
+        private float fadeAlpha = 0f;
+        private Color fadeColor = new Color(0.06f, 0.01f, 0.02f, 1f);
+        private string centerTitle = "";
+        private string centerSub = "";
+        private Color centerTitleColor = new Color(1f, 0.35f, 0.32f);
+        private float centerUntil = 0f;
+
+        private string toastText = "";
+        private Color toastColor = new Color(0.55f, 1f, 0.68f);
+        private float toastUntil = 0f;
 
         public int CurrentCheckpoint => IsNetworkActive ? currentCheckpointIndex.Value : localSoloCheckpoint;
         public bool IsNetworkActive => NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsSpawned;
@@ -73,7 +100,6 @@ namespace Blocks.Gameplay.Core
                 return;
             }
             Instance = this;
-
             InitializeDefaultCheckpoints();
         }
 
@@ -81,171 +107,367 @@ namespace Blocks.Gameplay.Core
         {
             if (checkpoints.Count > 0) return;
 
-            // 0: Khởi đầu Zone 1 (Lều trại lối vào)
-            checkpoints.Add(new CheckpointData("0. Bãi Khởi Đầu (Zone 1 Entrance)", new Vector3(-1.0f, 1.25f, 5.0f), 5.5f));
+            // Tọa độ an toàn đã xác thực 100% trên mặt đất vững chắc của từng Zone trong PlayScene3
+            checkpoints.Add(new CheckpointData("Zone 1: Điểm Xuất Phát & Cầu Rút",     new Vector3(-20.20f, 6.55f, 2.80f),    7.0f));
+            checkpoints.Add(new CheckpointData("Zone 2: Bục Cần Cẩu & Thang Máy",      new Vector3(-10.20f, 9.13f, -14.00f),  6.5f));
+            checkpoints.Add(new CheckpointData("Zone 3: Cao Nguyên & Cầu Vịnh Cove",   new Vector3(-2.00f, 14.31f, -52.00f),  7.5f));
+            checkpoints.Add(new CheckpointData("Zone 4: Tàu Đắm Sao Bắc Đẩu",          new Vector3(40.00f, 6.10f, -54.00f),   7.0f));
+            checkpoints.Add(new CheckpointData("Zone 5: Đỉnh Tháp Canh & Zipline",     new Vector3(11.20f, 31.95f, -87.00f),  6.5f));
+            checkpoints.Add(new CheckpointData("Zone 6: Sân Trước Cổng Lâu Đài",       new Vector3(5.00f, 24.60f, -101.00f),  7.0f));
+            checkpoints.Add(new CheckpointData("Zone 7: Sân Trong Lâu Đài Hoàng Gia",  new Vector3(0.00f, 24.64f, -118.50f),  8.0f));
+            checkpoints.Add(new CheckpointData("Zone 8: Thềm Đá Cối Xay Gió",          new Vector3(-0.11f, 38.85f, -173.09f), 5.5f));
+            checkpoints.Add(new CheckpointData("Zone 8: Bến Đá Khinh Khí Cầu Zephyr",  new Vector3(0.00f, 44.60f, -183.00f),  8.0f));
+        }
 
-            // 1: Sau khi qua cầu rút Zone 1 (Trụ đá Islet)
-            checkpoints.Add(new CheckpointData("1. Trụ Đá Sau Cầu Rút (Zone 1 Islet)", new Vector3(-1.0f, 1.25f, -15.0f), 5.5f));
+        private void EnsureWindmillPadRef()
+        {
+            if (windmillJumpPadRef != null) return;
+            var go = GameObject.Find("Zone5_Windmill_JumpPad");
+            if (go != null)
+            {
+                windmillJumpPadRef = go.transform;
+                var col = go.GetComponentInChildren<Collider>();
+                if (col != null)
+                    windmillJumpPadSpawnPos = new Vector3(col.bounds.center.x, col.bounds.max.y + 0.25f, col.bounds.center.z);
+                else
+                    windmillJumpPadSpawnPos = go.transform.position + Vector3.up * 0.8f;
+            }
+        }
 
-            // 2: Bến Cáp Treo Islet Zone 2
-            checkpoints.Add(new CheckpointData("2. Bến Cáp Treo Islet (Zone 2)", new Vector3(-1.0f, 10.85f, -23.0f), 5.5f));
-
-            // 3: Bờ Cao Nguyên Zone 3 (Bàn Xoay Bánh Răng)
-            checkpoints.Add(new CheckpointData("3. Cao Nguyên Bàn Xoay (Zone 3)", new Vector3(-1.0f, 14.50f, -48.0f), 6.5f));
-
-            // 4: Bến Cầu Vịnh Hẹp Cove Zone 4
-            checkpoints.Add(new CheckpointData("4. Bến Cầu Vịnh Hẹp (Zone 4 Cove)", new Vector3(26.0f, 3.80f, -75.0f), 6.5f));
-
-            // 5: Sàn Tàu Đắm Lấy Chìa Khóa Zone 4
-            checkpoints.Add(new CheckpointData("5. Sàn Tàu Đắm Lấy Chìa Khóa (Zone 4 Boat)", new Vector3(44.5f, 4.50f, -54.0f), 5.5f));
-
-            // 6: Chân Cầu Thang Vách Đá Zone 5
-            checkpoints.Add(new CheckpointData("6. Chân Cầu Thang Vách Đá (Zone 5 Cliff)", new Vector3(-11.5f, 14.0f, -73.5f), 6.0f));
-
-            // 7: Đỉnh Tháp Canh Skybridge Zone 6
-            checkpoints.Add(new CheckpointData("7. Đỉnh Tháp Canh Skybridge (Zone 6)", new Vector3(-10.5f, 31.8f, -87.0f), 6.0f));
-
-            // 8: Sân Trước Cổng Lâu Đài Zone 7 (Sau khi đu dây)
-            checkpoints.Add(new CheckpointData("8. Sân Trước Cổng Lâu Đài (Zone 7)", new Vector3(6.0f, 24.5f, -101.0f), 6.5f));
-
-            // 9: Sân Trong Lâu Đài Hoàng Gia Zone 7
-            checkpoints.Add(new CheckpointData("9. Sân Lâu Đài Hoàng Gia (Zone 7 Courtyard)", new Vector3(0.0f, 24.5f, -118.5f), 7.0f));
-
-            // 10: Bệ Bay Khinh Khí Cầu Zephyr Zone 8
-            checkpoints.Add(new CheckpointData("10. Bệ Bay Khinh Khí Cầu Zephyr (Zone 8)", new Vector3(0.0f, 25.0f, -135.0f), 8.0f));
+        private bool IsInWindmillRotorZone(Vector3 pos)
+        {
+            // Khu vực cánh quạt cối xay gió Zone5_Windmill_Rotor (Z ≈ -178) và xung quanh thềm đá Zone5_Windmill_JumpPad (Z ≈ -173)
+            return pos.z <= -169f && pos.z >= -186f && Mathf.Abs(pos.x) <= 16f;
         }
 
         private void Update()
         {
-            // Cơ chế rơi vực / chết đã được loại bỏ theo yêu cầu của người chơi
+            // Miễn nhiễm hoàn toàn trong Cutscene mở màn
+            if (PlayScene3IntroCutscene.IsPlaying) return;
+
+            if (Time.time >= nextCacheTime)
+            {
+                nextCacheTime = Time.time + 0.75f;
+                RefreshPlayerCache();
+            }
+
+            if (cachedPlayers.Count == 0) return;
+
+            TrackPlayerProgress();
+            MonitorPlayerSafetyAndFalls();
         }
 
-        /// <summary>
-        /// Thu thập toàn bộ transform nhân vật người chơi đang hoạt động (cả Ba lẫn Con).
-        /// </summary>
+        private void RefreshPlayerCache()
+        {
+            cachedPlayers.Clear();
+            foreach (var cc in FindObjectsByType<CharacterController>())
+            {
+                if (cc == null || !cc.gameObject.activeInHierarchy) continue;
+                cachedPlayers.Add(cc);
+                if (!playerStates.ContainsKey(cc.transform))
+                {
+                    playerStates[cc.transform] = new PlayerFallState
+                    {
+                        lastSafePos = cc.transform.position,
+                        hasSafePos = cc.transform.position.y > oceanKillY + 1.5f,
+                        prevPos = cc.transform.position,
+                        graceUntil = Time.time + 2.5f
+                    };
+                }
+            }
+        }
+
         public List<Transform> GetAllPlayerTransforms()
         {
             var list = new List<Transform>();
-
-            // 1. Dùng PlayerRoleVisuals nếu có
-            if (PlayerRoleVisuals.AllPlayers != null && PlayerRoleVisuals.AllPlayers.Count > 0)
+            for (int i = 0; i < cachedPlayers.Count; i++)
             {
-                foreach (var p in PlayerRoleVisuals.AllPlayers)
-                {
-                    if (p != null && !list.Contains(p.transform)) list.Add(p.transform);
-                }
+                if (cachedPlayers[i] != null) list.Add(cachedPlayers[i].transform);
             }
-
-            // 2. Tìm tất cả CharacterController trong màn
-            var ccs = FindObjectsByType<CharacterController>();
-            foreach (var cc in ccs)
-            {
-                if (cc != null && !list.Contains(cc.transform)) list.Add(cc.transform);
-            }
-
-            // 3. Tìm theo Tag Player
-            var tagged = GameObject.FindGameObjectsWithTag("Player");
-            foreach (var t in tagged)
-            {
-                if (t != null && !list.Contains(t.transform)) list.Add(t.transform);
-            }
-
             return list;
         }
 
         /// <summary>
-        /// Theo dõi vị trí người chơi để tự động kích hoạt Checkpoint mới nhất khi bước vào phạm vi.
+        /// Gọi từ Cheat Console hoặc dịch chuyển kịch bản để cấp thời gian miễn nhiễm & cập nhật điểm an toàn.
         /// </summary>
+        public void NotifyTeleported(Transform player, Vector3 newPos)
+        {
+            if (player == null) return;
+            if (!playerStates.TryGetValue(player, out var st))
+            {
+                st = new PlayerFallState();
+                playerStates[player] = st;
+            }
+            st.lastSafePos = newPos + Vector3.up * 0.15f;
+            st.hasSafePos = newPos.y > oceanKillY + 1.5f;
+            st.prevPos = newPos;
+            st.airborneTimer = 0f;
+            st.graceUntil = Time.time + respawnGraceSeconds;
+        }
+
         private void TrackPlayerProgress()
         {
-            var players = GetAllPlayerTransforms();
-            if (players == null || players.Count == 0) return;
-
-            for (int i = 0; i < checkpoints.Count; i++)
+            for (int i = CurrentCheckpoint + 1; i < checkpoints.Count; i++)
             {
                 var cp = checkpoints[i];
-                foreach (var p in players)
+                for (int p = 0; p < cachedPlayers.Count; p++)
                 {
-                    if (p == null) continue;
-                    float dist = Vector3.Distance(p.position, cp.position);
-                    if (dist <= cp.triggerRadius)
+                    var cc = cachedPlayers[p];
+                    if (cc == null || !cc.enabled) continue;
+                    Vector3 d = cc.transform.position - cp.position;
+                    float horizSq = d.x * d.x + d.z * d.z;
+                    if (horizSq <= cp.triggerRadius * cp.triggerRadius && Mathf.Abs(d.y) <= 4.5f)
                     {
-                        if (i > CurrentCheckpoint)
-                        {
-                            SetCheckpoint(i);
-                        }
-                        break;
+                        SetCheckpoint(i);
+                        return;
                     }
                 }
             }
         }
 
-        /// <summary>
-        /// Quét kiểm tra nhân vật có bị rơi xuống vực/biển ở từng khu vực địa hình không.
-        /// </summary>
-        private void CheckFallHazardZones()
+        private bool CanControlLocally(Transform playerTf)
         {
-            var players = GetAllPlayerTransforms();
-            if (players == null || players.Count == 0) return;
+            var netObj = playerTf.GetComponentInParent<NetworkObject>();
+            if (netObj == null || !netObj.IsSpawned) return true; // Solo Dummy hoặc Offline
+            return netObj.IsOwner;
+        }
 
-            foreach (var p in players)
+        private bool IsStandingOnStableGround(CharacterController cc, out Vector3 safeGroundPos)
+        {
+            safeGroundPos = cc.transform.position;
+            if (!cc.isGrounded) return false;
+
+            Vector3 origin = cc.transform.position + Vector3.up * 0.6f;
+            if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 1.5f, ~0, QueryTriggerInteraction.Ignore))
+                return false;
+
+            if (hit.collider == null) return false;
+            string hitName = hit.collider.gameObject.name.ToLower();
+            // Không lưu điểm đứng trên các vật thể đang di chuyển/nguy hiểm (bập bênh, thang máy, cánh quạt cối xay, mặt nước)
+            if (hitName.Contains("seesaw") || hitName.Contains("oak_main_plank") ||
+                hitName.Contains("crane_lift") || hitName.Contains("windmill_rotor") ||
+                hitName.Contains("rotor") || hitName.Contains("blade") ||
+                hitName.Contains("water") || hitName.Contains("abyss") || hitName.Contains("kill"))
             {
-                if (p == null) continue;
-                Vector3 pos = p.position;
+                return false;
+            }
 
-                // 1. Rơi xuống dưới sàn tử thần toàn cục (Y < killPlaneY)
-                if (pos.y < killPlaneY)
+            if (hit.point.y <= oceanKillY + 1.2f) return false;
+
+            safeGroundPos = hit.point + Vector3.up * 0.15f;
+            return true;
+        }
+
+        private void MonitorPlayerSafetyAndFalls()
+        {
+            float dt = Mathf.Max(0.0001f, Time.deltaTime);
+
+            for (int i = 0; i < cachedPlayers.Count; i++)
+            {
+                var cc = cachedPlayers[i];
+                if (cc == null || !cc.gameObject.activeInHierarchy) continue;
+                Transform tf = cc.transform;
+
+                if (!playerStates.TryGetValue(tf, out var st)) continue;
+
+                // Nếu CharacterController đang bị tắt (đang trượt Zipline, leo thang, bay bập bênh, Cutscene Khinh khí cầu)
+                // -> Miễn nhiễm tuyệt đối và reset bộ đếm rơi!
+                if (!cc.enabled || st.isRespawning)
                 {
-                    HandlePlayerFall(p);
+                    st.airborneTimer = 0f;
+                    st.prevPos = tf.position;
                     continue;
                 }
 
-                // 2. Khu Vực Zone 2 & 3: Sàn hố khai thác đá (Quarry Abyss Floor) nằm ở Y ≈ 7.96m.
-                // Nếu người chơi ngã khỏi cầu bập bênh, cáp treo hoặc cao nguyên (Y = 10m - 14m)
-                // và rớt xuống Y < 9.5m trong khu vực Z từ -18 đến -65 -> Xem như rơi vực!
-                if (pos.z <= -18f && pos.z >= -65f && pos.x >= -35f && pos.x <= 25f)
+                // Chỉ kiểm tra cho nhân vật thuộc quyền điều khiển máy này (hoặc Solo Dummy)
+                if (!CanControlLocally(tf))
                 {
-                    if (pos.y < 9.5f)
-                    {
-                        HandlePlayerFall(p);
-                        continue;
-                    }
+                    st.prevPos = tf.position;
+                    continue;
                 }
 
-                // 3. Khu Vực Zone 5, 6 & Vách Đá Lâu Đài:
-                // Nếu rớt khỏi cầu thang vách đá hoặc cầu treo Skybridge xuống dưới Y < 12.0m
-                if (pos.z < -65f && pos.z >= -105f && pos.x >= -35f && pos.x <= 20f)
+                Vector3 pos = tf.position;
+                float approxVy = (pos.y - st.prevPos.y) / dt;
+                st.prevPos = pos;
+
+                // Nếu vừa teleport xa đột ngột (> 12m trong 1 frame, ví dụ dùng Cheat [TAB]) -> tự cấp miễn nhiễm!
+                if (Mathf.Abs(approxVy) > 80f)
                 {
-                    // Ngoại trừ khu vực bãi biển Cove thấp (X > 20, Y ~ 3.5m)
-                    if (pos.x < 18f && pos.y < 12.0f)
-                    {
-                        HandlePlayerFall(p);
-                        continue;
-                    }
+                    st.airborneTimer = 0f;
+                    st.graceUntil = Time.time + respawnGraceSeconds;
+                    if (pos.y > oceanKillY + 1.5f) { st.lastSafePos = pos + Vector3.up * 0.15f; st.hasSafePos = true; }
+                    continue;
                 }
 
-                // 4. Khu Vực Biển Vịnh Cove (Zone 4): nếu rớt xuống biển sâu Y < 1.0m
-                if (pos.x >= 15f && pos.z <= -45f && pos.z >= -85f)
+                // 1. Ghi nhận vị trí an toàn định kỳ khi đang đứng vững trên mặt đất ổn định
+                if (cc.isGrounded && Mathf.Abs(approxVy) < 1.5f)
                 {
-                    if (pos.y < 1.5f)
+                    st.airborneTimer = 0f;
+                    st.safeRecordTimer += dt;
+                    if (st.safeRecordTimer >= 0.25f)
                     {
-                        HandlePlayerFall(p);
-                        continue;
+                        st.safeRecordTimer = 0f;
+                        if (IsStandingOnStableGround(cc, out Vector3 safePos))
+                        {
+                            st.lastSafePos = safePos;
+                            st.hasSafePos = true;
+                        }
                     }
+                    continue;
                 }
 
-                // 5. Khu Vực Zone 7 & 8 (Lâu Đài Hoàng Gia, Vực Cột Đá & Bệ Bay Khinh Khí Cầu Zephyr):
-                // Sân lâu đài ở Y=24.3m, cột đá Y=28-38m, cối xay Y=38-48m, bệ bay Zephyr Y=48-63m.
-                // Nếu người chơi trượt chân rơi khỏi ban công hoặc bệ bay xuống dưới Y < 18.0m -> Lập tức kích hoạt respawn!
-                if (pos.z < -105f && pos.z >= -235f)
+                // 2. Đang trong thời gian miễn nhiễm sau khi hồi sinh -> không kiểm tra rơi chết
+                if (Time.time < st.graceUntil)
                 {
-                    if (pos.y < 18.0f)
-                    {
-                        HandlePlayerFall(p);
-                        continue;
-                    }
+                    st.airborneTimer = 0f;
+                    continue;
+                }
+
+                // 3. Kiểm tra rơi khỏi khu vực cánh quạt Zone5_Windmill_Rotor (rơi tụt xuống dưới Y < 32.5m khi đang trên không)
+                if (IsInWindmillRotorZone(pos) && pos.y < 32.5f && approxVy < -1.0f)
+                {
+                    TriggerFallRespawn(cc, st, "Bạn đã rơi khỏi cối xay gió!");
+                    continue;
+                }
+
+                // 4. Kiểm tra rơi xuống biển / vực sâu toàn cục (Y <= 0.6m — mọi mặt đất đi được đều > 2.8m)
+                if (pos.y <= oceanKillY)
+                {
+                    TriggerFallRespawn(cc, st, "Bạn đã rơi xuống biển sâu!");
+                    continue;
+                }
+
+                // 4. Kiểm tra rơi tự do thật sự từ trên cao (cầu treo, lâu đài, đảo bay, khinh khí cầu)
+                bool hasGroundBelow = Physics.Raycast(pos + Vector3.up * 0.4f, Vector3.down, 1.4f, ~0, QueryTriggerInteraction.Ignore);
+                if (!hasGroundBelow && approxVy < -1.5f)
+                {
+                    st.airborneTimer += dt;
+                }
+                else if (hasGroundBelow)
+                {
+                    st.airborneTimer = 0f;
+                }
+
+                float dropFromSafe = st.hasSafePos ? (st.lastSafePos.y - pos.y) : 0f;
+                if (st.airborneTimer >= minAirborneSeconds && approxVy < -5.5f && dropFromSafe >= freefallDropThreshold)
+                {
+                    TriggerFallRespawn(cc, st, "Bạn đã rơi xuống vực thẳm!");
                 }
             }
+        }
+
+        private void TriggerFallRespawn(CharacterController cc, PlayerFallState st, string reason)
+        {
+            if (st.isRespawning) return;
+            st.isRespawning = true;
+            st.airborneTimer = 0f;
+            StartCoroutine(RespawnPlayerRoutine(cc, st, reason));
+        }
+
+        private Vector3 ResolveSafeRespawnPosition(Transform fallingPlayer, PlayerFallState st)
+        {
+            EnsureWindmillPadRef();
+
+            // Nếu rơi ở khu vực cánh quạt Zone5_Windmill_Rotor -> luôn hồi sinh thẳng về mặt trên thềm đá Zone5_Windmill_JumpPad!
+            bool fellAtWindmill = (fallingPlayer != null && IsInWindmillRotorZone(fallingPlayer.position)) ||
+                                  (st != null && st.hasSafePos && IsInWindmillRotorZone(st.lastSafePos));
+            Vector3 candidate = fellAtWindmill
+                ? windmillJumpPadSpawnPos
+                : ((st != null && st.hasSafePos && st.lastSafePos.y > oceanKillY + 1.5f)
+                    ? st.lastSafePos
+                    : GetCheckpointPosition(CurrentCheckpoint));
+
+            // Nếu đồng đội đang đứng ngay đúng vị trí hồi sinh, dịch nhẹ sang bên 0.9m cho thoáng
+            for (int i = 0; i < cachedPlayers.Count; i++)
+            {
+                var other = cachedPlayers[i];
+                if (other == null || other.transform == fallingPlayer) continue;
+                if (Vector3.Distance(other.transform.position, candidate) < 0.85f)
+                {
+                    candidate += new Vector3(0.95f, 0f, 0f);
+                    break;
+                }
+            }
+
+            // Raycast xuống mặt đất để bảo đảm chân nhân vật đặt chuẩn trên sàn (không bao giờ kẹt lòng đất)
+            if (Physics.Raycast(candidate + Vector3.up * 2.2f, Vector3.down, out RaycastHit hit, 6.0f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.point.y > oceanKillY + 1.0f)
+                {
+                    return hit.point + Vector3.up * 0.2f;
+                }
+            }
+
+            return candidate + Vector3.up * 0.25f;
+        }
+
+        private IEnumerator RespawnPlayerRoutine(CharacterController cc, PlayerFallState st, string reason)
+        {
+            bool isDummy = cc.GetComponent<SoloCompanionDummy>() != null;
+            bool showLocalOverlay = !isDummy;
+
+            if (showLocalOverlay)
+            {
+                centerTitle = $"💀 {reason.ToUpper()}";
+                centerSub = "Đang đưa bạn trở lại vị trí an toàn...";
+                centerTitleColor = new Color(1f, 0.35f, 0.30f);
+                centerUntil = Time.unscaledTime + 1.25f;
+            }
+
+            // Khóa điều khiển trong lúc mờ màn hình
+            var movement = cc.GetComponent<CoreMovement>();
+            bool mvWas = movement != null && movement.enabled;
+            if (movement != null)
+            {
+                movement.ResetMovementForces();
+                movement.enabled = false;
+            }
+            cc.enabled = false;
+
+            // Fade tối mượt mà (0.35s)
+            float t = 0f;
+            while (t < 0.35f)
+            {
+                t += Time.unscaledDeltaTime;
+                if (showLocalOverlay) fadeAlpha = Mathf.SmoothStep(0f, 0.86f, t / 0.35f);
+                yield return null;
+            }
+
+            // Dịch chuyển về vị trí an toàn
+            if (cc != null)
+            {
+                Vector3 safePos = ResolveSafeRespawnPosition(cc.transform, st);
+                cc.transform.position = safePos;
+                if (movement != null)
+                {
+                    movement.enabled = mvWas;
+                    movement.SetPosition(safePos);
+                    movement.ResetMovementForces();
+                }
+                cc.enabled = true;
+
+                st.prevPos = safePos;
+                st.airborneTimer = 0f;
+                st.graceUntil = Time.time + respawnGraceSeconds;
+            }
+
+            if (showLocalOverlay)
+            {
+                UISoundManager.PlayConfirm();
+                ShowToast("✨ Đã hồi sinh an toàn!", new Color(0.45f, 1f, 0.65f), 2.2f);
+            }
+
+            // Fade sáng trở lại (0.38s)
+            t = 0f;
+            while (t < 0.38f)
+            {
+                t += Time.unscaledDeltaTime;
+                if (showLocalOverlay) fadeAlpha = Mathf.SmoothStep(0.86f, 0f, t / 0.38f);
+                yield return null;
+            }
+            if (showLocalOverlay) fadeAlpha = 0f;
+
+            st.isRespawning = false;
         }
 
         public void SetCheckpoint(int index)
@@ -253,90 +475,115 @@ namespace Blocks.Gameplay.Core
             index = Mathf.Clamp(index, 0, checkpoints.Count - 1);
             if (index <= CurrentCheckpoint) return;
 
-            if (IsNetworkActive && IsServer)
+            if (IsNetworkActive)
             {
-                currentCheckpointIndex.Value = index;
+                if (IsServer) currentCheckpointIndex.Value = index;
+                else RequestSetCheckpointServerRpc(index);
             }
-            else if (!IsNetworkActive)
+            else
             {
                 localSoloCheckpoint = index;
             }
 
-            Debug.Log($"<color=green>[Checkpoint] 🚩 ĐÃ KÍCH HOẠT CHECKPOINT MỚI: {checkpoints[index].name}!</color>");
-            flashUntil = Time.unscaledTime + 0.3f;
-            flashColor = new Color(0.05f, 0.7f, 0.15f, 0.4f);
-            reviveCenterText = "Điểm lưu!";
-            reviveCenterColor = new Color(0.55f, 1f, 0.65f);
-            reviveCenterUntil = Time.unscaledTime + 2f;
-            ShowPrompt($"🚩 Đã lưu Điểm Hồi Sinh: <color=#FFEE55>{checkpoints[index].name}</color>", 3.0f);
+            ShowToast($"🚩 Đã lưu điểm hồi sinh: {checkpoints[index].name}", new Color(1f, 0.90f, 0.38f), 2.8f);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        private void RequestSetCheckpointServerRpc(int index)
+        {
+            index = Mathf.Clamp(index, 0, checkpoints.Count - 1);
+            if (index > currentCheckpointIndex.Value)
+                currentCheckpointIndex.Value = index;
         }
 
         public Vector3 GetCheckpointPosition(int index)
         {
-            if (checkpoints.Count == 0) return new Vector3(-1.0f, 1.25f, 5.0f);
+            if (checkpoints.Count == 0) return new Vector3(-20.20f, 6.55f, 2.80f);
             index = Mathf.Clamp(index, 0, checkpoints.Count - 1);
             return checkpoints[index].position;
         }
 
         /// <summary>
-        /// Xử lý nhân vật rơi xuống vực: kích hoạt hồi sinh tại Checkpoint gần nhất.
+        /// Gọi từ các trigger rơi vực nếu có trong scene.
         /// </summary>
         public void HandlePlayerFall(Transform playerTransform)
         {
-            // Cơ chế chết đã được loại bỏ theo yêu cầu của người chơi
-            return;
+            if (playerTransform == null || PlayScene3IntroCutscene.IsPlaying) return;
+            var cc = playerTransform.GetComponent<CharacterController>() ?? playerTransform.GetComponentInParent<CharacterController>();
+            if (cc == null || !cc.enabled || !CanControlLocally(cc.transform)) return;
+
+            if (!playerStates.TryGetValue(cc.transform, out var st))
+            {
+                st = new PlayerFallState { prevPos = cc.transform.position };
+                playerStates[cc.transform] = st;
+            }
+            if (st.isRespawning || Time.time < st.graceUntil) return;
+            TriggerFallRespawn(cc, st, "Bạn đã rơi xuống vực thẳm!");
         }
 
-        private IEnumerator ShowRespawnComplete()
+        private void ShowToast(string message, Color col, float duration)
         {
-            yield return new WaitForSecondsRealtime(1.5f);
-            reviveCenterText = "Đã hồi sinh";
-            reviveCenterColor = new Color(0.55f, 1f, 0.65f);
-            reviveCenterUntil = Time.unscaledTime + 1f;
-        }
-
-        private void ShowPrompt(string message, float duration)
-        {
-            activeDeathPrompt = message;
-            promptDismissTime = Time.time + duration;
+            toastText = message;
+            toastColor = col;
+            toastUntil = Time.unscaledTime + duration;
         }
 
         private void OnGUI()
         {
-            if (Time.unscaledTime < flashUntil)
+            if (PlayScene3IntroCutscene.IsPlaying) return;
+
+            GUI.depth = -150;
+            Color prev = GUI.color;
+
+            if (fadeAlpha > 0.01f)
             {
-                Color previous = GUI.color;
-                GUI.color = flashColor;
+                GUI.color = new Color(fadeColor.r, fadeColor.g, fadeColor.b, fadeAlpha);
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
-                GUI.color = previous;
+                GUI.color = prev;
             }
-            if (!string.IsNullOrEmpty(reviveCenterText) && Time.unscaledTime < reviveCenterUntil)
-            {
-                var center = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = reviveCenterColor } };
-                GUI.Label(new Rect(0, Screen.height * 0.42f, Screen.width, 48f), reviveCenterText, center);
-            }
-            if (!string.IsNullOrEmpty(activeDeathPrompt) && Time.time < promptDismissTime)
-            {
-                GUIStyle style = new GUIStyle(GUI.skin.box);
-                style.fontSize = 16;
-                style.fontStyle = FontStyle.Bold;
-                style.alignment = TextAnchor.MiddleCenter;
-                style.normal.textColor = Color.white;
 
-                float width = 560f;
-                float height = 52f;
-                float x = (Screen.width - width) * 0.5f;
-                float y = 90f;
-
-                GUI.backgroundColor = new Color(0.1f, 0.1f, 0.15f, 0.92f);
-                GUI.Box(new Rect(x, y, width, height), activeDeathPrompt, style);
+            if (Time.unscaledTime < centerUntil && !string.IsNullOrEmpty(centerTitle))
+            {
+                var titleStyle = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = 26,
+                    fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.MiddleCenter,
+                    normal = { textColor = centerTitleColor }
+                };
+                var subStyle = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = 15,
+                    fontStyle = FontStyle.Normal,
+                    alignment = TextAnchor.MiddleCenter,
+                    normal = { textColor = new Color(0.92f, 0.94f, 0.98f) }
+                };
+                float cy = Screen.height * 0.42f;
+                GUI.Label(new Rect(0, cy, Screen.width, 38f), centerTitle, titleStyle);
+                GUI.Label(new Rect(0, cy + 40f, Screen.width, 28f), centerSub, subStyle);
             }
+
+            if (Time.unscaledTime < toastUntil && !string.IsNullOrEmpty(toastText))
+            {
+                var boxStyle = new GUIStyle(GUI.skin.box)
+                {
+                    fontSize = 14,
+                    fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.MiddleCenter,
+                    normal = { textColor = toastColor }
+                };
+                float w = 480f;
+                float h = 36f;
+                GUI.backgroundColor = new Color(0.06f, 0.08f, 0.12f, 0.88f);
+                GUI.Box(new Rect((Screen.width - w) * 0.5f, 88f, w, h), toastText, boxStyle);
+            }
+
+            GUI.color = prev;
         }
     }
 
     /// <summary>
-    /// Trigger Zone gây chết khi rơi xuống vực / biển / vực sâu (Fall Damage / Kill Zone) cho PlayScene3.
-    /// Bất kỳ nhân vật (Ba hoặc Con) chạm vào trigger này sẽ lập tức được hồi sinh tại Checkpoint gần nhất.
+    /// Trigger Zone gây chết khi rơi xuống vực sâu cho PlayScene3.
     /// </summary>
     [RequireComponent(typeof(Collider))]
     public class PlayScene3FallDamageZone : MonoBehaviour
@@ -351,54 +598,17 @@ namespace Blocks.Gameplay.Core
         private void Awake()
         {
             triggerCollider = GetComponent<Collider>();
-            if (triggerCollider != null)
-            {
-                triggerCollider.isTrigger = true;
-            }
+            if (triggerCollider != null) triggerCollider.isTrigger = true;
         }
 
         private void OnTriggerEnter(Collider other)
         {
-            CheckAndTriggerRespawn(other);
-        }
-
-        private void OnTriggerStay(Collider other)
-        {
-            CheckAndTriggerRespawn(other);
-        }
-
-        private void CheckAndTriggerRespawn(Collider other)
-        {
-            if (other == null) return;
-            Transform playerTransform = GetPlayerRootTransform(other);
-            if (playerTransform != null && PlayScene3RespawnManager.Instance != null)
+            if (other == null || PlayScene3RespawnManager.Instance == null) return;
+            var cc = other.GetComponent<CharacterController>() ?? other.GetComponentInParent<CharacterController>();
+            if (cc != null)
             {
-                PlayScene3RespawnManager.Instance.HandlePlayerFall(playerTransform);
+                PlayScene3RespawnManager.Instance.HandlePlayerFall(cc.transform);
             }
-        }
-
-        public static Transform GetPlayerRootTransform(Collider col)
-        {
-            if (col == null) return null;
-            var cc = col.GetComponent<CharacterController>();
-            if (cc != null) return cc.transform;
-            var visuals = col.GetComponentInParent<PlayerRoleVisuals>();
-            if (visuals != null) return visuals.transform;
-            var movement = col.GetComponentInParent<CoreMovement>();
-            if (movement != null) return movement.transform;
-            if (col.CompareTag("Player")) return col.transform;
-            Transform curr = col.transform;
-            while (curr != null)
-            {
-                string n = curr.name.ToLower();
-                if (n.Contains("dad") || n.Contains("son") || n.Contains("child") || n.Contains("player"))
-                {
-                    return curr;
-                }
-                curr = curr.parent;
-            }
-            return null;
         }
     }
-
 }

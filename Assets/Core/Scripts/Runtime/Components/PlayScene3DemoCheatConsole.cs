@@ -219,7 +219,10 @@ namespace Blocks.Gameplay.Core
             var cc = target.GetComponent<CharacterController>();
             if (cc != null) cc.enabled = false;
             target.SetPositionAndRotation(pos, rot);
+            var mv = target.GetComponent<CoreMovement>();
+            if (mv != null) { mv.SetPosition(pos); mv.ResetMovementForces(); }
             if (cc != null) cc.enabled = true;
+            PlayScene3RespawnManager.Instance?.NotifyTeleported(target, pos);
         }
 
         private void ShowFeedback(string msg)

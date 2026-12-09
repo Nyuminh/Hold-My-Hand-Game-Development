@@ -64,6 +64,8 @@ namespace Blocks.Gameplay.Core
         private Vector3 originalCamPos;
         private Quaternion originalCamRot;
         private bool isCinematicCamActive = false;
+        private float cinematicElapsed = 0f;
+        private readonly List<Behaviour> disabledCamBehaviours = new List<Behaviour>();
 
         private List<CharacterController> attachedPlayers = new List<CharacterController>();
         private List<Vector3> playerOffsetsOnDeck = new List<Vector3>();
@@ -409,9 +411,9 @@ namespace Blocks.Gameplay.Core
                 main.loop = false;
                 main.playOnAwake = false;
                 main.duration = 2.6f;
-                main.startLifetime = new ParticleSystem.MinMaxCurve(1.6f, 2.5f);
-                main.startSpeed = new ParticleSystem.MinMaxCurve(14.0f, 30.0f);
-                main.startSize = new ParticleSystem.MinMaxCurve(1.1f, 2.2f);
+                main.startLifetime = new ParticleSystem.MinMaxCurve(1.4f, 2.2f);
+                main.startSpeed = new ParticleSystem.MinMaxCurve(14.0f, 28.0f);
+                main.startSize = new ParticleSystem.MinMaxCurve(0.45f, 1.05f);
                 main.startColor = primary;
                 main.gravityModifier = 0.42f;
                 main.maxParticles = 300;
@@ -497,22 +499,17 @@ namespace Blocks.Gameplay.Core
 
         private Material CreateAdditiveParticleMaterial(string name, Color tint)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit")
+            // Dùng Sprites/Default để LUÔN hỗ trợ alpha tròn mềm trong URP (không bao giờ bị ô vuông trắng đục!)
+            var shader = Shader.Find("Sprites/Default")
                 ?? Shader.Find("Particles/Standard Unlit")
-                ?? Shader.Find("Legacy Shaders/Particles/Additive");
+                ?? Shader.Find("Universal Render Pipeline/Particles/Unlit");
             var mat = new Material(shader);
             mat.name = name;
             Texture2D glowTex = GetOrCreateGlowTexture();
-            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", glowTex);
             if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", glowTex);
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint * 2.2f);
-            mat.color = tint * 2.2f;
-            // Bật Additive blending trên URP Particles/Unlit để pháo hoa rực sáng nổi bật trên nền trời
-            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
-            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 2f);
-            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
-            mat.SetInt("_ZWrite", 0);
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", glowTex);
+            Color c = new Color(Mathf.Clamp01(tint.r), Mathf.Clamp01(tint.g), Mathf.Clamp01(tint.b), 0.95f);
+            mat.color = c;
             mat.renderQueue = 3000;
             return mat;
         }
@@ -578,7 +575,7 @@ namespace Blocks.Gameplay.Core
             SpawnSkyLanterns();
             ignitionShake = 0.45f;
 
-            // 3. Bật Camera điện ảnh, lưu sương mù & ánh sáng để chuyển sang hoàng hôn vàng rực rỡ
+            // 3. Bật Camera điện ảnh, TẮT HẲN sương mù & chuyển ánh sáng hoàng hôn để nhìn rõ khinh khí cầu + pháo hoa
             SetupCinematicCamera();
             if (!fogSaved)
             {
@@ -587,6 +584,16 @@ namespace Blocks.Gameplay.Core
                 originalFogEnd = RenderSettings.fogEndDistance;
                 originalFogDensity = RenderSettings.fogDensity;
                 fogSaved = true;
+            }
+            RenderSettings.fog = false;
+
+            // Ẩn các cục khói/mù tĩnh Zephyr_Smoke_* nếu có quanh khinh khí cầu
+            for (int p = 0; p < zephyrParts.Count; p++)
+            {
+                if (zephyrParts[p] != null && zephyrParts[p].name.StartsWith("Zephyr_Smoke_"))
+                {
+                    zephyrParts[p].gameObject.SetActive(false);
+                }
             }
             if (!lightingSaved)
             {
@@ -620,12 +627,13 @@ namespace Blocks.Gameplay.Core
                 cutsceneTimer = elapsed;
                 float progress = Mathf.Clamp01(elapsed / ascentDuration);
 
-                // Đường cong bay lên mượt mà (sau 18s vẫn lơ lửng trôi nhẹ nhàng, không bị đơ cứng!)
+                // Đường cong bay lên mượt mà — Mũi tàu hướng +Z (đuôi Zephyr_SternBulwark_LowBack ở -Z) nên tiến về +Z!
                 float t = Mathf.SmoothStep(0f, 1f, progress);
                 float extraGlide = elapsed > ascentDuration ? (elapsed - ascentDuration) * 1.2f : 0f;
 
                 float currentLift = Mathf.Lerp(0f, targetLiftHeight, t) + Mathf.Sin(elapsed * 0.7f) * 0.6f;
-                float currentForward = Mathf.Lerp(0f, -targetForwardDistance, t) - extraGlide;
+                float currentForward = Mathf.Lerp(0f, targetForwardDistance, t) + extraGlide;
+                cinematicElapsed = elapsed;
 
                 float bobbing = Mathf.Sin(elapsed * 1.4f) * 0.42f;
                 float gentleRoll = Mathf.Sin(elapsed * 0.75f) * 2.2f;
@@ -726,8 +734,7 @@ namespace Blocks.Gameplay.Core
                     activeCaptionAlpha = Mathf.MoveTowards(activeCaptionAlpha, 0f, Time.deltaTime * 2.5f);
                 }
 
-                // Cập nhật 4 cú máy quay điện ảnh
-                UpdateCinematicCamera(elapsed);
+                // Cập nhật camera được thực hiện trong LateUpdate() để không bị script khác ghi đè
 
                 // Hiện bảng Chúc Mừng Chiến Thắng thanh lịch sau khi đã thưởng thức trọn cảnh đẹp (từ giây 12.5)
                 if (elapsed >= 12.5f)
@@ -859,21 +866,51 @@ namespace Blocks.Gameplay.Core
                         attachedPlayers[i].transform.position = airshipFlightRoot.TransformPoint(playerOffsetsOnDeck[i]);
                     }
                 }
+
+                // Cập nhật góc máy điện ảnh trong LateUpdate để thắng hoàn toàn mọi script camera nhân vật
+                UpdateCinematicCamera(cinematicElapsed);
             }
         }
 
         private void SetupCinematicCamera()
         {
             if (mainCam == null) mainCam = Camera.main;
-            if (mainCam != null)
-            {
-                originalCamPos = mainCam.transform.position;
-                originalCamRot = mainCam.transform.rotation;
-                isCinematicCamActive = true;
+            if (mainCam == null) return;
 
-                // Tắt script điều khiển camera thông thường để không bị giật lag
-                var camCtrl = mainCam.GetComponent<CoreCameraController>();
-                if (camCtrl != null) camCtrl.enabled = false;
+            originalCamPos = mainCam.transform.position;
+            originalCamRot = mainCam.transform.rotation;
+            isCinematicCamActive = true;
+            disabledCamBehaviours.Clear();
+
+            // Tắt CinemachineBrain & mọi script điều khiển camera trên mainCam để không kéo ngược về góc nhân vật!
+            foreach (var b in mainCam.GetComponents<Behaviour>())
+            {
+                if (b == null || !b.enabled) continue;
+                string tn = b.GetType().Name;
+                if (tn.Contains("Cinemachine") || tn.Contains("CameraController") || tn.Contains("Follow") || tn.Contains("Orbit"))
+                {
+                    b.enabled = false;
+                    disabledCamBehaviours.Add(b);
+                }
+            }
+
+            // Tắt toàn bộ CoreCameraController đang hoạt động trong scene
+            foreach (var ctrl in FindObjectsByType<CoreCameraController>())
+            {
+                if (ctrl != null && ctrl.enabled)
+                {
+                    ctrl.enabled = false;
+                    disabledCamBehaviours.Add(ctrl);
+                }
+            }
+
+            // Đặt ngay khung hình mở màn mượt tại góc 3/4 nhìn toàn thân khinh khí cầu
+            if (airshipFlightRoot != null)
+            {
+                Vector3 shipPos = airshipFlightRoot.position;
+                float rad = 32f * Mathf.Deg2Rad;
+                mainCam.transform.position = shipPos + new Vector3(Mathf.Sin(rad) * 16f, 4.0f, Mathf.Cos(rad) * 16f);
+                mainCam.transform.LookAt(shipPos + Vector3.up * 3.5f);
             }
         }
 
@@ -882,62 +919,35 @@ namespace Blocks.Gameplay.Core
             if (!isCinematicCamActive || mainCam == null || airshipFlightRoot == null) return;
 
             Vector3 shipPos = airshipFlightRoot.position;
-            Vector3 desiredCamPos;
-            Vector3 lookTarget;
-            float targetFov = 62f;
 
-            // Giai đoạn 1 (0 -> 2.2s): Góc quay rộng toàn thân khinh khí cầu từ dưới chếch lên đầy hùng tráng
-            if (elapsed < 2.2f)
-            {
-                float p1 = Mathf.SmoothStep(0f, 1f, elapsed / 2.2f);
-                Vector3 wideOffset = Vector3.Lerp(new Vector3(17f, 4.5f, 15f), new Vector3(28f, 10f, 22f), p1);
-                desiredCamPos = shipPos + wideOffset;
-                lookTarget = shipPos + new Vector3(0f, 5.0f, -1.5f);
-                targetFov = Mathf.Lerp(60f, 64f, p1);
-            }
-            // Giai đoạn 2 (2.2 -> 8.5s): Lia cần cẩu góc xa (42–54m) vòng quanh khinh khí cầu giữa bầu trời pháo hoa
-            else if (elapsed < 8.5f)
-            {
-                float p2 = Mathf.SmoothStep(0f, 1f, (elapsed - 2.2f) / 6.3f);
-                float angle = Mathf.Lerp(40f, 138f, p2) * Mathf.Deg2Rad;
-                float radius = Mathf.Lerp(36f, 54f, p2);
-                float height = Mathf.Lerp(11f, 22f, p2);
-                desiredCamPos = shipPos + new Vector3(Mathf.Sin(angle) * radius, height, Mathf.Cos(angle) * radius);
-                lookTarget = shipPos + new Vector3(0f, 6.0f, -2.0f);
-                targetFov = Mathf.Lerp(64f, 67f, p2);
-            }
-            // Giai đoạn 3 (8.5 -> 14.5s): Đại cảnh toàn hòn đảo từ trên cao (khinh khí cầu bay vút qua nền Lâu Đài, Tháp Canh, Vịnh Tàu Đắm & pháo hoa)
-            else if (elapsed < 14.5f)
-            {
-                float p3 = Mathf.SmoothStep(0f, 1f, (elapsed - 8.5f) / 6.0f);
-                float angle = Mathf.Lerp(138f, 195f, p3) * Mathf.Deg2Rad;
-                float radius = Mathf.Lerp(54f, 68f, p3);
-                float height = Mathf.Lerp(22f, 29f, p3);
-                desiredCamPos = shipPos + new Vector3(Mathf.Sin(angle) * radius, height, Mathf.Cos(angle) * radius);
-                Vector3 islandVistaTarget = Vector3.Lerp(shipPos + Vector3.up * 5.5f, new Vector3(0f, 26f, -105f), p3 * 0.72f);
-                lookTarget = islandVistaTarget;
-                targetFov = Mathf.Lerp(67f, 70f, p3);
-            }
-            // Giai đoạn 4 (14.5s+): Bay lượn thanh bình quanh khinh khí cầu giữa trời hoàng hôn & đèn trời
-            else
-            {
-                float t4 = elapsed - 14.5f;
-                float angle = (195f + t4 * 7.5f) * Mathf.Deg2Rad;
-                float radius = 58f + Mathf.Sin(t4 * 0.4f) * 6f;
-                float height = 24f + Mathf.Sin(t4 * 0.3f) * 3f;
-                desiredCamPos = shipPos + new Vector3(Mathf.Sin(angle) * radius, height, Mathf.Cos(angle) * radius);
-                lookTarget = shipPos + Vector3.up * 5.0f;
-                targetFov = 68f;
-            }
+            // MỘT góc máy điện ảnh duy nhất kéo mượt từ GẦN -> XA (góc chéo 3/4 nhìn trọn toàn thân khinh khí cầu & bầu trời pháo hoa)
+            float zoomT = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / 15.0f));
+            // Sau giây 15 vẫn bồng bềnh cực nhẹ để khung hình luôn sống động, không đứng đơ
+            float gentleBreath = elapsed > 15.0f ? Mathf.Sin((elapsed - 15.0f) * 0.45f) * 2.2f : 0f;
+
+            float angleDeg = Mathf.Lerp(32f, 44f, zoomT);
+            float angleRad = angleDeg * Mathf.Deg2Rad;
+            float distance = Mathf.Lerp(15.5f, 58.0f, zoomT) + gentleBreath;
+            float height = Mathf.Lerp(3.2f, 20.5f, zoomT) + gentleBreath * 0.35f;
+
+            Vector3 desiredCamPos = shipPos + new Vector3(
+                Mathf.Sin(angleRad) * distance,
+                height,
+                Mathf.Cos(angleRad) * distance
+            );
+
+            // Luôn giữ toàn bộ con thuyền khinh khí cầu làm tâm khung hình, nhích nhẹ lên quả cầu & nền pháo hoa phía trên
+            Vector3 lookTarget = shipPos + new Vector3(0f, Mathf.Lerp(2.8f, 7.2f, zoomT), -1.5f);
+            float targetFov = Mathf.Lerp(58f, 68f, zoomT);
 
             if (ignitionShake > 0.001f)
             {
                 desiredCamPos += UnityEngine.Random.insideUnitSphere * ignitionShake;
             }
 
-            mainCam.transform.position = Vector3.Lerp(mainCam.transform.position, desiredCamPos, Time.deltaTime * 2.2f);
+            mainCam.transform.position = Vector3.Lerp(mainCam.transform.position, desiredCamPos, Time.deltaTime * 2.4f);
             Quaternion desiredCamRot = Quaternion.LookRotation(lookTarget - mainCam.transform.position, Vector3.up);
-            mainCam.transform.rotation = Quaternion.Slerp(mainCam.transform.rotation, desiredCamRot, Time.deltaTime * 2.4f);
+            mainCam.transform.rotation = Quaternion.Slerp(mainCam.transform.rotation, desiredCamRot, Time.deltaTime * 2.8f);
             mainCam.fieldOfView = Mathf.Lerp(mainCam.fieldOfView, targetFov, Time.deltaTime * 2.0f);
         }
 
@@ -1098,6 +1108,7 @@ namespace Blocks.Gameplay.Core
 
         private void ReturnToLobby()
         {
+            if (fogSaved) RenderSettings.fog = originalFogEnabled;
             UISoundManager.PlayConfirm();
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
             {
@@ -1108,6 +1119,7 @@ namespace Blocks.Gameplay.Core
 
         private void ReplayLevel()
         {
+            if (fogSaved) RenderSettings.fog = originalFogEnabled;
             UISoundManager.PlayConfirm();
             SceneManager.LoadScene(SceneManager.GetActiveScene().name);
         }
