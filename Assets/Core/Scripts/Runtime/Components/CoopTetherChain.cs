@@ -10,6 +10,10 @@ namespace Blocks.Gameplay.Core
         // Rút ngắn dây xích 3m (từ 9.5m xuống 6.5m) theo yêu cầu người dùng
         public const float Length = 6.5f;
         const float RespawnDelay = 3f;
+        // After a checkpoint teleport, the teleport RPC lands before the replicated `suspended` value and the
+        // partner's new position. Ignore the tether for a moment so stale data can't drag a player back.
+        const float RespawnGrace = 1.5f;
+        float graceUntil = -1f;
         public GameObject chainModel;
         public AudioClip clink;
         [Tooltip("Tiếng xích loop: càng căng/càng lắc càng to và gắt (3D, đặt ở giữa dây).")]
@@ -143,6 +147,19 @@ namespace Blocks.Gameplay.Core
                 if (!dad || !child) { FadeRattle(); if (IsServer) ClearCatch(); return; }
                 dadHand = Hand(dad, HumanBodyBones.RightHand);
                 childHand = Hand(child, HumanBodyBones.LeftHand);
+            }
+
+            if (Time.time < graceUntil)
+            {
+                caughtEdge = null;
+                wasTaut = false;
+                pullKeyWasDown = false;
+                if (IsServer && (suspended.Value != 0 || hauling.Value)) ClearCatch();
+                ReleaseStance();
+                dad.GetComponentInChildren<CoreAnimator>()?.SetPullingRope(false);
+                chain?.Hide();
+                FadeRattle();
+                return;
             }
 
             Vector3 a = Anchor(dad, dadHand), b = Anchor(child, childHand);
@@ -467,8 +484,12 @@ namespace Blocks.Gameplay.Core
             UpdateDadPullAnimation();
         }
 
+        /// <summary>Call on every peer right before a checkpoint teleport.</summary>
+        public void BeginRespawnGrace() => graceUntil = Time.time + RespawnGrace;
+
         public void ResetForCheckpoint()
         {
+            BeginRespawnGrace();
             if (IsServer) ClearCatch();
             chain?.Hide();
             UpdateDadPullAnimation();

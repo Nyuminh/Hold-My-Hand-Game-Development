@@ -230,6 +230,9 @@ namespace Blocks.Gameplay.Core
         [Rpc(SendTo.Everyone)]
         void PlaceCrewRpc(int index)
         {
+            // Freeze the tether locally first: this RPC arrives before `suspended`/partner positions replicate,
+            // and the stale "crew falling" state would otherwise drag the Child back toward the old Dad position.
+            tether.BeginRespawnGrace();
             // AllPlayers (not All): an eliminated player must be revived here too, together with the other one.
             foreach (var actor in LevelTwoActors.AllPlayers)
             {
