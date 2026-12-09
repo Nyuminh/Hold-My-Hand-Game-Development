@@ -1,4 +1,3 @@
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_STANDALONE_WIN)
 using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -130,4 +129,3 @@ namespace Blocks.Gameplay.Core.QuestTools
         }
     }
 }
-#endif
