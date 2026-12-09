@@ -77,6 +77,9 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
 | Phòng co-op realtime | `GET /admin/rooms/live`, `GET /admin/rooms/live/stream` (SSE) | Admin, Moderator |
 | Chi tiết 1 trận | `GET /admin/sessions/{sessionId}` | Admin, Moderator |
 | Danh sách trận (raw) | `GET /admin/sessions?status=Active` | Admin, Moderator |
+| Log Unity client (tìm kiếm) | `GET /mod/logs` | Admin, Moderator |
+| Log Unity client theo trận | `GET /mod/sessions/{sessionId}/logs` | Admin, Moderator |
+| Quản lý skin (kèm số lượng `stock`) | `GET/POST /admin/store/skins`, `PUT/DELETE /admin/store/skins/{skinId}` | Admin |
 | Dashboard doanh thu | `GET /admin/dashboard/revenue` | Admin |
 | Giao dịch | `GET /admin/transactions` | Admin |
 | Ví 1 người chơi | `GET /admin/wallets/{accountId}` | Admin |
@@ -293,9 +296,19 @@ type MyRank = { rank: number; bestTimeSec: number; pairKey: string; role: 'Dad' 
 ## 7. Danh sách quản trị khác
 
 - `GET /admin/accounts` → `[{ id, username, email, role, isActive, isBanned, banReason, createdAt, lastLoginAt, displayName, avatarUrl }]`, sắp theo `username`.
-- `GET /admin/store/skins`, `GET /admin/coin-packages`: sắp theo `name`.
+- `GET /admin/store/skins`, `GET /admin/coin-packages`: sắp theo `name`. Mỗi skin có thêm trường `stock` (`null` = không giới hạn, số nguyên `>= 0` = số lượng tồn kho còn lại). Admin có thể đặt/sửa `stock` qua `POST /admin/store/skins` và `PUT /admin/store/skins/{skinId}` (`stock: null` để không giới hạn). Khi player mua skin có `stock`, backend tự trừ `1`; nếu `stock === 0` thì trả `409` (`Skin is out of stock.`).
 - `GET /mod/chapters`, `/mod/quests`, `/mod/characters`, …: sắp theo `name`.
 - `GET /admin/logs`: 500 audit log mới nhất.
+
+### Log Unity client (Admin & Moderator)
+
+- `GET /mod/logs?accountId=&username=&sessionId=&level=&search=&from=&to=&order=desc&page=1&limit=100`
+  - Tìm log console Unity toàn hệ thống (mặc định mới nhất trước, `limit` tối đa 500, tự xóa sau `retentionDays = 7` ngày).
+  - `sessionId=none` để chỉ lấy log ngoài trận (vd. màn hình đăng nhập). `level` phân cách bởi dấu phẩy trong `Log,Warning,Error,Exception,Assert`. `order` ∈ `asc` | `desc` (mặc định `desc`).
+- `GET /mod/sessions/{sessionId}/logs?level=&accountId=&search=&order=asc&page=1&limit=100`
+  - Xem log của 1 game session (cả Dad và Child), mặc định theo thứ tự thời gian tăng dần (`order=asc`), kèm thông tin `session` (lobbyCode, status, players kèm `sessionRole`) và `levelCounts` theo từng mức độ.
+  - Response gồm `session`, `retentionDays`, `levelCounts`, `page`, `limit`, `total`, `totalPages`, `items[]`.
+- Lưu ý: dữ liệu chỉ có khi game client gửi log qua `POST /game/logs` (bản build chưa gắn uploader sẽ trả `items: []`).
 
 ---
 

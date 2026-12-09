@@ -182,8 +182,8 @@ Các endpoint sau yêu cầu Bearer JWT và phiên đăng nhập còn hiệu l�
 | GET /api/wallet/packages (công khai, không cần JWT) | — | `{"packages":[{"packageId":"vnd_50000","name":"Gói 50.000đ","amountVnd":50000,"coins":550,"isActive":true,"sortOrder":2}],"sandboxEnabled":true}` |
 | GET /api/wallet/balance | — | `{"coins":0,"packages":[...cùng schema như trên...],"sandboxEnabled":true}` |
 | POST /api/wallet/topup | `{"packageId":"vnd_50000","requestId":"<uuid>"}` | `{"coins":550,"transactionId":"<id>"}` |
-| GET /api/store/catalog | — | `{"skins":[{"skinId":"dad_skin_flannel_01","name":"Flannel Dad","role":"Dad","price":500,"isActive":true}]}` |
-| POST /api/store/buy | `{"skinId":"dad_skin_flannel_01"}` | `{"coins":50,"transactionId":"<id>"}` |
+| GET /api/store/catalog | — | `{"skins":[{"skinId":"dad_skin_flannel_01","name":"Flannel Dad","role":"Dad","price":500,"isActive":true,"stock":null}]}` (`stock`: `null` = không giới hạn, số nguyên `>= 0` = số lượng tồn kho còn lại) |
+| POST /api/store/buy | `{"skinId":"dad_skin_flannel_01"}` | `{"coins":50,"transactionId":"<id>"}` (tự động trừ `stock` đi 1 nếu skin có giới hạn số lượng) |
 | GET /api/store/inventory | — | `{"skins":[],"equippedDadSkinId":null,"equippedChildSkinId":null}`. Mỗi skin có cùng schema như catalog, bao gồm cả skin đã mua và sau đó ngừng bán. |
 | POST /api/store/equip | `{"skinId":"dad_skin_flannel_01"}` | `{"equippedDadSkinId":"dad_skin_flannel_01","equippedChildSkinId":null}` |
 
@@ -191,7 +191,7 @@ Gói nạp lưu trong collection `coin_packages`, do Admin chỉnh (xem mục Ad
 
 Sandbox cần `STORE_SANDBOX_ENABLED=true` trên backend development/test. Production trả 403. Backend định giá từng gói và trả danh sách gói qua balance. Mỗi lần nạp mới dùng một requestId mới (8–80 ký tự chữ, số, gạch ngang/gạch dưới). Khi retry phải gửi lại cùng ID và gói. Ví và lệnh mua sử dụng MongoDB replica set hoặc sharded cluster hỗ trợ transaction. Số dư và ledger được commit trong cùng giao dịch.
 
-Catalog chỉ trả skin đang bán, với role `Dad` hoặc `Child`. Mua thiếu Coin trả 400 cùng message `Insufficient balance`, mua trùng trả 409, skin ngừng bán trả 404. Trang bị skin chưa sở hữu trả 400. Response lỗi có dạng `{"statusCode":400,"message":"Insufficient balance"}`.
+Catalog chỉ trả skin đang bán, với role `Dad` hoặc `Child`, kèm trường `stock` (`null` = không giới hạn, số nguyên `>= 0` = số lượng còn lại). Mua thiếu Coin trả 400 cùng message `Insufficient balance`, mua trùng trả 409 `Skin already owned.`, hết hàng (`stock === 0`) trả 409 `Skin is out of stock.`, skin ngừng bán trả 404. Trang bị skin chưa sở hữu trả 400. Response lỗi có dạng `{"statusCode":400,"message":"Insufficient balance"}`.
 
 ### Admin Store
 
@@ -199,9 +199,9 @@ Tất cả endpoint dưới đây yêu cầu role `Admin`. Player và Moderator 
 
 | Method và endpoint | JSON gửi lên | Kết quả |
 |---|---|---|
-| GET /api/admin/store/skins | — | 200, `{"skins":[...]}` gồm cả skin đã ẩn, cùng schema với catalog. |
-| POST /api/admin/store/skins | `{"skinId":"new_outfit","name":"New Outfit","role":"Child","price":500,"isActive":true}` | 201, object skin mới. isActive mặc định true. |
-| PUT /api/admin/store/skins/{skinId} | `{"name":"New Name","price":450,"isActive":false}` | 200, object skin sau khi sửa. Chỉ gửi các trường muốn đổi. |
+| GET /api/admin/store/skins | — | 200, `{"skins":[...]}` gồm cả skin đã ẩn, cùng schema với catalog (kèm `stock`). |
+| POST /api/admin/store/skins | `{"skinId":"new_outfit","name":"New Outfit","role":"Child","price":500,"isActive":true,"stock":100}` | 201, object skin mới. `isActive` mặc định `true`, `stock` mặc định `null` (không giới hạn). |
+| PUT /api/admin/store/skins/{skinId} | `{"name":"New Name","price":450,"isActive":false,"stock":50}` | 200, object skin sau khi sửa. Chỉ gửi các trường muốn đổi (`stock: null` để gỡ giới hạn). |
 | DELETE /api/admin/store/skins/{skinId} | — | 204, ẩn khỏi danh mục bán. Chủ sở hữu vẫn trang bị được. |
 | POST /api/admin/wallets/{accountId}/adjust | `{"amount":-50,"reason":"Wallet correction","requestId":"<uuid>"}` | 200, `{"coins":450,"transactionId":"<id>"}`. amount là số nguyên khác 0, reason dài 1–500 ký tự. Cùng requestId và tham số trả lại kết quả ban đầu. |
 | GET /api/admin/store/transactions | — | 200, `{"transactions":[{"transactionId":"<id>","accountId":"<id>","type":"ADJUSTMENT","amount":-50,"coins":450,"reason":"Wallet correction","adminId":"<id>","status":"COMPLETED","createdAt":"2026-01-01T00:00:00.000Z"}]}` |
