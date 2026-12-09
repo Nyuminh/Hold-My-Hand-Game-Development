@@ -97,12 +97,12 @@ namespace Blocks.Gameplay.Core.QuestTools
         void DrawWindow(int id)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Tìm quest", GUILayout.ExpandWidth(false));
+            GUILayout.Label(GameLocalization.Tr("Tìm quest"), GUILayout.ExpandWidth(false));
             search = GUILayout.TextField(search);
-            if (GUILayout.Button("Làm mới", GUILayout.ExpandWidth(false))) navigator.Refresh(string.CompareOrdinal);
-            if (GUILayout.Button("Đóng (F8)", GUILayout.ExpandWidth(false))) Close();
+            if (GUILayout.Button(GameLocalization.Tr("Làm mới"), GUILayout.ExpandWidth(false))) navigator.Refresh(string.CompareOrdinal);
+            if (GUILayout.Button(GameLocalization.Tr("Đóng (F8)"), GUILayout.ExpandWidth(false))) Close();
             GUILayout.EndHorizontal();
-            bringPartner = GUILayout.Toggle(bringPartner, "Kéo cả đồng đội");
+            bringPartner = GUILayout.Toggle(bringPartner, GameLocalization.Tr("Kéo cả đồng đội"));
 
             scroll = GUILayout.BeginScrollView(scroll);
             string filter = search.Trim();
@@ -120,13 +120,13 @@ namespace Blocks.Gameplay.Core.QuestTools
                 }
                 shown++;
                 GUI.enabled = entry.target.gameObject.activeInHierarchy;
-                if (GUILayout.Button(entry.kind + "  —  " + entry.name))
+                if (GUILayout.Button(entry.kind + "  —  " + GameLocalization.Tr(entry.name)))
                     status = QuestNavigator.Teleport(entry, bringPartner);
                 GUI.enabled = true;
             }
-            if (shown == 0) GUILayout.Label("Không tìm thấy quest phù hợp trong màn hiện tại.");
+            if (shown == 0) GUILayout.Label(GameLocalization.Tr("Không tìm thấy quest phù hợp trong màn hiện tại."));
             GUILayout.EndScrollView();
-            if (!string.IsNullOrEmpty(status)) GUILayout.Label(status);
+            if (!string.IsNullOrEmpty(status)) GUILayout.Label(GameLocalization.Tr(status));
         }
     }
 }

@@ -13,7 +13,7 @@ namespace Blocks.Gameplay.Core
         private const string SocialApi = "/social";
         private enum SocialTab { Rooms, World, Friends, Inbox }
 
-        [Serializable] private class Person { public string id, name, username; }
+        [Serializable] private class Person { public string id, name, username; public bool online; public int lastSeenMinutesAgo = -1; }
         [Serializable] private class RoomListing { public string id; public int chapter; public Person host; }
         [Serializable] private class WorldMessage { public string id, text; public Person person; }
         [Serializable] private class WorldFeed { public RoomListing[] rooms; public WorldMessage[] messages; }
@@ -352,15 +352,52 @@ namespace Blocks.Gameplay.Core
             }
             var friends = m_SocialInbox?.friendships ?? Array.Empty<Friendship>();
             bool hasFriends = false;
-            foreach (var friend in friends)
+            var accepted = new List<Friendship>();
+            foreach (var friend in friends) if (friend.status == "accepted") accepted.Add(friend);
+            // Online friends first, then the most recently seen.
+            accepted.Sort((a, b) => a.person.online != b.person.online ? (a.person.online ? -1 : 1)
+                : SeenRank(a.person).CompareTo(SeenRank(b.person)));
+            foreach (var friend in accepted)
             {
-                if (friend.status != "accepted") continue;
                 hasFriends = true;
-                var row = SocialRow(ref y, $"{friend.person.name}   @{friend.person.username}");
+                var row = SocialRow(ref y, $"{friend.person.name}   @{friend.person.username}", 54f, 300f);
+                AddPresence(row, friend.person);
                 if (CanInvite) SocialButton(row, "invite-friend", "MỜI CHƠI", 552, 6, 132,
                     () => SendTicket("invite", m_CurrentLobbyId, friend.person.id));
             }
             if (!hasFriends) SocialRow(ref y, "Chưa có bạn bè.");
+        }
+
+        private static int SeenRank(Person person) => person.lastSeenMinutesAgo < 0 ? int.MaxValue : person.lastSeenMinutesAgo;
+
+        private static readonly Color OnlineColor = new Color(.35f, .92f, .53f);
+        private static readonly Color OfflineColor = new Color(.55f, .6f, .68f);
+
+        private void AddPresence(Transform row, Person person)
+        {
+            var color = person.online ? OnlineColor : OfflineColor;
+            var dot = SocialRect(row, "presence-dot", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            PlaceTop(dot, 322, 22, 10, 10);
+            SocialImage(dot, color).raycastTarget = false;
+            var label = SocialText(row, "presence-label", 15f);
+            PlaceTop(label.rectTransform, 340, 4, 205, 46);
+            label.color = color;
+            label.text = PresenceText(person);
+        }
+
+        private static string PresenceText(Person person)
+        {
+            if (person.online) return "Đang online";
+            int minutes = person.lastSeenMinutesAgo;
+            if (minutes < 0) return "Offline";
+            if (minutes < 1) return "Offline vừa xong";
+            if (minutes < 60) return $"Offline {minutes} phút";
+            if (minutes < 24 * 60)
+            {
+                int hours = minutes / 60, rest = minutes % 60;
+                return rest == 0 ? $"Offline {hours} giờ" : $"Offline {hours} giờ {rest} phút";
+            }
+            return $"Offline {minutes / (24 * 60)} ngày";
         }
 
         private void RenderInbox(ref float y)
@@ -493,7 +530,7 @@ namespace Blocks.Gameplay.Core
             try
             {
                 await action();
-                if (this && m_SocialStatus.text == "Đang xử lý…") m_SocialStatus.text = success;
+                if (this && (m_SocialStatus.text == "Đang xử lý…" || m_SocialStatus.text == GameLocalization.Tr("Đang xử lý…"))) m_SocialStatus.text = success;
             }
             catch (Exception error)
             {

@@ -282,13 +282,13 @@ namespace Blocks.Gameplay.Core
             Cursor.lockState=CursorLockMode.None;Cursor.visible=true;
             var rect=new Rect(Screen.width/2f-310,Screen.height/2f-120,620,240);
             var style=new GUIStyle(GUI.skin.box){fontSize=22,alignment=TextAnchor.UpperCenter,wordWrap=true};
-            GUI.Box(rect,"MÀN 1 HOÀN THÀNH\nNẮM TAY BƯỚC RA KHỎI LÂU ĐÀI",style);
-            if(GUI.Button(new Rect(rect.x+40,rect.y+120,250,45),"Quay về Lobby"))
+            GUI.Box(rect,GameLocalization.Tr("MÀN 1 HOÀN THÀNH\nNẮM TAY BƯỚC RA KHỎI LÂU ĐÀI"),style);
+            if(GUI.Button(new Rect(rect.x+40,rect.y+120,250,45),GameLocalization.Tr("Quay về Lobby")))
                 InGameEscapeMenuManager.EnsureInstanceInScene().ReturnToLobby();
             GUI.enabled=IsServer&&!transitioning;
-            if(GUI.Button(new Rect(rect.x+330,rect.y+120,250,45),"Tiếp tục chiến dịch"))ContinueToNextLevel();
+            if(GUI.Button(new Rect(rect.x+330,rect.y+120,250,45),GameLocalization.Tr("Tiếp tục chiến dịch")))ContinueToNextLevel();
             GUI.enabled=true;
-            GUI.Label(new Rect(rect.x+40,rect.y+185,540,40),transitionError??(IsServer?"Checkpoint đã lưu.":"Chờ chủ phòng chọn tiếp tục Màn 2."));
+            GUI.Label(new Rect(rect.x+40,rect.y+185,540,40),GameLocalization.Tr(transitionError??(IsServer?"Checkpoint đã lưu.":"Chờ chủ phòng chọn tiếp tục Màn 2.")));
         }
     }
 }

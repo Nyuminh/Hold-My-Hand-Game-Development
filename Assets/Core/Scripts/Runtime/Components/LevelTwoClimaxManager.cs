@@ -127,19 +127,19 @@ namespace Blocks.Gameplay.Core
                         GameplayHudRouter.SetContinuousQuest(this, 35, "MÀN 2 · BẾN BỜ", "Bàn Thờ Ký Ức", msg);
                         return;
                     }
-                    GUI.Box(new Rect(20, 85, 650, 60), msg);
+                    GUI.Box(new Rect(20, 85, 650, 60), GameLocalization.Tr(msg));
                 }
                 return;
             }
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
             var r = new Rect(Screen.width / 2f - 310, Screen.height / 2f - 120, 620, 240);
             var style = new GUIStyle(GUI.skin.box) { fontSize = 22, alignment = TextAnchor.UpperCenter, wordWrap = true };
-            GUI.Box(r, "MÀN 2 HOÀN THÀNH\nNẮM TAY NHAU — BẾN BỜ BÌNH MINH", style);
-            if (GUI.Button(new Rect(r.x + 35, r.y + 120, 250, 45), "Quay về Lobby")) InGameEscapeMenuManager.EnsureInstanceInScene().ReturnToLobby();
+            GUI.Box(r, GameLocalization.Tr("MÀN 2 HOÀN THÀNH\nNẮM TAY NHAU — BẾN BỜ BÌNH MINH"), style);
+            if (GUI.Button(new Rect(r.x + 35, r.y + 120, 250, 45), GameLocalization.Tr("Quay về Lobby"))) InGameEscapeMenuManager.EnsureInstanceInScene().ReturnToLobby();
             GUI.enabled = IsServer && !transitioning;
-            if (GUI.Button(new Rect(r.x + 335, r.y + 120, 250, 45), "Tiếp tục chiến dịch")) ContinueToNextLevel();
+            if (GUI.Button(new Rect(r.x + 335, r.y + 120, 250, 45), GameLocalization.Tr("Tiếp tục chiến dịch"))) ContinueToNextLevel();
             GUI.enabled = true;
-            GUI.Label(new Rect(r.x + 35, r.y + 190, 550, 35), transitionError ?? (IsServer ? "Tiến độ đã lưu." : "Chờ chủ phòng chuyển màn."));
+            GUI.Label(new Rect(r.x + 35, r.y + 190, 550, 35), GameLocalization.Tr(transitionError ?? (IsServer ? "Tiến độ đã lưu." : "Chờ chủ phòng chuyển màn.")));
         }
     }
 }

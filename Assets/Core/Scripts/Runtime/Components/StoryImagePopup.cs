@@ -117,8 +117,8 @@ namespace Blocks.Gameplay.Core
             float h = Mathf.Max(30, Screen.height * 0.042f), w = h * 3.2f, margin = h * 0.6f;
             var button = new Rect(Screen.width - w - margin, Screen.height - h - margin, w, h);
             float left = (images.Length - index - 1) * secondsPerImage + secondsPerImage - (Time.unscaledTime - shownAt);
-            GUI.Label(new Rect(button.x - w * 1.6f - margin * 0.5f, button.y, w * 1.6f, h), $"Tự đóng sau {Mathf.CeilToInt(Mathf.Max(0, left))}s", textStyle);
-            if (GUI.Button(button, "Tiếp tục  »", buttonStyle)) Close();
+            GUI.Label(new Rect(button.x - w * 1.6f - margin * 0.5f, button.y, w * 1.6f, h), GameLocalization.Tr($"Tự đóng sau {Mathf.CeilToInt(Mathf.Max(0, left))}s"), textStyle);
+            if (GUI.Button(button, GameLocalization.Tr("Tiếp tục  »"), buttonStyle)) Close();
 
             var e = Event.current;
             if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.Space || e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter))

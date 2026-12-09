@@ -182,7 +182,7 @@ namespace Blocks.Gameplay.Core
             string text = CrewAlertText();
             if (text == null) return;
             var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), text, style);
+            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), GameLocalization.Tr(text), style);
         }
 
         static bool BothBeyond(Transform marker)
