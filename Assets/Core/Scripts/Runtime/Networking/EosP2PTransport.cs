@@ -102,6 +102,14 @@ namespace Blocks.Gameplay.Core
         // Cached User Connected/Disconnected Events
         // UserID, ClientID, True if Connected event else Disconnected event
         private Queue<Tuple<ProductUserId, ulong, bool>> ConnectedDisconnectedUserEvents = null;
+        private int m_LastEosTickFrame = -1;
+
+        public Epic.OnlineServices.P2P.NetworkConnectionType GetClientNetworkType(ulong clientId)
+        {
+            if (!IsInitialized || P2PManager == null) return Epic.OnlineServices.P2P.NetworkConnectionType.NoConnection;
+            var userId = GetUserId(clientId);
+            return P2PManager.GetPeerNetworkType(userId);
+        }
 
         [System.Diagnostics.Conditional("EOS_TRANSPORT_DEBUG")]
         private void Log(string msg)
@@ -183,6 +191,25 @@ namespace Blocks.Gameplay.Core
         public override NetworkEvent PollEvent(out ulong clientId, out ArraySegment<byte> payload, out float receiveTime)
         {
             Debug.Assert(IsInitialized);
+
+            // Bơm EOS Tick ngay đầu frame trước khi đọc gói để cắt bỏ độ trễ 1-2 frame giữa EarlyUpdate và Update!
+            if (m_LastEosTickFrame != Time.frameCount)
+            {
+                m_LastEosTickFrame = Time.frameCount;
+                EOSManager.Instance?.Tick();
+                if (!IsServer && ServerUserId != null && ServerUserId.IsValid())
+                {
+                    P2PManager.MaybeSendRttProbe(ServerUserId, P2PSocketName);
+                }
+                else if (IsServer && TransportIdToUserId != null)
+                {
+                    foreach (var kv in TransportIdToUserId)
+                    {
+                        P2PManager.MaybeSendRttProbe(kv.Value, P2PSocketName);
+                        break;
+                    }
+                }
+            }
 
             // Any users connected or disconnected?
             if (ConnectedDisconnectedUserEvents.Count > 0)
@@ -337,8 +364,9 @@ namespace Blocks.Gameplay.Core
         /// <returns><c>0</c></returns>
         public override ulong GetCurrentRtt(ulong clientId)
         {
-            Debug.Assert(IsInitialized);
-            return 0;
+            if (!IsInitialized || P2PManager == null) return 0;
+            ProductUserId userId = GetUserId(clientId);
+            return P2PManager.GetPeerRttMs(userId);
         }
 
         /// <summary>

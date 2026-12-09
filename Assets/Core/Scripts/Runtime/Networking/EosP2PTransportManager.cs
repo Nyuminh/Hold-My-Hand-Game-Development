@@ -1103,6 +1103,94 @@ namespace Blocks.Gameplay.Core
 #endif
         }
 
+        private const byte RttChannel = 1;
+        private const byte RttTagPing = 1;
+        private const byte RttTagPong = 2;
+        private const int RttPayloadSize = 9; // 1 byte tag + 8 byte double timestamp
+        private readonly byte[] m_RttScratch = new byte[RttPayloadSize];
+        private readonly Dictionary<ProductUserId, ulong> m_PeerRttMs = new Dictionary<ProductUserId, ulong>();
+        private readonly Dictionary<ProductUserId, NetworkConnectionType> m_PeerNetworkType = new Dictionary<ProductUserId, NetworkConnectionType>();
+        private float m_NextRttProbeTime;
+
+        /// <summary>Kiểu kết nối hiện tại (DirectConnection hay RelayedConnection) của peer.</summary>
+        public NetworkConnectionType GetPeerNetworkType(ProductUserId remoteUserId)
+        {
+            if (remoteUserId != null && m_PeerNetworkType.TryGetValue(remoteUserId, out var t)) return t;
+            return NetworkConnectionType.NoConnection;
+        }
+
+        /// <summary>RTT đo trực tiếp tại tầng EOS P2P (channel 1, không đi qua Netcode Tick).</summary>
+        public ulong GetPeerRttMs(ProductUserId remoteUserId)
+        {
+            if (remoteUserId != null && m_PeerRttMs.TryGetValue(remoteUserId, out var rtt)) return rtt;
+            return 0;
+        }
+
+        /// <summary>Gửi gói ping 9-byte Unreliable trực tiếp trên P2PInterface (channel 1) mỗi 0.5s.</summary>
+        public void MaybeSendRttProbe(ProductUserId remoteUserId, string socketName)
+        {
+            if (P2PHandle == null || remoteUserId == null || !remoteUserId.IsValid()) return;
+            if (Time.unscaledTime < m_NextRttProbeTime) return;
+            m_NextRttProbeTime = Time.unscaledTime + 0.5f;
+
+            SendRawRttPacket(remoteUserId, socketName, RttTagPing, Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void SendRawRttPacket(ProductUserId remoteUserId, string socketName, byte tag, double timestamp)
+        {
+            if (P2PHandle == null || remoteUserId == null || !remoteUserId.IsValid()) return;
+            m_RttScratch[0] = tag;
+            long bits = BitConverter.DoubleToInt64Bits(timestamp);
+            for (int i = 0; i < 8; i++) m_RttScratch[1 + i] = (byte)((bits >> (i * 8)) & 0xFF);
+
+            var options = new SendPacketOptions
+            {
+                LocalUserId = LocalUserId,
+                RemoteUserId = remoteUserId,
+                SocketId = new SocketId { SocketName = socketName },
+                AllowDelayedDelivery = false,
+                Channel = RttChannel,
+                Reliability = PacketReliability.UnreliableUnordered,
+                Data = new ArraySegment<byte>(m_RttScratch, 0, RttPayloadSize),
+            };
+            P2PHandle.SendPacket(ref options);
+        }
+
+        private bool TryHandleRttPacket(ProductUserId remoteUserId, string socketName, byte channel, byte[] data, uint bytesWritten)
+        {
+            if (channel != RttChannel || bytesWritten < RttPayloadSize) return false;
+            byte tag = data[0];
+            long bits = 0;
+            for (int i = 0; i < 8; i++) bits |= ((long)data[1 + i]) << (i * 8);
+            double sentAt = BitConverter.Int64BitsToDouble(bits);
+
+            if (tag == RttTagPing)
+            {
+                // Phản hồi Pong NGAY LẬP TỨC tại tầng transport (không chờ Netcode Tick hay frame kế tiếp!)
+                SendRawRttPacket(remoteUserId, socketName, RttTagPong, sentAt);
+            }
+            else if (tag == RttTagPong)
+            {
+                double rttMs = (Time.realtimeSinceStartupAsDouble - sentAt) * 1000.0;
+                if (rttMs >= 0.0 && rttMs < 10000.0)
+                {
+                    ulong measured = (ulong)Mathf.Max(1, Mathf.RoundToInt((float)rttMs));
+                    // Làm mượt nhẹ (ưu tiên giá trị thấp hơn để loại nhiễu chờ frame cục bộ)
+                    if (m_PeerRttMs.TryGetValue(remoteUserId, out ulong prev) && prev > 0)
+                    {
+                        m_PeerRttMs[remoteUserId] = measured < prev
+                            ? (ulong)Mathf.RoundToInt(prev * 0.35f + measured * 0.65f)
+                            : (ulong)Mathf.RoundToInt(prev * 0.7f + measured * 0.3f);
+                    }
+                    else
+                    {
+                        m_PeerRttMs[remoteUserId] = measured;
+                    }
+                }
+            }
+            return true;
+        }
+
         /// <summary>
         /// Tries to recieve a packet from any user.
         /// </summary>
@@ -1161,6 +1249,12 @@ namespace Blocks.Gameplay.Core
                 channel = 0;
                 packet = null;
                 return false;
+            }
+
+            if (result == Result.Success && TryHandleRttPacket(remoteUserId, socketName, channel, packet, bytesWritten))
+            {
+                // Đã xử lý gói RTT nội bộ trên channel 1; đọc tiếp gói gameplay nếu có trong queue
+                return TryReceivePacket(out remoteUserId, out socketName, out channel, out packet);
             }
 
             // Packet is smaller than expected
@@ -1387,6 +1481,10 @@ namespace Blocks.Gameplay.Core
         private void OnConnectionEstablishedNotification(ref OnPeerConnectionEstablishedInfo data)
         {
             Debug.Assert(data.LocalUserId == LocalUserId);
+            if (data.RemoteUserId != null && data.RemoteUserId.IsValid())
+            {
+                m_PeerNetworkType[data.RemoteUserId] = data.NetworkType;
+            }
             Log($"EOSTransportManager.OnConnectionEstablishedNotification: Connection established with remote peer '{LoggingUtils.Redact(data.RemoteUserId)}' " +
                 $"on socket '{data.SocketId?.SocketName}' | type={data.ConnectionType} network={data.NetworkType}");
         }
