@@ -247,7 +247,7 @@ namespace Blocks.Gameplay.Core
 
         public const float TopStoreX = -310f;   // CỬA HÀNG: x -310..-475
         public const float TopCoinX = -485f;    // Coins:    x -485..-645
-        public const float TopHomeX = -655f;    // TRANG CHỦ (Lobby3DManager): x -655..-820
+        public const float TopHomeX = -1419f;   // TRANG CHỦ (Lobby3DManager): x -1419..-1584
 
         private void BindOrBuildLobbyTriggers()
         {
