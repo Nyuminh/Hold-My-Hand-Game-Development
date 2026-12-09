@@ -130,10 +130,15 @@ public class AutoSessionStarter : MonoBehaviour
                 net.gameObject.AddComponent<RoleBasedSpawner>();
             }
 
+            // Gắn trực tiếp với GameManager để màn hình load (sessionUI) tắt đúng lúc khi Host kết nối
+            Blocks.Gameplay.Core.GameManager.Instance?.AttachDirectLanSession();
+
             // Listen trên 0.0.0.0 để mọi máy trong LAN / Wi-Fi / Radmin VPN đều kết nối trực tiếp được
             transport.SetConnectionData("127.0.0.1", m_DirectPort, "0.0.0.0");
             if (!net.StartHost())
                 throw new System.InvalidOperationException($"Không thể mở Host LAN tại cổng {m_DirectPort}.");
+
+            Blocks.Gameplay.Core.GameManager.Instance?.AttachDirectLanSession();
 
             Debug.Log($"[AutoSessionStarter] Host LAN đã sẵn sàng tại {m_DirectIp}:{m_DirectPort} (ping ~1-5ms).");
 
@@ -182,11 +187,16 @@ public class AutoSessionStarter : MonoBehaviour
             if (transport == null)
                 throw new System.InvalidOperationException("Không tìm thấy UnityTransport trên NetworkManager.");
 
+            // Gắn trực tiếp với GameManager để màn hình load (sessionUI) tự ẩn khi Client kết nối thành công
+            Blocks.Gameplay.Core.GameManager.Instance?.AttachDirectLanSession();
+
             string targetIp = string.IsNullOrWhiteSpace(m_DirectIp) ? "127.0.0.1" : m_DirectIp;
             Debug.Log($"[AutoSessionStarter] Client đang kết nối trực tiếp LAN tới {targetIp}:{m_DirectPort}...");
             transport.SetConnectionData(targetIp, m_DirectPort);
             if (!net.StartClient())
                 throw new System.InvalidOperationException($"Không thể kết nối Client LAN tới {targetIp}:{m_DirectPort}.");
+
+            Blocks.Gameplay.Core.GameManager.Instance?.AttachDirectLanSession();
 
             Debug.Log($"[AutoSessionStarter] Client LAN đã bắt đầu kết nối tới {targetIp}:{m_DirectPort}!");
             Destroy(gameObject);
@@ -204,15 +214,16 @@ public class AutoSessionStarter : MonoBehaviour
     {
         try 
         {
-            Debug.Log($"[AutoSessionStarter] Host đang tạo Multiplayer Session (region ưu tiên: {PreferredRelayRegion})...");
+            Debug.Log($"[AutoSessionStarter] Host đang tạo Multiplayer Session (region ưu tiên: {PreferredRelayRegion}, UDP)...");
             ISession session;
+            var relayNetOpts = new NetworkOptions { RelayProtocol = RelayProtocol.UDP };
             try
             {
                 var options = new SessionOptions { 
                     MaxPlayers = 2, 
                     Name = $"Game_{Random.Range(1000,9999)}",
                     Type = "default-session"
-                }.WithRelayNetwork(PreferredRelayRegion);
+                }.WithRelayNetwork(PreferredRelayRegion).WithNetworkOptions(relayNetOpts);
                 session = await MultiplayerService.Instance.CreateSessionAsync(options);
             }
             catch (System.Exception regionEx)
@@ -222,7 +233,7 @@ public class AutoSessionStarter : MonoBehaviour
                     MaxPlayers = 2, 
                     Name = $"Game_{Random.Range(1000,9999)}",
                     Type = "default-session"
-                }.WithRelayNetwork();
+                }.WithRelayNetwork().WithNetworkOptions(relayNetOpts);
                 session = await MultiplayerService.Instance.CreateSessionAsync(fallbackOptions);
             }
             
@@ -291,7 +302,8 @@ public class AutoSessionStarter : MonoBehaviour
                 // Đợi thêm để SDK nội bộ hoàn tất cleanup Lobby session cũ
                 await Task.Delay(2000);
 
-                var joinOptions = new JoinSessionOptions { Type = "default-session" };
+                var joinOptions = new JoinSessionOptions { Type = "default-session" }
+                    .WithNetworkOptions(new NetworkOptions { RelayProtocol = RelayProtocol.UDP });
                 
                 // Thử join với retry
                 int maxRetries = 3;

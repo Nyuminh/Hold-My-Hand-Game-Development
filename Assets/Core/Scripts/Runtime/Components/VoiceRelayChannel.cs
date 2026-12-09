@@ -17,7 +17,7 @@ namespace Blocks.Gameplay.Core
     /// </summary>
     internal sealed class VoiceRelayChannel : IDisposable
     {
-        private const string ConnectionType = "dtls";
+        private const string ConnectionType = "udp";
         private const string PreferredRelayRegion = "asia-southeast1";
         private const float RetryDelay = 5f;
         // Relay drops a player after 10 s without traffic; UTP pings every 3 s but only while the driver is

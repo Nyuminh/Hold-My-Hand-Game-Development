@@ -67,6 +67,8 @@ namespace Blocks.Gameplay.Core
 
         private SessionObserver m_SessionObserver;
         private bool m_IsLevelContinuation;
+        private bool m_SessionSetupStarted;
+        private bool m_DirectCallbacksRegistered;
         private const string k_PlayerNameKey = "_player_name";
 
         #endregion
@@ -157,11 +159,32 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
-            NetworkManager.Singleton.OnClientConnectedCallback += ClientConnected;
-            NetworkManager.Singleton.OnClientDisconnectCallback += ClientDisconnected;
+            RegisterDirectCallbacks();
             // A network scene transition preserves the connection; no new connect callback is raised.
             if (NetworkManager.Singleton.IsListening && NetworkManager.Singleton.IsClient)
                 ClientConnected(NetworkManager.Singleton.LocalClientId);
+        }
+
+        private void RegisterDirectCallbacks()
+        {
+            if (m_DirectCallbacksRegistered || NetworkManager.Singleton == null) return;
+            NetworkManager.Singleton.OnClientConnectedCallback += ClientConnected;
+            NetworkManager.Singleton.OnClientDisconnectCallback += ClientDisconnected;
+            m_DirectCallbacksRegistered = true;
+        }
+
+        /// <summary>
+        /// Gắn callback trực tiếp cho chế độ LAN / Direct IP (khi không đi qua Unity Multiplayer Session)
+        /// để ẩn màn hình đồng bộ sessionUI và hoàn tất setup player + WaitRoom.
+        /// </summary>
+        public void AttachDirectLanSession()
+        {
+            RegisterDirectCallbacks();
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening &&
+                (NetworkManager.Singleton.IsConnectedClient || NetworkManager.Singleton.IsHost))
+            {
+                ClientConnected(NetworkManager.Singleton.LocalClientId);
+            }
         }
 
         #endregion
@@ -193,7 +216,9 @@ namespace Blocks.Gameplay.Core
         private void ClientConnected(ulong clientId)
         {
             // Only process when the local client connects
-            if (clientId != NetworkManager.Singleton.LocalClientId) return;
+            if (NetworkManager.Singleton == null || clientId != NetworkManager.Singleton.LocalClientId) return;
+            if (m_SessionSetupStarted) return;
+            m_SessionSetupStarted = true;
 
             // Register for stat depletion events (e.g., player death)
             if (onStatDepleted != null)
@@ -286,6 +311,8 @@ namespace Blocks.Gameplay.Core
                 Debug.LogError("[GameManager] OnSessionAdded called with null session.", this);
                 return;
             }
+            if (m_SessionSetupStarted) return;
+            m_SessionSetupStarted = true;
 
             // Subscribe to session removal events
             session.RemovedFromSession += OnRemovedFromSession;

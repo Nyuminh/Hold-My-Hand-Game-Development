@@ -18,7 +18,9 @@ namespace Blocks.Gameplay.Core
         [SerializeField, Range(0.5f, 0.99f)] private float farClipFraction = 0.9f;
 
         private MeshFilter m_MeshFilter;
+        private Renderer m_Renderer;
         private Camera m_Camera;
+        private bool m_IsCloudOrStarLayer;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -41,12 +43,28 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        private void Awake() => m_MeshFilter = GetComponent<MeshFilter>();
+        private void Awake()
+        {
+            m_MeshFilter = GetComponent<MeshFilter>();
+            m_Renderer = GetComponent<Renderer>();
+            m_IsCloudOrStarLayer = gameObject.name == CloudsName || gameObject.name == StarsName;
+        }
 
         private void LateUpdate()
         {
             if (m_Camera == null || !m_Camera.isActiveAndEnabled) m_Camera = Camera.main;
             if (m_Camera == null || m_MeshFilter == null || m_MeshFilter.sharedMesh == null) return;
+
+            // Tắt mây/sao khi đang ở trong sương mù dày (tránh lỗi shader mây đổi màu đen-đỏ-vàng khi thu hẹp farClipPlane)
+            if (m_IsCloudOrStarLayer && m_Renderer != null)
+            {
+                bool hideInDenseFog = RenderSettings.fog && RenderSettings.fogDensity > 0.01f;
+                if (m_Renderer.enabled == hideInDenseFog)
+                {
+                    m_Renderer.enabled = !hideInDenseFog;
+                }
+                if (hideInDenseFog) return;
+            }
 
             // Mesh is a rounded cube: farthest vertex is ~3% beyond the axis extent.
             float meshRadius = m_MeshFilter.sharedMesh.bounds.extents.x * 1.04f;

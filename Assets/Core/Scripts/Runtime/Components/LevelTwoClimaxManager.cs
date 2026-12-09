@@ -23,7 +23,11 @@ namespace Blocks.Gameplay.Core
         private Color originalColor;
         private Camera cachedCamera;
         private float originalFarClip = -1f;
-        private bool wasInMarsh;
+        private CameraClearFlags originalClearFlags;
+        private Color originalBgColor;
+        private bool cameraDefaultsCaptured;
+        private bool usingFogBackdrop;
+        private const float PrewarmFogDensity = 0.0001f;
         private static readonly Color MarshFogColor = new Color(0.65f, 0.7f, 0.73f);
         public bool Completed => completed.Value;
         public bool Docked => docked.Value;
@@ -44,24 +48,26 @@ namespace Blocks.Gameplay.Core
         {
             originalFog = RenderSettings.fog; originalDensity = RenderSettings.fogDensity;
             originalMode = RenderSettings.fogMode; originalColor = RenderSettings.fogColor;
+
+            // Bật sẵn FOG_EXP2 từ lúc load scene ở mật độ gần bằng 0 để GPU nạp/compile sẵn shader variant,
+            // giúp lúc chèo vào vùng sương mù không bị khựng khung hình (và không làm giảm FPS).
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = MarshFogColor;
+            RenderSettings.fogDensity = originalFog ? originalDensity : PrewarmFogDensity;
         }
         private void Update()
         {
             if (!IsSpawned) return;
             bool inMarsh = boat != null && boat.transform.position.z > 150 && boat.transform.position.z < 216;
-            if (inMarsh != wasInMarsh)
-            {
-                wasInMarsh = inMarsh;
-                RenderSettings.fog = inMarsh || originalFog;
-                RenderSettings.fogMode = inMarsh ? FogMode.ExponentialSquared : originalMode;
-                RenderSettings.fogColor = inMarsh ? MarshFogColor : originalColor;
-            }
-            float density = inMarsh ? Mathf.Lerp(0.065f, 0.005f, ((west.Lit ? 1 : 0) + (east.Lit ? 1 : 0)) / 2f) : originalDensity;
-            // Losing the sensor target is a safety failure: restore dense fog immediately.
-            // Clearing remains gradual so the successful hit has readable visual feedback.
-            float nextDensity = inMarsh && !watermill.Passed && (!west.Lit || !east.Lit)
-                ? density
-                : Mathf.MoveTowards(RenderSettings.fogDensity, density, Time.deltaTime * 0.018f);
+            float idleDensity = originalFog ? originalDensity : PrewarmFogDensity;
+            float density = inMarsh
+                ? Mathf.Lerp(0.065f, 0.005f, ((west.Lit ? 1 : 0) + (east.Lit ? 1 : 0)) / 2f)
+                : idleDensity;
+
+            // Tăng sương mượt nhưng nhanh (0.06/s) khi vào sương hoặc mất cảm biến; tan sương êm (0.018/s) khi thắp hải đăng.
+            float rate = (inMarsh && !watermill.Passed && (!west.Lit || !east.Lit)) ? 0.06f : 0.018f;
+            float nextDensity = Mathf.MoveTowards(RenderSettings.fogDensity, density, Time.deltaTime * rate);
             if (!Mathf.Approximately(RenderSettings.fogDensity, nextDensity))
             {
                 RenderSettings.fogDensity = nextDensity;
@@ -123,20 +129,39 @@ namespace Blocks.Gameplay.Core
             if (cachedCamera == null)
             {
                 cachedCamera = Camera.main;
-                if (cachedCamera != null && originalFarClip < 0f)
+                if (cachedCamera != null && !cameraDefaultsCaptured)
                 {
+                    cameraDefaultsCaptured = true;
                     originalFarClip = cachedCamera.farClipPlane;
+                    originalClearFlags = cachedCamera.clearFlags;
+                    originalBgColor = cachedCamera.backgroundColor;
                 }
             }
-            if (cachedCamera == null || originalFarClip <= 0f) return;
+            if (cachedCamera == null || !cameraDefaultsCaptured) return;
+
+            bool denseFog = inMarsh && currentDensity > 0.015f;
+
+            // Khi sương mù dày, dùng nền SolidColor trùng màu sương để hòa liền mạch và tắt mây (tránh viền cắt trời xanh).
+            if (denseFog && !usingFogBackdrop)
+            {
+                usingFogBackdrop = true;
+                cachedCamera.clearFlags = CameraClearFlags.SolidColor;
+                cachedCamera.backgroundColor = MarshFogColor;
+            }
+            else if (!denseFog && usingFogBackdrop)
+            {
+                usingFogBackdrop = false;
+                cachedCamera.clearFlags = originalClearFlags;
+                cachedCamera.backgroundColor = originalBgColor;
+            }
 
             // Khi sương mù dày, rút ngắn farClipPlane để GPU không vẽ Terrain/cây cối xa bị sương che khuất.
-            float targetFar = inMarsh && currentDensity > 0.02f
-                ? Mathf.Min(originalFarClip, Mathf.Lerp(220f, 115f, Mathf.InverseLerp(0.02f, 0.065f, currentDensity)))
+            float targetFar = denseFog
+                ? Mathf.Min(originalFarClip, Mathf.Lerp(220f, 115f, Mathf.InverseLerp(0.015f, 0.065f, currentDensity)))
                 : originalFarClip;
             if (Mathf.Abs(cachedCamera.farClipPlane - targetFar) > 0.5f)
             {
-                cachedCamera.farClipPlane = Mathf.MoveTowards(cachedCamera.farClipPlane, targetFar, Time.deltaTime * 250f);
+                cachedCamera.farClipPlane = Mathf.MoveTowards(cachedCamera.farClipPlane, targetFar, Time.deltaTime * 350f);
             }
         }
 
@@ -144,7 +169,12 @@ namespace Blocks.Gameplay.Core
         {
             RenderSettings.fog = originalFog; RenderSettings.fogDensity = originalDensity;
             RenderSettings.fogMode = originalMode; RenderSettings.fogColor = originalColor;
-            if (cachedCamera != null && originalFarClip > 0f) cachedCamera.farClipPlane = originalFarClip;
+            if (cachedCamera != null && cameraDefaultsCaptured)
+            {
+                cachedCamera.farClipPlane = originalFarClip;
+                cachedCamera.clearFlags = originalClearFlags;
+                cachedCamera.backgroundColor = originalBgColor;
+            }
             base.OnDestroy();
         }
         private void OnGUI()
