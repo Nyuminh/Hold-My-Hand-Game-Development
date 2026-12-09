@@ -21,6 +21,10 @@ namespace Blocks.Gameplay.Core
         private float originalDensity;
         private FogMode originalMode;
         private Color originalColor;
+        private Camera cachedCamera;
+        private float originalFarClip = -1f;
+        private bool wasInMarsh;
+        private static readonly Color MarshFogColor = new Color(0.65f, 0.7f, 0.73f);
         public bool Completed => completed.Value;
         public bool Docked => docked.Value;
         public void RestoreCheckpoint(bool arrived, bool finished)
@@ -45,15 +49,24 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned) return;
             bool inMarsh = boat != null && boat.transform.position.z > 150 && boat.transform.position.z < 216;
-            RenderSettings.fog = inMarsh || originalFog;
-            RenderSettings.fogMode = inMarsh ? FogMode.ExponentialSquared : originalMode;
-            RenderSettings.fogColor = inMarsh ? new Color(0.65f, 0.7f, 0.73f) : originalColor;
+            if (inMarsh != wasInMarsh)
+            {
+                wasInMarsh = inMarsh;
+                RenderSettings.fog = inMarsh || originalFog;
+                RenderSettings.fogMode = inMarsh ? FogMode.ExponentialSquared : originalMode;
+                RenderSettings.fogColor = inMarsh ? MarshFogColor : originalColor;
+            }
             float density = inMarsh ? Mathf.Lerp(0.065f, 0.005f, ((west.Lit ? 1 : 0) + (east.Lit ? 1 : 0)) / 2f) : originalDensity;
             // Losing the sensor target is a safety failure: restore dense fog immediately.
             // Clearing remains gradual so the successful hit has readable visual feedback.
-            RenderSettings.fogDensity = inMarsh && !watermill.Passed && (!west.Lit || !east.Lit)
+            float nextDensity = inMarsh && !watermill.Passed && (!west.Lit || !east.Lit)
                 ? density
                 : Mathf.MoveTowards(RenderSettings.fogDensity, density, Time.deltaTime * 0.018f);
+            if (!Mathf.Approximately(RenderSettings.fogDensity, nextDensity))
+            {
+                RenderSettings.fogDensity = nextDensity;
+            }
+            UpdateMarshCameraClipPlane(inMarsh, nextDensity);
             if (IsServer)
             {
                 if (watermill.Passed && boat.HasCoopCrew && harbor.bounds.Contains(boat.transform.position)) docked.Value = true;
@@ -105,10 +118,33 @@ namespace Blocks.Gameplay.Core
             CampaignProgress.Select(CampaignProgress.Level(destination), 0);
             NetworkManager.gameObject.AddComponent<LevelOneSceneTransition>().Begin(NetworkManager, destination);
         }
+        private void UpdateMarshCameraClipPlane(bool inMarsh, float currentDensity)
+        {
+            if (cachedCamera == null)
+            {
+                cachedCamera = Camera.main;
+                if (cachedCamera != null && originalFarClip < 0f)
+                {
+                    originalFarClip = cachedCamera.farClipPlane;
+                }
+            }
+            if (cachedCamera == null || originalFarClip <= 0f) return;
+
+            // Khi sương mù dày, rút ngắn farClipPlane để GPU không vẽ Terrain/cây cối xa bị sương che khuất.
+            float targetFar = inMarsh && currentDensity > 0.02f
+                ? Mathf.Min(originalFarClip, Mathf.Lerp(220f, 115f, Mathf.InverseLerp(0.02f, 0.065f, currentDensity)))
+                : originalFarClip;
+            if (Mathf.Abs(cachedCamera.farClipPlane - targetFar) > 0.5f)
+            {
+                cachedCamera.farClipPlane = Mathf.MoveTowards(cachedCamera.farClipPlane, targetFar, Time.deltaTime * 250f);
+            }
+        }
+
         public override void OnDestroy()
         {
             RenderSettings.fog = originalFog; RenderSettings.fogDensity = originalDensity;
             RenderSettings.fogMode = originalMode; RenderSettings.fogColor = originalColor;
+            if (cachedCamera != null && originalFarClip > 0f) cachedCamera.farClipPlane = originalFarClip;
             base.OnDestroy();
         }
         private void OnGUI()

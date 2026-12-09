@@ -52,6 +52,16 @@ namespace Blocks.Gameplay.Core
 
             CarveChannel(ground, bed, deepBedY);
 
+            // Tắt đổ bóng thừa cho các mặt nước transparent để giảm tải GPU trong màn chèo thuyền
+            foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            {
+                if (r != null && (r.name == "Water" || r.name.StartsWith("Water ") || r.name.StartsWith("Water_")))
+                {
+                    if (r.name.StartsWith("Water_Lily")) continue;
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+            }
+
             // Filter out trees inside the river channel
             bed.treeInstances = bed.treeInstances.Where(tree =>
             {

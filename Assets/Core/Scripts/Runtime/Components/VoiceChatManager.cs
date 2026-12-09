@@ -237,9 +237,17 @@ namespace Blocks.Gameplay.Core
         private void SendFrame(byte[] frame)
         {
             m_DiagSent++;
-            // Relay voice channel: the only path in the Lobby. In game it doubles as a backup path;
-            // the receiver drops the duplicate by sequence number.
-            m_Relay.Send(frame, FrameBytes);
+            // Tách voice sang kênh Relay riêng để không làm nghẽn băng thông và tăng ping của Netcode gameplay.
+            // Chỉ fallback sang CustomMessagingManager nếu kênh VoiceRelay chưa có peer kết nối.
+            if (m_Relay.IsReady && m_Relay.HasPeer)
+            {
+                m_Relay.Send(frame, FrameBytes);
+                return;
+            }
+            if (m_Relay.IsReady)
+            {
+                m_Relay.Send(frame, FrameBytes);
+            }
             var network = NetworkManager.Singleton;
             if (!NetcodeReady || network != m_RegisteredNetworkManager) return;
             using (var writer = new FastBufferWriter(FrameBytes, Allocator.Temp))

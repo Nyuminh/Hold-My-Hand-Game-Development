@@ -18,6 +18,7 @@ namespace Blocks.Gameplay.Core
     internal sealed class VoiceRelayChannel : IDisposable
     {
         private const string ConnectionType = "dtls";
+        private const string PreferredRelayRegion = "asia-southeast1";
         private const float RetryDelay = 5f;
         // Relay drops a player after 10 s without traffic; UTP pings every 3 s but only while the driver is
         // updated. If Update stalled longer than this (Editor importing scripts, window in background,
@@ -174,7 +175,16 @@ namespace Blocks.Gameplay.Core
             m_Busy = true;
             try
             {
-                var allocation = await RelayService.Instance.CreateAllocationAsync(1);
+                Allocation allocation;
+                try
+                {
+                    allocation = await RelayService.Instance.CreateAllocationAsync(1, PreferredRelayRegion);
+                }
+                catch (Exception regionEx)
+                {
+                    Debug.LogWarning($"[VoiceRelay] Region {PreferredRelayRegion} unavailable ({regionEx.Message}), falling back to auto QoS.");
+                    allocation = await RelayService.Instance.CreateAllocationAsync(1);
+                }
                 string code = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId);
                 if (generation != m_Generation) return;
                 var data = allocation.ToRelayServerData(ConnectionType);

@@ -106,6 +106,14 @@ namespace Blocks.Gameplay.Core
         private Slider m_VoiceThresholdSlider;
         private Button m_MusicToggleButton;
         private Slider m_MusicSlider;
+
+        // Top bar (below music controls) — Network Mode (Relay vs LAN Direct IP)
+        private const string PrefUseLanDirect = "HMH.UseLanDirect";
+        private const string PrefLanHostIp = "HMH.LanHostIp";
+        private GameObject m_NetModeBar;
+        private Button m_NetModeToggleButton;
+        private TMP_InputField m_LanIpInput;
+        private bool m_UseLanDirect;
         private Slider m_VoiceVolumeSlider;
 
         // Bottom left — session list
@@ -488,6 +496,7 @@ namespace Blocks.Gameplay.Core
                 if (label != null) label.text = "Độ nhạy mic";
             }
             BuildMusicControls();
+            BuildNetworkModeControls();
             FixSliderVisuals(m_VoiceThresholdSlider);
             FixSliderVisuals(m_VoiceVolumeSlider);
             FixSliderVisuals(m_MusicSlider);
@@ -792,6 +801,7 @@ namespace Blocks.Gameplay.Core
             if (m_VoiceSettingsPanel != null) m_VoiceSettingsPanel.SetActive(false);
             if (m_MainButtonsPanel != null) m_MainButtonsPanel.SetActive(true);
             if (m_LobbyButtonsPanel != null) m_LobbyButtonsPanel.SetActive(false);
+            if (m_NetModeBar != null) m_NetModeBar.SetActive(false);
             if (m_JoinCodePanel != null) m_JoinCodePanel.SetActive(false);
             if (m_TutorialDialogPanel != null) m_TutorialDialogPanel.SetActive(false);
             if (m_RoomInfoPanel != null) m_RoomInfoPanel.SetActive(false);
@@ -814,6 +824,8 @@ namespace Blocks.Gameplay.Core
             RefreshVoiceUI();
             if (m_MainButtonsPanel != null) m_MainButtonsPanel.SetActive(false);
             if (m_LobbyButtonsPanel != null) m_LobbyButtonsPanel.SetActive(true);
+            if (m_NetModeBar != null) m_NetModeBar.SetActive(true);
+            RefreshNetworkModeUI();
             if (m_JoinCodePanel != null) m_JoinCodePanel.SetActive(false);
             if (m_TutorialDialogPanel != null) m_TutorialDialogPanel.SetActive(false);
             if (m_RoomInfoPanel != null) m_RoomInfoPanel.SetActive(true);
@@ -1551,12 +1563,23 @@ namespace Blocks.Gameplay.Core
                     throw new InvalidOperationException("Màn " + level + " đang tạm tắt.");
                 var data = CampaignLobbyData();
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "InGame");
+                string lanIp = GetSelectedLanIp();
+                if (m_UseLanDirect)
+                {
+                    data[AutoSessionStarter.NetModeKey] = new DataObject(DataObject.VisibilityOptions.Public, "lan");
+                    data[AutoSessionStarter.LanIpKey] = new DataObject(DataObject.VisibilityOptions.Public, lanIp);
+                    data[AutoSessionStarter.LanPortKey] = new DataObject(DataObject.VisibilityOptions.Public, AutoSessionStarter.DefaultLanPort.ToString());
+                }
+                else
+                {
+                    data[AutoSessionStarter.NetModeKey] = new DataObject(DataObject.VisibilityOptions.Public, "relay");
+                }
                 var options = new UpdateLobbyOptions { Data = data };
                 await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, options);
                 StopPolling();
                 _ = RemoveSocialRoomAsync();
 
-                ShowToast("Đang nạp chỉ số và Load Game Scene...");
+                ShowToast(m_UseLanDirect ? $"Đang mở phòng LAN ({lanIp})..." : "Đang nạp chỉ số và Load Game Scene...");
 
                 // Đảm bảo chỉ số nhân vật đã được nạp từ Backend trước khi load scene
                 await CharacterStatsService.EnsureLoadedAsync();
@@ -1565,7 +1588,10 @@ namespace Blocks.Gameplay.Core
                 GameObject bootstrapper = new GameObject("AutoSessionBootstrapper");
                 DontDestroyOnLoad(bootstrapper);
                 var starter = bootstrapper.AddComponent<AutoSessionStarter>();
-                starter.Setup(true, m_CurrentLobbyId);
+                if (m_UseLanDirect)
+                    starter.SetupDirectIp(true, m_CurrentLobbyId, lanIp, AutoSessionStarter.DefaultLanPort);
+                else
+                    starter.Setup(true, m_CurrentLobbyId);
 
                 CampaignProgress.Select(level, checkpoint);
                 SceneManager.LoadScene(CampaignProgress.Scene(level));
@@ -1794,6 +1820,126 @@ namespace Blocks.Gameplay.Core
             RefreshMusicUI();
         }
 
+        private void BuildNetworkModeControls()
+        {
+            if (lobbyCanvas == null || m_VoiceSettingsButton == null) return;
+
+            m_UseLanDirect = PlayerPrefs.GetInt(PrefUseLanDirect, 0) == 1;
+            string detectedIp = AutoSessionStarter.DetectLocalLanIp();
+            string savedIp = PlayerPrefs.GetString(PrefLanHostIp, "");
+            string initialIp = string.IsNullOrWhiteSpace(savedIp) ? detectedIp : savedIp;
+
+            m_NetModeBar = new GameObject("network-mode-controls", typeof(RectTransform), typeof(Image));
+            var rect = (RectTransform)m_NetModeBar.transform;
+            rect.SetParent(lobbyCanvas.transform, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = new Vector2(0f, -74f);
+            rect.sizeDelta = new Vector2(372f, 40f);
+
+            var background = m_NetModeBar.GetComponent<Image>();
+            var panelImage = m_VoiceSettingsPanel != null ? m_VoiceSettingsPanel.GetComponent<Image>() : null;
+            if (panelImage != null)
+            {
+                background.sprite = panelImage.sprite;
+                background.type = panelImage.type;
+                background.color = panelImage.color;
+            }
+            else background.color = new Color(0f, 0f, 0f, 0.55f);
+
+            m_NetModeToggleButton = Instantiate(m_VoiceSettingsButton, rect);
+            m_NetModeToggleButton.name = "net-mode-toggle-button";
+            m_NetModeToggleButton.onClick.RemoveAllListeners();
+            for (int i = 0; i < m_NetModeToggleButton.onClick.GetPersistentEventCount(); i++)
+                m_NetModeToggleButton.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+            PlaceInBar(m_NetModeToggleButton.transform, new Vector2(6f, 4f), new Vector2(174f, 32f));
+            var toggleLabel = m_NetModeToggleButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (toggleLabel != null)
+            {
+                var labelRect = toggleLabel.rectTransform;
+                labelRect.anchorMin = Vector2.zero;
+                labelRect.anchorMax = Vector2.one;
+                labelRect.offsetMin = labelRect.offsetMax = Vector2.zero;
+                toggleLabel.enableAutoSizing = true;
+                toggleLabel.fontSizeMax = 14f;
+                toggleLabel.fontSizeMin = 10f;
+            }
+            m_NetModeToggleButton.onClick.AddListener(() =>
+            {
+                if (!m_IsHost)
+                {
+                    ShowToast("Chỉ chủ phòng mới đổi được chế độ mạng Relay / LAN.");
+                    return;
+                }
+                m_UseLanDirect = !m_UseLanDirect;
+                PlayerPrefs.SetInt(PrefUseLanDirect, m_UseLanDirect ? 1 : 0);
+                PlayerPrefs.Save();
+                RefreshNetworkModeUI();
+                ShowToast(m_UseLanDirect
+                    ? $"Đã bật LAN Direct IP ({GetSelectedLanIp()}) — ping ~1-5ms cùng Wi-Fi/LAN."
+                    : "Đã chuyển về Unity Relay (Singapore).");
+            });
+
+            if (m_JoinCodeInput != null)
+            {
+                m_LanIpInput = Instantiate(m_JoinCodeInput, rect);
+                m_LanIpInput.name = "lan-ip-input";
+                m_LanIpInput.onValueChanged.RemoveAllListeners();
+                m_LanIpInput.onEndEdit.RemoveAllListeners();
+                PlaceInBar(m_LanIpInput.transform, new Vector2(186f, 4f), new Vector2(180f, 32f));
+                m_LanIpInput.characterLimit = 45;
+                m_LanIpInput.contentType = TMP_InputField.ContentType.Standard;
+                m_LanIpInput.text = initialIp;
+                if (m_LanIpInput.textComponent != null)
+                {
+                    m_LanIpInput.textComponent.fontSize = 13f;
+                    m_LanIpInput.textComponent.alignment = TextAlignmentOptions.Center;
+                }
+                if (m_LanIpInput.placeholder is TMP_Text ph)
+                {
+                    ph.text = detectedIp;
+                    ph.fontSize = 12f;
+                }
+                m_LanIpInput.onEndEdit.AddListener(val =>
+                {
+                    string cleaned = string.IsNullOrWhiteSpace(val) ? AutoSessionStarter.DetectLocalLanIp() : val.Trim();
+                    m_LanIpInput.SetTextWithoutNotify(cleaned);
+                    PlayerPrefs.SetString(PrefLanHostIp, cleaned);
+                    PlayerPrefs.Save();
+                });
+            }
+
+            m_NetModeBar.SetActive(false);
+            RefreshNetworkModeUI();
+        }
+
+        private string GetSelectedLanIp()
+        {
+            string val = m_LanIpInput != null ? m_LanIpInput.text?.Trim() : null;
+            return string.IsNullOrWhiteSpace(val) ? AutoSessionStarter.DetectLocalLanIp() : val;
+        }
+
+        private void RefreshNetworkModeUI()
+        {
+            if (m_NetModeToggleButton != null)
+            {
+                m_NetModeToggleButton.interactable = m_IsHost;
+                var label = m_NetModeToggleButton.GetComponentInChildren<TextMeshProUGUI>(true);
+                if (label != null)
+                {
+                    label.text = m_UseLanDirect ? "Mạng: LAN (Direct IP)" : "Mạng: Relay (Online)";
+                }
+                SetButtonColor(m_NetModeToggleButton, m_UseLanDirect
+                    ? new Color(0.14f, 0.56f, 0.42f)
+                    : new Color(0.22f, 0.28f, 0.38f));
+            }
+            if (m_LanIpInput != null)
+            {
+                m_LanIpInput.gameObject.SetActive(m_UseLanDirect && m_IsHost);
+                m_LanIpInput.interactable = m_IsHost;
+            }
+        }
+
         /// <summary>
         /// The scene's slider handles carry an anchoredPosition offset (x = 110). Slider only moves the
         /// handle's anchors to the value, so that offset kept the knob 110 px right of the real value.
@@ -1895,7 +2041,20 @@ namespace Blocks.Gameplay.Core
                         GameObject bootstrapper = new GameObject("AutoSessionBootstrapper");
                         DontDestroyOnLoad(bootstrapper);
                         var starter = bootstrapper.AddComponent<AutoSessionStarter>();
-                        starter.Setup(false, m_CurrentLobbyId);
+                        bool isLanMode = lobby.Data.TryGetValue(AutoSessionStarter.NetModeKey, out var netModeObj) &&
+                                         string.Equals(netModeObj.Value, "lan", StringComparison.OrdinalIgnoreCase);
+                        if (isLanMode)
+                        {
+                            string lanIp = lobby.Data.TryGetValue(AutoSessionStarter.LanIpKey, out var ipObj) ? ipObj.Value : "127.0.0.1";
+                            ushort lanPort = lobby.Data.TryGetValue(AutoSessionStarter.LanPortKey, out var portObj) && ushort.TryParse(portObj.Value, out var parsedPort)
+                                ? parsedPort
+                                : AutoSessionStarter.DefaultLanPort;
+                            starter.SetupDirectIp(false, m_CurrentLobbyId, lanIp, lanPort);
+                        }
+                        else
+                        {
+                            starter.Setup(false, m_CurrentLobbyId);
+                        }
 
                         int level = lobby.Data.TryGetValue("campaignScene", out var selectedScene) ? CampaignProgress.Level(selectedScene.Value) : 1;
                         if (level == 0) level = 1;
@@ -2053,6 +2212,7 @@ namespace Blocks.Gameplay.Core
             // Swap: Chỉ Host mới được phép Swap (vì chỉ Host mới có quyền update Unity Lobby)
             if (m_SwapRoleButton != null)
                 m_SwapRoleButton.interactable = m_IsHost;
+            RefreshNetworkModeUI();
         }
 
         private void ShowToast(string message)
