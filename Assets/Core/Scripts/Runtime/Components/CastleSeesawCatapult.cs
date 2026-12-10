@@ -131,9 +131,12 @@ namespace Blocks.Gameplay.Core
                 seesawBeam.localRotation = m_BeamBaseRotation * Quaternion.Euler(m_CurrentTiltAngle, 0f, 0f);
             }
 
-            // 2. Hướng dẫn rõ ràng khi đứng gần bập bênh
+            // 2. Hướng dẫn rõ ràng khi đứng gần bập bênh (ẩn nếu Con đã lên ban công hoặc đã gạt cần xong)
             m_ShowPrompt = false;
-            if (anyPlayerNear != null && !m_IsLaunchingArc && m_LaunchCooldown <= 0f)
+            var courtyard = FindFirstObjectByType<CastleCourtyardCoopController>();
+            bool balconyDone = courtyard != null && courtyard.IsBalconyUnlocked;
+            bool childAlreadyOnBalcony = anyChildInScene != null && anyChildInScene.transform.position.y > 27.5f;
+            if (!balconyDone && !childAlreadyOnBalcony && anyPlayerNear != null && !m_IsLaunchingArc && m_LaunchCooldown <= 0f)
             {
                 m_ShowPrompt = true;
                 if (dadOnPad != null && childOnPad == null)

@@ -94,7 +94,12 @@ namespace Blocks.Gameplay.Core
         private Transform sunSealPillar;
         private Transform moonSealPillar;
         private LineRenderer sunSealBeam;
+        private LineRenderer sunSealBeamCore;
         private LineRenderer moonSealBeam;
+        private LineRenderer moonSealBeamCore;
+        private LineRenderer leverToSunConduit;
+        private LineRenderer leverToMoonConduit;
+        private TMPro.TextMeshPro leverSignLabel;
 
         private Vector3 gateInitialPos;
         private Vector3 gateTargetPos;
@@ -362,7 +367,7 @@ namespace Blocks.Gameplay.Core
 
             if (playerNear)
             {
-                ShowPrompt("👦 [E] Gạt Cần Khóa Xích Hoàng Gia để mở khóa 2 Bệ Cổ Ngữ!", new Color(1f, 0.88f, 0.2f), 0.25f);
+                ShowPrompt("⚡ 👦 [E] Gạt Cần Cấp Năng Lượng cho 2 Bàn Mặt Trời (Vàng) & Mặt Trăng (Xanh) bên dưới!", new Color(1f, 0.90f, 0.25f), 0.25f);
 
                 if (IsInteractPressed())
                 {
@@ -460,6 +465,11 @@ namespace Blocks.Gameplay.Core
                 balconyRuneLight.color = new Color(0.3f, 1f, 0.5f);
                 balconyRuneLight.intensity = 4.0f;
             }
+            if (leverSignLabel != null)
+            {
+                leverSignLabel.text = "POWER ON!\nACTIVATE SUN & MOON ALTARS BELOW";
+                leverSignLabel.color = new Color(0.45f, 1f, 0.62f);
+            }
         }
 
         private void EnsureSealPillarsFound()
@@ -476,35 +486,113 @@ namespace Blocks.Gameplay.Core
             }
             if (sunSealPillar != null && sunSealBeam == null)
             {
-                sunSealBeam = CreateSealBeam(sunSealPillar, "Sun_Seal_EnergyBeam", new Color(1f, 0.84f, 0.22f));
+                sunSealBeam = CreateSealBeam(sunSealPillar, "Sun_Seal_EnergyBeam", new Color(1f, 0.78f, 0.18f, 0.55f), 0.24f, 0.18f);
+                sunSealBeamCore = CreateSealBeam(sunSealPillar, "Sun_Seal_EnergyBeam_Core", new Color(1f, 0.96f, 0.78f, 0.92f), 0.08f, 0.06f);
             }
             if (moonSealPillar != null && moonSealBeam == null)
             {
-                moonSealBeam = CreateSealBeam(moonSealPillar, "Moon_Seal_EnergyBeam", new Color(0.25f, 0.92f, 1f));
+                moonSealBeam = CreateSealBeam(moonSealPillar, "Moon_Seal_EnergyBeam", new Color(0.20f, 0.88f, 1f, 0.55f), 0.24f, 0.18f);
+                moonSealBeamCore = CreateSealBeam(moonSealPillar, "Moon_Seal_EnergyBeam_Core", new Color(0.82f, 0.98f, 1f, 0.92f), 0.08f, 0.06f);
+            }
+            if (balconyLever != null)
+            {
+                if (leverSignLabel == null)
+                {
+                    var signT = balconyLever.Find("Lever_Sign_Label");
+                    if (signT != null) leverSignLabel = signT.GetComponent<TMPro.TextMeshPro>();
+                }
+                if (leverToSunConduit == null)
+                {
+                    leverToSunConduit = CreateSealBeam(balconyLever, "Lever_To_Sun_Conduit", new Color(1f, 0.35f, 0.22f, 0.38f), 0.10f, 0.08f);
+                }
+                if (leverToMoonConduit == null)
+                {
+                    leverToMoonConduit = CreateSealBeam(balconyLever, "Lever_To_Moon_Conduit", new Color(1f, 0.35f, 0.22f, 0.38f), 0.10f, 0.08f);
+                }
             }
         }
 
-        private LineRenderer CreateSealBeam(Transform pillar, string beamName, Color col)
+        private LineRenderer CreateSealBeam(Transform pillar, string beamName, Color col, float startW, float endW)
         {
             var go = new GameObject(beamName);
             go.transform.SetParent(pillar, false);
             var lr = go.AddComponent<LineRenderer>();
-            lr.positionCount = 2;
-            lr.startWidth = 0.20f;
-            lr.endWidth = 0.34f;
+            lr.positionCount = 14;
+            lr.startWidth = startW;
+            lr.endWidth = endW;
             lr.useWorldSpace = true;
-            var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
-            var mat = new Material(shader) { color = col };
+            lr.numCapVertices = 4;
+            lr.numCornerVertices = 4;
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+
+            var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit")
+                      ?? Shader.Find("Particles/Standard Unlit")
+                      ?? Shader.Find("Sprites/Default")
+                      ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var mat = new Material(shader);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", col);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", col);
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f); // Transparent
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 2f);     // Additive
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.EnableKeyword("_ALPHAPREMULTIPLY_ON");
+            mat.renderQueue = 3000;
+
             lr.material = mat;
             lr.startColor = col;
-            lr.endColor = Color.Lerp(col, Color.white, 0.45f);
+            lr.endColor = Color.Lerp(col, Color.white, 0.25f);
             lr.enabled = false;
             return lr;
         }
 
+        private static void UpdateArcBeam(LineRenderer outer, LineRenderer core, Vector3 startPos, Vector3 endPos, bool active, float phaseOffset)
+        {
+            if (outer != null) outer.enabled = active;
+            if (core != null) core.enabled = active;
+            if (!active) return;
+
+            const int count = 14;
+            Vector3 mid = (startPos + endPos) * 0.5f + Vector3.up * 0.65f;
+            float tNow = Time.time * 3.8f + phaseOffset;
+            float pulse = 1f + Mathf.Sin(tNow * 1.4f) * 0.14f;
+
+            if (outer != null)
+            {
+                outer.widthMultiplier = pulse;
+                if (outer.positionCount != count) outer.positionCount = count;
+            }
+            if (core != null)
+            {
+                core.widthMultiplier = 0.9f + Mathf.Sin(tNow * 2.1f) * 0.18f;
+                if (core.positionCount != count) core.positionCount = count;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                float u = i / (float)(count - 1);
+                float inv = 1f - u;
+                // Quadratic Bezier arc từ tâm quả cầu pha lê xuống đúng tâm bệ đá
+                Vector3 p = inv * inv * startPos + 2f * inv * u * mid + u * u * endPos;
+                float env = Mathf.Sin(u * Mathf.PI); // 0 ở 2 đầu để bám khít quả cầu & bệ đá
+                p.y += Mathf.Sin(u * 10f - tNow) * 0.045f * env;
+
+                if (outer != null) outer.SetPosition(i, p);
+                if (core != null) core.SetPosition(i, p);
+            }
+        }
+
         private void AnimateSealPillars()
         {
-            Vector3 daisTarget = centerDais != null ? centerDais.position + Vector3.up * 0.65f : new Vector3(0f, 25.0f, -118.5f);
+            Vector3 sunTarget = fatherPlate != null
+                ? fatherPlate.position + Vector3.up * 0.14f
+                : (centerDais != null ? centerDais.position + new Vector3(-2.2f, 0.22f, 0f) : new Vector3(-2.2f, 24.5f, -118.5f));
+            Vector3 moonTarget = childPlate != null
+                ? childPlate.position + Vector3.up * 0.14f
+                : (centerDais != null ? centerDais.position + new Vector3(2.2f, 0.22f, 0f) : new Vector3(2.2f, 24.5f, -118.5f));
 
             if (sunSealPillar != null)
             {
@@ -513,15 +601,9 @@ namespace Blocks.Gameplay.Core
                 if (core != null) core.Rotate(Vector3.up, speed * Time.deltaTime, Space.World);
                 var ring = sunSealPillar.Find("Rune_Ring");
                 if (ring != null) ring.Rotate(Vector3.up, -speed * 0.7f * Time.deltaTime, Space.World);
-                if (sunSealBeam != null)
-                {
-                    sunSealBeam.enabled = IsSunSealLit;
-                    if (IsSunSealLit)
-                    {
-                        sunSealBeam.SetPosition(0, sunSealPillar.position + Vector3.up * 2.25f);
-                        sunSealBeam.SetPosition(1, daisTarget);
-                    }
-                }
+
+                Vector3 sunOrigin = core != null ? core.position : sunSealPillar.position + Vector3.up * 1.32f;
+                UpdateArcBeam(sunSealBeam, sunSealBeamCore, sunOrigin, sunTarget, IsSunSealLit, 0f);
             }
 
             if (moonSealPillar != null)
@@ -531,14 +613,50 @@ namespace Blocks.Gameplay.Core
                 if (core != null) core.Rotate(Vector3.up, speed * Time.deltaTime, Space.World);
                 var ring = moonSealPillar.Find("Rune_Ring");
                 if (ring != null) ring.Rotate(Vector3.up, -speed * 0.7f * Time.deltaTime, Space.World);
-                if (moonSealBeam != null)
+
+                Vector3 moonOrigin = core != null ? core.position : moonSealPillar.position + Vector3.up * 1.32f;
+                UpdateArcBeam(moonSealBeam, moonSealBeamCore, moonOrigin, moonTarget, IsMoonSealLit, 2.1f);
+            }
+
+            // Dây dẫn năng lượng nối từ Cần Gạt Ban Công xuống 2 Bàn Tế Mặt Trời & Mặt Trăng
+            if (balconyLever != null)
+            {
+                bool powered = IsBalconyUnlocked;
+                Color sunCol = powered ? new Color(1f, 0.82f, 0.22f, 0.65f) : new Color(0.95f, 0.25f, 0.18f, 0.32f);
+                Color moonCol = powered ? new Color(0.22f, 0.90f, 1f, 0.65f) : new Color(0.95f, 0.25f, 0.18f, 0.32f);
+
+                if (leverToSunConduit != null && sunSealPillar != null)
                 {
-                    moonSealBeam.enabled = IsMoonSealLit;
-                    if (IsMoonSealLit)
+                    var sunCry = balconyLever.Find("Lever_Sun_Crystal");
+                    Vector3 fromPos = sunCry != null ? sunCry.position : balconyLever.position + new Vector3(-0.45f, 0.62f, 0f);
+                    var sunCore = sunSealPillar.Find("Rune_Core");
+                    Vector3 toPos = sunCore != null ? sunCore.position : sunSealPillar.position + Vector3.up * 1.32f;
+
+                    leverToSunConduit.startColor = sunCol;
+                    leverToSunConduit.endColor = sunCol;
+                    if (leverToSunConduit.material != null)
                     {
-                        moonSealBeam.SetPosition(0, moonSealPillar.position + Vector3.up * 2.25f);
-                        moonSealBeam.SetPosition(1, daisTarget);
+                        if (leverToSunConduit.material.HasProperty("_BaseColor")) leverToSunConduit.material.SetColor("_BaseColor", sunCol);
+                        if (leverToSunConduit.material.HasProperty("_Color")) leverToSunConduit.material.SetColor("_Color", sunCol);
                     }
+                    UpdateArcBeam(leverToSunConduit, null, fromPos, toPos, true, 0.7f);
+                }
+
+                if (leverToMoonConduit != null && moonSealPillar != null)
+                {
+                    var moonCry = balconyLever.Find("Lever_Moon_Crystal");
+                    Vector3 fromPos = moonCry != null ? moonCry.position : balconyLever.position + new Vector3(0.45f, 0.62f, 0f);
+                    var moonCore = moonSealPillar.Find("Rune_Core");
+                    Vector3 toPos = moonCore != null ? moonCore.position : moonSealPillar.position + Vector3.up * 1.32f;
+
+                    leverToMoonConduit.startColor = moonCol;
+                    leverToMoonConduit.endColor = moonCol;
+                    if (leverToMoonConduit.material != null)
+                    {
+                        if (leverToMoonConduit.material.HasProperty("_BaseColor")) leverToMoonConduit.material.SetColor("_BaseColor", moonCol);
+                        if (leverToMoonConduit.material.HasProperty("_Color")) leverToMoonConduit.material.SetColor("_Color", moonCol);
+                    }
+                    UpdateArcBeam(leverToMoonConduit, null, fromPos, toPos, true, 1.5f);
                 }
             }
         }

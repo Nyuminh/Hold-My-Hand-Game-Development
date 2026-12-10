@@ -69,6 +69,13 @@ namespace Blocks.Gameplay.Core
 
         private List<CharacterController> attachedPlayers = new List<CharacterController>();
         private List<Vector3> playerOffsetsOnDeck = new List<Vector3>();
+        private List<Quaternion> playerLocalRotsOnDeck = new List<Quaternion>();
+        private List<Animator> attachedAnimators = new List<Animator>();
+
+        private Transform redPlate0;
+        private Transform redPlate1;
+        private float bothOnRedPlatesTimer = 0f;
+        private string boardingStatusPrompt = "";
 
         // Procedural Fireworks, Sky Lanterns, Burner Flame & Golden-Hour Cinema
         private List<ParticleSystem> proceduralFireworks = new List<ParticleSystem>();
@@ -107,6 +114,10 @@ namespace Blocks.Gameplay.Core
         private void Start()
         {
             mainCam = Camera.main;
+            var p0 = GameObject.Find("Zephyr_Plate_0");
+            var p1 = GameObject.Find("Zephyr_Plate_1");
+            if (p0 != null) redPlate0 = p0.transform;
+            if (p1 != null) redPlate1 = p1.transform;
             FindAirshipPropellersAndLights();
             CreateProceduralFireworksLaunchers();
             CreateAirshipTakeoffVFX();
@@ -274,11 +285,15 @@ namespace Blocks.Gameplay.Core
             foreach (var t in allTransforms)
             {
                 if (t == null || t == airshipFlightRoot) continue;
+                // Không kéo theo cầu dẫn cố định ở bến tàu
+                if (t.name.Contains("ChasmBridge") || t.name.Contains("Boarding_Gangway") || t.name.Contains("Approach_Beacon"))
+                    continue;
                 bool isZephyrPart = (t == transform) || t.name.StartsWith("Zephyr_");
-                // Bao gồm cả các rương/đạo cụ đặt trực tiếp trên sàn Zephyr_Deck (không bị rớt lại trên không)
-                bool isDeckProp = !isZephyrPart && t.name == "Chest" &&
-                    Mathf.Abs(t.position.y - deckCenter.y) < 3.0f &&
-                    Vector2.Distance(new Vector2(t.position.x, t.position.z), new Vector2(deckCenter.x, deckCenter.z)) < 8.5f;
+                // Bao gồm cả các rương/thảm/đạo cụ đặt trực tiếp trên sàn Zephyr_Deck (không bị rớt lại trên không)
+                bool isDeckProp = !isZephyrPart &&
+                    (t.name.Contains("Chest") || t.name.Contains("Carpet") || t.name.Contains("Rug")) &&
+                    Mathf.Abs(t.position.y - deckCenter.y) < 3.5f &&
+                    Vector2.Distance(new Vector2(t.position.x, t.position.z), new Vector2(deckCenter.x, deckCenter.z)) < 9.5f;
 
                 if (isZephyrPart || isDeckProp)
                 {
@@ -514,15 +529,96 @@ namespace Blocks.Gameplay.Core
             return mat;
         }
 
+        private bool IsCharacterOnRedPad(Transform t)
+        {
+            if (t == null) return false;
+            Vector3 p = t.position;
+            const float padRadius = 1.65f;
+            const float maxDy = 2.4f;
+
+            if (redPlate0 != null)
+            {
+                if (Mathf.Abs(p.y - redPlate0.position.y) <= maxDy &&
+                    Vector2.Distance(new Vector2(p.x, p.z), new Vector2(redPlate0.position.x, redPlate0.position.z)) <= padRadius)
+                    return true;
+            }
+            if (redPlate1 != null)
+            {
+                if (Mathf.Abs(p.y - redPlate1.position.y) <= maxDy &&
+                    Vector2.Distance(new Vector2(p.x, p.z), new Vector2(redPlate1.position.x, redPlate1.position.z)) <= padRadius)
+                    return true;
+            }
+            // Fallback nếu chưa tìm thấy 2 tấm đỏ
+            if (redPlate0 == null && redPlate1 == null)
+            {
+                return Mathf.Abs(p.y - transform.position.y) <= 2.5f &&
+                       Vector2.Distance(new Vector2(p.x, p.z), new Vector2(transform.position.x, transform.position.z)) <= 2.8f;
+            }
+            return false;
+        }
+
+        private void Update()
+        {
+            if (isLocalVictoryTriggered || isCutsceneActive)
+            {
+                boardingStatusPrompt = "";
+                return;
+            }
+
+            // Chỉ kiểm tra khi có ít nhất 1 nhân vật ở gần boong phi thuyền
+            Vector3 deckCenter = transform.position;
+            var allCharacters = FindObjectsByType<CharacterController>();
+            bool dadOnRed = false;
+            bool childOnRed = false;
+            bool anyNearDeck = false;
+
+            for (int i = 0; i < allCharacters.Length; i++)
+            {
+                var cc = allCharacters[i];
+                if (cc == null || !cc.gameObject.activeInHierarchy) continue;
+
+                float distToDeck = Vector3.Distance(cc.transform.position, deckCenter);
+                if (distToDeck < 14f) anyNearDeck = true;
+                if (distToDeck > 10f) continue;
+
+                string n = cc.gameObject.name.ToLowerInvariant();
+                bool isChild = n.Contains("child") || n.Contains("son") || n.Contains("con");
+                bool isDad = n.Contains("dad") || n.Contains("father") || n.Contains("cha") || !isChild;
+
+                if (IsCharacterOnRedPad(cc.transform))
+                {
+                    if (isChild) childOnRed = true;
+                    else if (isDad) dadOnRed = true;
+                }
+            }
+
+            if (dadOnRed && childOnRed)
+            {
+                bothOnRedPlatesTimer += Time.deltaTime;
+                boardingStatusPrompt = "🎈 CẢ HAI CHA CON ĐÃ SẴN SÀNG! KHINH KHÍ CẦU ĐANG CẤT CÁNH...";
+                if (bothOnRedPlatesTimer >= 0.35f)
+                {
+                    boardingStatusPrompt = "";
+                    TriggerVictoryCelebration();
+                }
+            }
+            else
+            {
+                bothOnRedPlatesTimer = 0f;
+                if (dadOnRed && !childOnRed)
+                    boardingStatusPrompt = "🎈 👨 Ba đã lên bục đỏ! Đang chờ 👦 Con cùng bước lên bục đỏ để cất cánh!";
+                else if (childOnRed && !dadOnRed)
+                    boardingStatusPrompt = "🎈 👦 Con đã lên bục đỏ! Đang chờ 👨 Ba cùng bước lên bục đỏ để cất cánh!";
+                else if (anyNearDeck)
+                    boardingStatusPrompt = "🎈 Cả 👨 Ba và 👦 Con cùng bước lên 2 BỤC ĐỎ trên boong để khinh khí cầu cất cánh!";
+                else
+                    boardingStatusPrompt = "";
+            }
+        }
+
         private void OnTriggerEnter(Collider other)
         {
-            if (isLocalVictoryTriggered || isCutsceneActive) return;
-
-            var movement = other.GetComponent<CoreMovement>() ?? other.GetComponentInParent<CoreMovement>();
-            if (movement != null)
-            {
-                TriggerVictoryCelebration();
-            }
+            // Điều kiện cất cánh được kiểm soát chặt trong Update(): bắt buộc CẢ Cha và Con đều đứng lên 2 bục đỏ!
         }
 
         public void TriggerVictoryCelebration()
@@ -817,38 +913,75 @@ namespace Blocks.Gameplay.Core
             UISoundManager.PlayConfirm();
         }
 
+        private static void ForceAnimatorIdle(Animator anim)
+        {
+            if (anim == null || !anim.isActiveAndEnabled) return;
+            foreach (var p in anim.parameters)
+            {
+                switch (p.type)
+                {
+                    case AnimatorControllerParameterType.Float:
+                        if (p.name.Contains("Speed") || p.name.Contains("Velocity") || p.name.Contains("Move") || p.name.Contains("Input"))
+                            anim.SetFloat(p.name, 0f);
+                        break;
+                    case AnimatorControllerParameterType.Bool:
+                        if (p.name.Contains("Grounded"))
+                            anim.SetBool(p.name, true);
+                        else if (p.name.Contains("Jump") || p.name.Contains("Fall") || p.name.Contains("Run") || p.name.Contains("Sprint") || p.name.Contains("Move") || p.name.Contains("Walk"))
+                            anim.SetBool(p.name, false);
+                        break;
+                }
+            }
+        }
+
         private void AttachPlayersToDeck()
         {
             attachedPlayers.Clear();
             playerOffsetsOnDeck.Clear();
+            playerLocalRotsOnDeck.Clear();
+            attachedAnimators.Clear();
 
             var allCharacters = FindObjectsByType<CharacterController>();
             Vector3 centerDeck = transform.position;
 
             foreach (var cc in allCharacters)
             {
-                if (cc != null && Vector3.Distance(cc.transform.position, centerDeck) < 30.0f)
+                if (cc != null && cc.gameObject.activeInHierarchy && Vector3.Distance(cc.transform.position, centerDeck) < 30.0f)
                 {
-                    // Vô hiệu hóa điều khiển và trọng lực rơi
+                    // Vô hiệu hóa toàn bộ di chuyển, input và trọng lực để 2 cha con đứng yên trang trọng trên boong
                     var movement = cc.GetComponent<CoreMovement>();
-                    if (movement != null)
+                    if (movement != null) movement.enabled = false;
+
+                    var rb = cc.GetComponent<Rigidbody>();
+                    if (rb != null)
                     {
-                        movement.enabled = false;
+                        rb.isKinematic = true;
+                        rb.linearVelocity = Vector3.zero;
+                        rb.angularVelocity = Vector3.zero;
                     }
+
+#if ENABLE_INPUT_SYSTEM
+                    var pi = cc.GetComponent<PlayerInput>();
+                    if (pi != null) pi.enabled = false;
+#endif
                     cc.enabled = false;
+
+                    // Quay mặt 2 cha con hướng về mũi phi thuyền (+Z) đứng ngay ngắn
+                    cc.transform.rotation = Quaternion.LookRotation(Vector3.forward, Vector3.up);
 
                     attachedPlayers.Add(cc);
                     if (airshipFlightRoot != null)
                     {
-                        Vector3 localOffset = airshipFlightRoot.InverseTransformPoint(cc.transform.position);
-                        playerOffsetsOnDeck.Add(localOffset);
+                        playerOffsetsOnDeck.Add(airshipFlightRoot.InverseTransformPoint(cc.transform.position));
+                        playerLocalRotsOnDeck.Add(Quaternion.Inverse(airshipFlightRoot.rotation) * cc.transform.rotation);
                     }
 
-                    // Kích hoạt animation mừng rỡ nếu có
+                    // Đưa nhân vật về trạng thái đứng yên (Idle) hoàn toàn
                     var anim = cc.GetComponentInChildren<Animator>();
                     if (anim != null)
                     {
-                        anim.SetFloat("Speed", 0f);
+                        ForceAnimatorIdle(anim);
+                        attachedAnimators.Add(anim);
                     }
                 }
             }
@@ -856,7 +989,7 @@ namespace Blocks.Gameplay.Core
 
         private void LateUpdate()
         {
-            // Cập nhật vị trí 2 nhân vật theo mặt sàn khinh khí cầu chính xác 100%
+            // Cập nhật vị trí, hướng & giữ trạng thái Idle cho 2 nhân vật bám sát boong khinh khí cầu 100%
             if (isCutsceneActive && airshipFlightRoot != null)
             {
                 for (int i = 0; i < attachedPlayers.Count; i++)
@@ -864,7 +997,14 @@ namespace Blocks.Gameplay.Core
                     if (attachedPlayers[i] != null && i < playerOffsetsOnDeck.Count)
                     {
                         attachedPlayers[i].transform.position = airshipFlightRoot.TransformPoint(playerOffsetsOnDeck[i]);
+                        if (i < playerLocalRotsOnDeck.Count)
+                            attachedPlayers[i].transform.rotation = airshipFlightRoot.rotation * playerLocalRotsOnDeck[i];
                     }
+                }
+
+                for (int a = 0; a < attachedAnimators.Count; a++)
+                {
+                    ForceAnimatorIdle(attachedAnimators[a]);
                 }
 
                 // Cập nhật góc máy điện ảnh trong LateUpdate để thắng hoàn toàn mọi script camera nhân vật
@@ -988,6 +1128,29 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
+            if (!isCutsceneActive && !string.IsNullOrEmpty(boardingStatusPrompt))
+            {
+                GUI.depth = -150;
+                float pw = Mathf.Min(720f, Screen.width * 0.84f);
+                float ph = 46f;
+                Rect boxRect = new Rect((Screen.width - pw) * 0.5f, Screen.height - 115f, pw, ph);
+                Color oldC = GUI.color;
+                GUI.color = new Color(0.08f, 0.10f, 0.15f, 0.88f);
+                GUI.DrawTexture(boxRect, Texture2D.whiteTexture);
+                GUI.color = new Color(1f, 0.84f, 0.30f, 0.85f);
+                GUI.DrawTexture(new Rect(boxRect.x, boxRect.y, boxRect.width, 2f), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                var st = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontSize = 15,
+                    fontStyle = FontStyle.Bold,
+                    normal = { textColor = new Color(1f, 0.94f, 0.65f) }
+                };
+                GUI.Label(boxRect, boardingStatusPrompt, st);
+                GUI.color = oldC;
+            }
+
             if (!isCutsceneActive && (!showVictoryBanner || bannerAlpha <= 0.01f)) return;
 
             GUI.depth = -200;
