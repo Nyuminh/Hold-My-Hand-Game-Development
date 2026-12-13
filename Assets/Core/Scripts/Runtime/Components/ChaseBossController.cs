@@ -175,6 +175,12 @@ namespace Blocks.Gameplay.Core
                     : "Vượt qua chướng ngại vật cùng nhau và chạy về phía Lâu Đài!";
                 GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 1 · RỪNG SÂU", title, detail);
             }
+            if (state.Value == ChaseState.Waiting)
+                GameplayHudRouter.SetObjective(this, 10, "Chờ đồng đội sẵn sàng");
+            else if (state.Value == ChaseState.Chasing)
+                GameplayHudRouter.SetObjective(this, 10, "Chạy trốn khỏi quái đá theo đường mòn");
+            else if (state.Value == ChaseState.Caught)
+                GameplayHudRouter.SetObjective(this, 10, "Bị bắt! Đang quay về checkpoint...");
 
             if (GameplayHudRouter.IsAlertBannerActive)
             {

@@ -1634,6 +1634,19 @@ namespace Blocks.Gameplay.Core
 
             float dist = GetDistanceToPlayer(localPlayer.transform.position);
 
+            if (!isMeOnBoat)
+            {
+                bool seatFree = IsPlayerDad(localPlayer) ? m_DadPlayer == null : m_ChildPlayer == null;
+                if (seatFree && dist <= boardInteractionRadius + GameplayHudRouter.WorldPromptPreviewDistance)
+                    GameplayHudRouter.SetWorldPrompt(this, transform.position + Vector3.up * 1.6f, "E",
+                        IsPlayerDad(localPlayer) ? "lên thuyền (Ba chèo)" : "lên thuyền (Con lái)", ready: dist <= boardInteractionRadius);
+            }
+            else if (m_IsGroundedOnLand)
+                GameplayHudRouter.PlayerWorldPrompt(this, localPlayer.transform, "E", "xuống thuyền", priority: 30);
+            else if (Mathf.Abs(m_CurrentSpeed) < 1f) // only while the boat sits still, so it never nags mid-river
+                GameplayHudRouter.PlayerWorldPrompt(this, localPlayer.transform, isMeDadOnBoat ? "Space" : "A / D",
+                    isMeDadOnBoat ? "chèo thuyền" : "bẻ lái", hold: true, priority: 5);
+
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 if (isMeOnBoat && Time.time < m_DismountBlockedUntil)

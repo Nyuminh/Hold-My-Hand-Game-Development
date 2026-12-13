@@ -23,6 +23,9 @@ namespace Blocks.Gameplay.Core
             if (IsServer)
                 foreach (var actor in LevelTwoActors.All)
                     if (!LevelOnePlayer.IsDad(actor) && crawl.bounds.Contains(actor.transform.position + Vector3.up * .4f)) crawler = actor.NetworkObjectId;
+            var local = LevelTwoActors.Local;
+            if (local != null && !LevelOnePlayer.IsDad(local))
+                GameplayHudRouter.WorldPromptNear(this, lever, local.transform, 2f, "E", "kéo cần mở cổng cho Ba", height: 1.4f);
             if (LevelTwoActors.Near(LevelTwoActors.Local, lever) && Keyboard.current?.eKey.wasPressedThisFrame == true) RequestUnlock();
         }
 

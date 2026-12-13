@@ -682,6 +682,9 @@ namespace Blocks.Gameplay.Core
             UpdateUnifiedHud();
         }
 
+        /// <summary>True while cutscenes, the escape menu or the wait room should hide gameplay overlays.</summary>
+        public bool IsOverlaySuppressed => ShouldSuppressOverlayHud();
+
         private bool ShouldSuppressOverlayHud()
         {
             if (TutorialIntroCutscene.IsAnyPlaying) return true;

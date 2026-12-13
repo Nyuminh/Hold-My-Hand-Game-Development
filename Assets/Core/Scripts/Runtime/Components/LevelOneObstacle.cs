@@ -63,15 +63,24 @@ namespace Blocks.Gameplay.Core
                 if (local != null && Contains(local.transform.position)) InteractRpc();
             }
             Present();
-            if (boss.State == ChaseState.Chasing && GameplayHudRouter.IsUnifiedHudActive)
+            if (boss.State == ChaseState.Chasing)
             {
                 var local = LocalPlayer();
                 if (local != null)
                 {
-                    GameplayHudRouter.SetContinuousQuest(this, 30, "MÀN 1 · RỪNG SÂU", ObstacleTitle(), Hint(local));
+                    if (GameplayHudRouter.IsUnifiedHudActive)
+                        GameplayHudRouter.SetContinuousQuest(this, 30, "MÀN 1 · RỪNG SÂU", ObstacleTitle(), Hint(local));
+                    GameplayHudRouter.SetObjective(this, 30, Objective(local));
+                    Guide(local);
                 }
             }
         }
+
+        /// <summary>One-line goal for the top banner while the local player is inside this obstacle (null = keep the chase goal).</summary>
+        protected virtual string Objective(CorePlayerManager local) => null;
+
+        /// <summary>Publish key prompts at the spots where the local player has to press them.</summary>
+        protected virtual void Guide(CorePlayerManager local) { }
 
         protected virtual string ObstacleTitle()
         {

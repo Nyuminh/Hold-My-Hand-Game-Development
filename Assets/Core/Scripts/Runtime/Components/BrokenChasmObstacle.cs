@@ -52,6 +52,22 @@ namespace Blocks.Gameplay.Core
             if (dad != null && dad.TryGetComponent<CoopBoostThrowAbility>(out var boost) && boost.AssistedLandingTarget == landing) boost.AssistedLandingTarget = null;
         }
 
+        protected override string Objective(CorePlayerManager local)
+        {
+            if (Solved) return "Cùng nhau đi qua cầu";
+            if (Phase == 1) return "Cầu đang hạ xuống...";
+            return LevelOnePlayer.IsDad(local) ? "Tìm cách hạ cầu: ném Con qua vực" : "Tìm cách hạ cầu: qua vực và kéo cần tời";
+        }
+
+        protected override void Guide(CorePlayerManager local)
+        {
+            if (Phase != 0) return;
+            if (LevelOnePlayer.IsDad(local))
+                GameplayHudRouter.WorldPromptNear(this, throwPad, local.transform, 2f, "F", "ném Con qua vực", hold: true, height: 1.2f);
+            else
+                GameplayHudRouter.WorldPromptNear(this, lever, local.transform, 2f, "E", "hạ cầu", height: 1.4f);
+        }
+
         protected override string Hint(CorePlayerManager player) => Solved ? "Cầu đã hạ. Ba và Con cùng qua bờ bên kia." :
             LevelOnePlayer.IsDad(player) ? "Ba: đứng trên bệ, Con đứng cạnh. Giữ [F], ngắm bờ đối diện rồi thả để ném Con qua vực 6 m." :
             "Con: để Ba ném qua vực. Tiếp đất ở bờ bên kia, tới cần tời và bấm [E] hạ cầu.";

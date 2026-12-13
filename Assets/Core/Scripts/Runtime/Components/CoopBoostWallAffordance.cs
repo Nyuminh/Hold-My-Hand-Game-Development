@@ -65,6 +65,14 @@ namespace Blocks.Gameplay.Core
             {
                 targetSpotlight.enabled = dadNearby;
             }
+
+            var me = LevelTwoActors.Local;
+            if (me != null && Vector3.Distance(transform.position, me.transform.position) <= triggerDistance)
+            {
+                bool dad = LevelOnePlayer.IsDad(me);
+                GameplayHudRouter.SetObjective(this, 28, dad ? "Ném Con lên đỉnh tường để Con thả thang dây" : "Đứng cạnh Ba để được ném lên đỉnh tường");
+                if (dad) GameplayHudRouter.PlayerWorldPrompt(this, me.transform, "F", "ngắm, thả F để ném Con lên tường", hold: true);
+            }
         }
 
 #if UNITY_EDITOR

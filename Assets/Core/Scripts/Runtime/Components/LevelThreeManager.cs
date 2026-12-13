@@ -3,12 +3,24 @@ using UnityEngine.UI;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 namespace Blocks.Gameplay.Core
 {
     public sealed class LevelThreeManager : NetworkBehaviour
     {
         public CoopTetherChain tether;
+        [Tooltip("Dải lụa nối Ba và Con có được nối sẵn khi vào màn không. Người chơi bật/tắt bằng phím K.")]
+        public bool tetherOnAtStart = true;
+        const string TetherTiedNotice = "Đã nối dải lụa giữa Ba và Con. Nhấn [K] để tháo.";
+        const string TetherUntiedNotice = "Đã tháo dải lụa. Nhấn [K] để nối lại.";
+        const string TetherHint = "[K] Nối / tháo dải lụa";
+        bool? lastTetherEnabled;
+        string toastText;
+        float toastUntil;
+        float fallAt = -1f;
         public LevelThreeDrawbridgePulley bridge;
         public LevelThreeCryptCrawlGate gate;
         public CollapsingPlatform[] pillars;
@@ -89,8 +101,11 @@ namespace Blocks.Gameplay.Core
                 var legacyCanvas = objective.GetComponentInParent<Canvas>();
                 if (legacyCanvas != null && legacyCanvas.enabled) legacyCanvas.enabled = false;
                 string detail = altar != null && altar.Lit ? objective.text : progress.Value < 0 ? "Đang chờ đủ Ba và Con…" : ObjectiveText(progress.Value);
-                GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 3 · PHÁO ĐÀI", "Chinh Phục Pháo Đài", detail);
+                bool canToggle = CanToggleTether;
+                GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 3 · PHÁO ĐÀI", "Chinh Phục Pháo Đài", detail, canToggle ? TetherHint : null);
             }
+            if (IsSpawned) GameplayHudRouter.SetObjective(this, 10, ShortObjective());
+            HandleTetherToggle();
             PresentCrewAlerts();
 
             if (!IsServer || !IsSpawned) return;
@@ -98,6 +113,7 @@ namespace Blocks.Gameplay.Core
             {
                 if (!LevelTwoActors.All.Any(LevelOnePlayer.IsDad) || !LevelTwoActors.All.Any(p => !LevelOnePlayer.IsDad(p))) return;
                 ready = true;
+                tether.SetChainEnabled(tetherOnAtStart);
                 Restore(start);
                 return;
             }
@@ -111,6 +127,15 @@ namespace Blocks.Gameplay.Core
                 return;
             }
             wipeAt = -1f;
+            // Ribbon untied (K): nobody can be caught, so anyone falling into the abyss restarts the crew.
+            if (!tether.IsChainEnabled && tether.abyss != null && Time.time >= recoverAfter &&
+                LevelTwoActors.All.Any(a => tether.abyss.Below(a.transform)))
+            {
+                if (fallAt < 0f) { fallAt = Time.time + 1.5f; CrewDownRpc(); }
+                else if (Time.time >= fallAt) { fallAt = -1f; Restore(progress.Value); }
+                return;
+            }
+            fallAt = -1f;
             if (tether.CrewIsFalling || Time.time < recoverAfter) return;
             if (UpdateChildRescueTimer()) return;
             int enabledStage = NextStage(progress.Value);
@@ -123,6 +148,47 @@ namespace Blocks.Gameplay.Core
                 case 3: if (altar.Lit) progress.Value = 4; break;
             }
         }
+        bool CanToggleTether => IsSpawned && tether != null && tether.IsSpawned && progress.Value >= 0 &&
+            (endingDirector == null || !endingDirector.HasStarted) && !tether.CrewIsFalling;
+
+        /// <summary>K: either player ties/unties the silk ribbon between Dad and Child (server-authoritative).</summary>
+        void HandleTetherToggle()
+        {
+            if (tether == null || !tether.IsSpawned) return;
+            bool pressed = false;
+#if ENABLE_INPUT_SYSTEM
+            pressed = Keyboard.current != null && Keyboard.current.kKey.wasPressedThisFrame;
+#else
+            pressed = Input.GetKeyDown(KeyCode.K);
+#endif
+            // Send the explicit target state so simultaneous presses on both peers can't cancel out.
+            if (pressed && CanToggleTether) tether.SetChainEnabled(!tether.IsChainEnabled);
+
+            bool enabled = tether.IsChainEnabled;
+            if (lastTetherEnabled.HasValue && lastTetherEnabled.Value != enabled && CanToggleTether)
+            {
+                toastText = enabled ? TetherTiedNotice : TetherUntiedNotice;
+                toastUntil = Time.unscaledTime + 2.5f;
+                if (GameplayHudRouter.IsUnifiedHudActive) GameplayHudRouter.PushNotice(toastText, 2.5f);
+                UISoundManager.PlayClick();
+            }
+            lastTetherEnabled = enabled;
+        }
+
+        string ShortObjective()
+        {
+            if (altar != null && altar.Lit) return "Cùng nhau bước vào Cổng Ánh Sáng";
+            switch (progress.Value)
+            {
+                case 0: return "Tìm cách hạ cầu: Ba ném Con qua vực, Con quay tời";
+                case 1: return "Con chui qua khe bên phải, kéo cần mở cổng cho Ba";
+                case 2: return "Cùng nhảy qua năm cọc đá trước khi chúng sụp";
+                case 3: return "Né bánh răng và con lắc, Ba lên bệ trái, Con lên bệ phải";
+                case 4: return "Cùng nhau bước vào Cổng Ánh Sáng";
+                default: return "Chờ đủ Ba và Con...";
+            }
+        }
+
         void PresentPortalObjective()
         {
             if (objective == null || altar == null || !altar.Lit || (endingDirector != null && endingDirector.HasStarted)) return;
@@ -164,7 +230,7 @@ namespace Blocks.Gameplay.Core
         string CrewAlertText()
         {
             if (Time.unscaledTime < crewDownUntil) return "Một người đã ngã xuống! Cả đội quay lại checkpoint...";
-            if (!IsSpawned || hangDeadline.Value < 0) return null;
+            if (!IsSpawned || hangDeadline.Value < 0 || !tether.IsChainEnabled) return null;
             int left = Mathf.Max(0, Mathf.CeilToInt((float)(hangDeadline.Value - NetworkManager.ServerTime.Time)));
             return $"Con đang rơi! Ba giữ [G] kéo Con lên — còn {left} giây";
         }
@@ -179,9 +245,11 @@ namespace Blocks.Gameplay.Core
         void OnGUI()
         {
             if (GameplayHudRouter.IsUnifiedHudActive) return;
+            var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            if (toastText != null && Time.unscaledTime < toastUntil)
+                GUI.Box(new Rect((Screen.width - 620) * 0.5f, Screen.height * 0.2f, 620, 48), GameLocalization.Tr(toastText), style);
             string text = CrewAlertText();
             if (text == null) return;
-            var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), GameLocalization.Tr(text), style);
         }
 
@@ -217,6 +285,7 @@ namespace Blocks.Gameplay.Core
             index = NextStage(index);
             recoverAfter = Time.time + 1;
             wipeAt = -1f;
+            fallAt = -1f;
             hangDeadline.Value = -1;
             progress.Value = index;
             tether.ResetForCheckpoint();

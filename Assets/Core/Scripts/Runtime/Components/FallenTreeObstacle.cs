@@ -56,6 +56,23 @@ namespace Blocks.Gameplay.Core
             if (Phase != 1 && brace != null) { Destroy(brace); brace = null; }
         }
 
+        protected override string Objective(CorePlayerManager local)
+        {
+            if (Solved) return null;
+            bool dad = LevelOnePlayer.IsDad(local);
+            if (Phase == 1) return dad ? "Giữ chặt cây gỗ cho Con chui qua" : "Chui dưới thân cây và chèn đá giữ cây";
+            return dad ? "Nâng cây gỗ đổ và cho Con chui qua" : "Chờ Ba nâng cây gỗ rồi chui qua";
+        }
+
+        protected override void Guide(CorePlayerManager local)
+        {
+            if (Solved) return;
+            if (LevelOnePlayer.IsDad(local))
+                GameplayHudRouter.WorldPromptNear(this, dadGrip, local.transform, 2.5f, "E", Phase == 1 ? "thả cây gỗ" : "nâng cây gỗ");
+            else if (Phase == 1)
+                GameplayHudRouter.WorldPromptNear(this, childWedge, local.transform, 1.8f, "E", "chèn đá giữ cây", height: 1.2f);
+        }
+
         protected override void Cleanup() { if (brace != null) Destroy(brace); brace = null; }
         protected override string Hint(CorePlayerManager player) => Solved ? "Đá đã chèn chắc! Cùng chạy tiếp." :
             LevelOnePlayer.IsDad(player) ? (Phase == 1 ? "Ba đang gồng giữ cây. Chờ Con chèn đá; [E] để buông." : "Ba: đến chỗ tay nắm, bấm [E] nâng cây.") :

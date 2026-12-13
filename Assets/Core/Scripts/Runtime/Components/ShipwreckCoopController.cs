@@ -775,6 +775,14 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
+            {
+                var me = LevelTwoActors.Local;
+                if (me != null && !string.IsNullOrEmpty(currentPrompt) && promptTimer > 0f)
+                    GameplayHudRouter.WorldPromptFromText(this, me.transform, currentPrompt);
+            }
+            if (!isChestOpened && IsAnyPlayerInShipwreckZone())
+                GameplayHudRouter.SetObjective(this, 25, !isBridgeLowered ? "Ba giữ chân thang, Con leo lên đài quan sát hạ cầu treo"
+                    : !isWheelCompleted ? "Ba xoay bánh lái thuyền trưởng một vòng để mở rương" : "Mở rương kho báu của thuyền trưởng");
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 if (IsAnyPlayerInShipwreckZone())

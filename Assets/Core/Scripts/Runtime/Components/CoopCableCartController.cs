@@ -336,6 +336,8 @@ namespace Blocks.Gameplay.Core
         {
             if (string.IsNullOrEmpty(m_Prompt)) return;
 
+            var me = LevelTwoActors.Local;
+            if (me != null && !string.IsNullOrEmpty(m_Prompt)) GameplayHudRouter.WorldPromptFromText(this, me.transform, m_Prompt);
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 string pct = $" ({Mathf.RoundToInt(cartProgress * 100f)}%)";

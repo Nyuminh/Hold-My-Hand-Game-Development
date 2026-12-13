@@ -21,6 +21,8 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned) return;
             var local = LevelTwoActors.Local;
+            if (local != null && LevelOnePlayer.IsDad(local))
+                GameplayHudRouter.WorldPromptNear(this, dadGrip, local.transform, 2.5f, "E", IsLifted ? "hạ thân cây" : "nâng thân cây");
             if (local != null && LevelOnePlayer.IsDad(local) && LevelTwoActors.Near(local, dadGrip, 2.5f) &&
                 Keyboard.current?.eKey.wasPressedThisFrame == true) ToggleLiftRpc();
 

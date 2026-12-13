@@ -75,6 +75,7 @@ namespace Blocks.Gameplay.Core
         private void Update()
         {
             if (isCompleted || isLaunched) return;
+            Guide();
 
             // 1. Kiểm tra Con bước vào vị trí ngồi trên bập bênh
             if (!isChildSeated)
@@ -85,6 +86,21 @@ namespace Blocks.Gameplay.Core
             {
                 // Khi Con đã ngồi, kiểm tra Ba dộng xuống đầu bên kia
                 CheckDadSlamAction();
+            }
+        }
+
+        private void Guide()
+        {
+            var me = LevelTwoActors.Local;
+            if (me == null || childSeatPoint == null || dadSlamPoint == null) return;
+            if (Vector3.Distance(me.transform.position, childSeatPoint.position) > 25f) return;
+            bool dad = LevelOnePlayer.IsDad(me);
+            if (!isChildSeated)
+                GameplayHudRouter.SetObjective(this, 30, dad ? "Chờ Con đứng lên đầu bập bênh" : "Đứng lên đầu bập bênh để Ba hất lên cao");
+            else
+            {
+                GameplayHudRouter.SetObjective(this, 30, dad ? "Lên mỏm đá dộng xuống bập bênh hất Con lên" : "Chờ Ba dộng bập bênh hất Con lên");
+                if (dad) GameplayHudRouter.WorldPromptNear(this, dadSlamPoint, me.transform, 2.5f, "Space", "dộng bập bênh hất Con lên");
             }
         }
 

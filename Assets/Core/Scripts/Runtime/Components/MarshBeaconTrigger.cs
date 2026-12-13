@@ -147,6 +147,10 @@ namespace Blocks.Gameplay.Core
                         ? "MỤC TIÊU 3: Cầm vô-lăng [F], lăn chuột lên/xuống (hoặc A/D) để căn tia sáng vào Mắt Ngọc Cối Xay!"
                         : "HOÀN THÀNH: Hai hải đăng đã sáng rực, sương mù tan biến! Cùng lên thuyền vượt cối xay.";
             LighthouseHud.DrawObjective(objective);
+            GameplayHudRouter.SetObjective(this, 30, !RequiredItemSocketed ? "Con nhặt Tay Quay, gắn vào bệ dưới Tháp Tây"
+                : !eastSocketed ? "Ba nâng thân cây, Con chui vào lấy Lăng Kính gắn vào Tháp Đông"
+                : !beaconsLit ? "Xoay vô-lăng chiếu tia sáng vào Mắt Ngọc Cối Xay"
+                : "Hai hải đăng đã sáng! Lên thuyền vượt cối xay nước");
         }
     }
 

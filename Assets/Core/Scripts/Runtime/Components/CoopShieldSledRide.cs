@@ -52,6 +52,21 @@ namespace Blocks.Gameplay.Core
         {
             if (isCompleted) return;
 
+            var me = LevelTwoActors.Local;
+            if (me != null && sledTransform != null && Vector3.Distance(me.transform.position, sledTransform.position) < 25f)
+            {
+                bool dad = LevelOnePlayer.IsDad(me);
+                if (!isRiding)
+                {
+                    GameplayHudRouter.SetObjective(this, 30, "Cả hai cùng lại gần xe trượt khiên");
+                    GameplayHudRouter.WorldPromptNear(this, sledTransform, me.transform, 3.5f, "F", "lên xe trượt (cần đủ 2 người)");
+                }
+                else
+                {
+                    GameplayHudRouter.SetObjective(this, 30, "Lao dốc tránh chướng ngại vật!");
+                    GameplayHudRouter.PlayerWorldPrompt(this, me.transform, dad ? "A / D" : "C", dad ? "bẻ lái" : "cúi né", hold: dad);
+                }
+            }
             if (!isRiding)
             {
                 CheckBothBoarding();

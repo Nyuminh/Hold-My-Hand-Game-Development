@@ -24,6 +24,14 @@ namespace Blocks.Gameplay.Core
         CorePlayerManager trackedDad, trackedChild;
         /// <summary>True while the chain is temporarily detached after a respawn/teleport.</summary>
         public bool IsDetached => detached;
+        [Header("Dải lụa (thay cho xích sắt)")]
+        [Tooltip("Vẽ dây nối 2 cha con dạng dải tơ lụa mềm. Tắt để dùng lại mô hình xích sắt (chainModel).")]
+        public bool silkRibbon = true;
+        [Tooltip("Vật liệu tùy chọn cho dải lụa. Để trống sẽ tự tạo vật liệu bóng mịn theo silkColor.")]
+        public Material silkMaterial;
+        public Color silkColor = new(0.80f, 0.13f, 0.22f, 1f);
+        [Range(0.02f, 0.2f)] public float silkWidth = 0.075f;
+        [Header("Xích sắt (legacy)")]
         public GameObject chainModel;
         public AudioClip clink;
         [Tooltip("Tiếng xích loop: càng căng/càng lắc càng to và gắt (3D, đặt ở giữa dây).")]
@@ -117,9 +125,27 @@ namespace Blocks.Gameplay.Core
         float recoverAt;
         float nextSound;
 
+        /// <summary>Segments currently simulated/drawn; shrinks while Dad reels the tether in.</summary>
+        public int ActiveSegments => chain?.ActiveSegments ?? 0;
+        bool wasEnabled;
+
         public override void OnNetworkSpawn()
         {
-            if (chainModel) chain = new HangingChain(transform, chainModel, Length);
+            if (silkRibbon) chain = new HangingChain(transform, silkMaterial ? silkMaterial : CreateSilkMaterial(silkColor), silkWidth, Length);
+            else if (chainModel) chain = new HangingChain(transform, chainModel, Length);
+        }
+
+        static Material CreateSilkMaterial(Color color)
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            var material = new Material(shader) { name = "Silk Ribbon (runtime)" };
+            material.color = color;
+            if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
+            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", .72f);
+            if (material.HasProperty("_Glossiness")) material.SetFloat("_Glossiness", .72f);
+            if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", 0f);
+            // The ribbon mesh already carries its own back face, so default back-face culling stays on.
+            return material;
         }
 
         public override void OnNetworkDespawn()
@@ -138,11 +164,18 @@ namespace Blocks.Gameplay.Core
         {
             if (!IsSpawned || !isChainEnabled.Value)
             {
+                wasEnabled = false;
                 FadeRattle();
                 ReleaseStance();
                 if (dad) dad.GetComponentInChildren<CoreAnimator>()?.SetPullingRope(false);
                 chain?.Hide();
                 return;
+            }
+            if (!wasEnabled)
+            {
+                // Just switched on (K): never yank players together; attach once they are settled and close enough.
+                wasEnabled = true;
+                Detach(0f);
             }
             if (!LevelOnePlayer.IsAlive(dad) || !LevelOnePlayer.IsAlive(child))
             {
@@ -287,6 +320,7 @@ namespace Blocks.Gameplay.Core
             }
             if (anchor.IsOwner && !anchor.TryGetComponent<SoloCompanionDummy>(out _))
             {
+                GameplayHudRouter.PlayerWorldPrompt(this, anchor.transform, "G", "kéo Con lên", hold: true, priority: 45);
                 bool pullPressed = false;
 #if ENABLE_INPUT_SYSTEM
                 if (Keyboard.current != null)
@@ -553,7 +587,7 @@ namespace Blocks.Gameplay.Core
         // Chạy trên mọi client từ vị trí 2 nhân vật đã đồng bộ: không cần thêm networking.
         void UpdateRattle(Vector3 a, Vector3 b, float distance)
         {
-            if (!rattleLoop) return;
+            if (!rattleLoop || silkRibbon) return; // Tiếng xích kim loại không hợp với dải lụa.
             if (!rattle)
             {
                 var go = new GameObject("ChainRattleAudio");
@@ -601,7 +635,7 @@ namespace Blocks.Gameplay.Core
         [Rpc(SendTo.Everyone)]
         void ClinkRpc()
         {
-            if (clink) GetComponent<AudioSource>().PlayOneShot(clink, .65f);
+            if (clink && !silkRibbon) GetComponent<AudioSource>().PlayOneShot(clink, .65f);
         }
     }
 }

@@ -197,6 +197,7 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (!IsSpawned || level != 2 || TutorialIntroCutscene.IsAnyPlaying) return;
+            GameplayHudRouter.SetObjective(this, 10, BoatHealth == 0 ? "Thuyền hỏng! Đang cứu hộ..." : "Cùng chèo thuyền vượt sông tới Bến Bờ Bình Minh");
 
             if (GameplayHudRouter.IsUnifiedHudActive)
             {

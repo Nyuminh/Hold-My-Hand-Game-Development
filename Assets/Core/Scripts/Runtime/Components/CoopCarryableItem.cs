@@ -56,6 +56,16 @@ namespace Blocks.Gameplay.Core
             ApplyState();
             var local = LevelTwoActors.Local;
             if (local == null || Keyboard.current == null) return;
+            string itemName = itemType == ItemType.IgnitionCrank ? "Tay Quay" : "Lăng Kính Cổ";
+            if (IsHeldBy(local))
+            {
+                if (CanSocket(local)) GameplayHudRouter.SetWorldPrompt(this, transform.position + Vector3.up * 1.2f, "F", "gắn " + itemName + " vào bệ hải đăng", priority: 30);
+                else GameplayHudRouter.PlayerWorldPrompt(this, local.transform, "G", "thả " + itemName, priority: 5);
+            }
+            else if (!IsCarried && !IsSocketed &&
+                     Vector3.Distance(local.transform.position, transform.position) <= 2.5f + GameplayHudRouter.WorldPromptPreviewDistance &&
+                     IsClosestPickup(local))
+                GameplayHudRouter.WorldPromptNear(this, transform, local.transform, 2.5f, "F", "nhặt " + itemName, height: 0.9f);
 
             if (IsHeldBy(local))
             {
