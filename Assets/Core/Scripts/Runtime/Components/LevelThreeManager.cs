@@ -25,6 +25,9 @@ namespace Blocks.Gameplay.Core
         // Server time at which the eliminated crew is revived together (-1: no crew wipe in progress).
         readonly NetworkVariable<double> crewRespawnAt = new(-1);
         bool crewWiping;
+        // Server: after Restore, wait until both revived life states have replicated back (see Update).
+        bool awaitingRevive;
+        float reviveTimeout;
         public LevelThreeDrawbridgePulley bridge;
         public LevelThreeCryptCrawlGate gate;
         public CollapsingPlatform[] pillars;
@@ -143,13 +146,24 @@ namespace Blocks.Gameplay.Core
                 if (NetworkManager.ServerTime.Time >= crewRespawnAt.Value) Restore(progress.Value);
                 return;
             }
+            if (awaitingRevive)
+            {
+                // Each owner revives its own player when PlaceCrewRpc arrives, and the client's life state
+                // replicates back a few frames later. Until then the server still sees "Eliminated":
+                // judging it now would knock the crew down again forever.
+                if (LevelTwoActors.AllPlayers.Any(IsEliminated) && Time.time < reviveTimeout) return;
+                awaitingRevive = false;
+                recoverAfter = Mathf.Max(recoverAfter, Time.time + 1f);
+            }
             // Co-op rule: if either player dies, the whole crew restarts together at the checkpoint
             // (otherwise only the dead player respawns and the other one is left hanging on the ribbon).
             if (LevelTwoActors.AllPlayers.Any(IsEliminated)) { BeginCrewWipe(); return; }
             if (Time.time < recoverAfter) return;
             // Dad pulled into the abyss, or anyone falling who is not hanging on the ribbon (untied with K,
             // or the ribbon was still detached) -> the crew is down.
-            bool anyoneInAbyss = tether.abyss != null && LevelTwoActors.All.Any(a => tether.abyss.Below(a.transform));
+            // Standing on solid ground is never "in the abyss" (a checkpoint may sit below the abyss curve).
+            bool anyoneInAbyss = tether.abyss != null &&
+                LevelTwoActors.All.Any(a => tether.abyss.Below(a.transform) && !OnGround(a.transform.position));
             if (tether.CrewIsFalling || (anyoneInAbyss && !tether.IsSuspended)) { BeginCrewWipe(); return; }
             if (UpdateChildRescueTimer()) return;
             int enabledStage = NextStage(progress.Value);
@@ -237,6 +251,16 @@ namespace Blocks.Gameplay.Core
             else
                 objective.text = "Cổng Ánh Sáng đã mở! Hai cha con hãy cùng bước qua cánh cổng.";
         }
+        static readonly RaycastHit[] GroundHits = new RaycastHit[8];
+        static bool OnGround(Vector3 feet)
+        {
+            int n = Physics.RaycastNonAlloc(feet + Vector3.up * .2f, Vector3.down, GroundHits, .7f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+                if (GroundHits[i].collider is not CharacterController) return true;
+            return false;
+        }
+
         static bool IsEliminated(CorePlayerManager actor) =>
             actor != null && actor.PlayerState != null && actor.PlayerState.LifeState == PlayerLifeState.Eliminated;
 
@@ -334,6 +358,8 @@ namespace Blocks.Gameplay.Core
             recoverAfter = Time.time + 1;
             crewWiping = false;
             crewRespawnAt.Value = -1;
+            awaitingRevive = true;
+            reviveTimeout = Time.time + 3f;
             hangDeadline.Value = -1;
             progress.Value = index;
             tether.ResetForCheckpoint();
