@@ -124,6 +124,9 @@ namespace Blocks.Gameplay.Core
         bool wasTaut;
         float recoverAt;
         float nextSound;
+        // Seconds Dad has been hauling the current catch (Child owner side); see ForceLandingAfter.
+        float haulHeld;
+        const float ForceLandingAfter = 2.5f;
 
         /// <summary>Segments currently simulated/drawn; shrinks while Dad reels the tether in.</summary>
         public int ActiveSegments => chain?.ActiveSegments ?? 0;
@@ -346,26 +349,32 @@ namespace Blocks.Gameplay.Core
                 nextSound = Time.time + .35f;
             }
 
+            // Reeling the full ribbon takes ~1.3 s. If Dad has been hauling much longer than that the Child is
+            // snagged on geometry (corner, lip, wall): lift them out anyway so a rescue can never get stuck.
+            haulHeld = hauling.Value ? haulHeld + Time.deltaTime : 0f;
+            bool forceLanding = haulHeld >= ForceLandingAfter;
+
             if (!fallen.IsOwner || !fallen.TryGetComponent<CharacterController>(out var cc) || !cc.enabled) return;
             Vector3 hand = Anchor(anchor, dadHand);
             Vector3 pivot = cliffEdge ?? hand;
             Vector3 inward = cliffEdge.HasValue ? edgeInward : Vector3.zero;
             if (inward == Vector3.zero)
                 inward = Vector3.ProjectOnPlane(anchor.transform.position - fallen.transform.position, Vector3.up).normalized;
+            if (inward == Vector3.zero) inward = -anchor.transform.forward;
             float floorY = cliffEdge?.y ?? anchor.transform.position.y;
             Vector3 feet = fallen.transform.position;
             float horizontal = Vector3.ProjectOnPlane(feet - pivot, Vector3.up).magnitude;
             float hangingLength = Mathf.Max(.25f, DeployedLength - Vector3.Distance(hand, pivot));
-            if ((hauling.Value || hangingLength < 1.5f) && feet.y >= floorY - 1.2f && horizontal < 2f)
+            if (forceLanding || ((hauling.Value || hangingLength < 1.5f) && feet.y >= floorY - 1.2f && horizontal < 2f))
             {
-                // The edge probe sits slightly outside the rock. Land a full metre inward.
-                Vector3 landing = cliffEdge.HasValue ? pivot + inward : anchor.transform.position;
-                if (Physics.Raycast(landing + Vector3.up, Vector3.down, out var top, 2f,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
-                    top.collider is not CharacterController && top.normal.y >= Mathf.Cos(cc.slopeLimit * Mathf.Deg2Rad))
+                bool found = TryFindLanding(anchor, cliffEdge, inward, cc, out var landing);
+                if (found || forceLanding)
                 {
-                    fallen.CoreMovement.SetPosition(top.point + Vector3.up * .08f);
+                    // Last resort: right next to Dad; the CharacterController resolves any small overlap.
+                    if (!found) landing = anchor.transform.position + inward * .6f + Vector3.up * .1f;
+                    fallen.CoreMovement.SetPosition(landing);
                     fallen.CoreMovement.ResetMovementForces();
+                    haulHeld = 0f;
                     FinishRpc();
                     return;
                 }
@@ -384,6 +393,12 @@ namespace Blocks.Gameplay.Core
             cc.Move(Vector3.ClampMagnitude(correction, 12f * Time.deltaTime));
         }
 
+        /// <summary>
+        /// Finds the lip of Dad's floor the ribbon hangs over. Always measured by walking Dad's own floor outward
+        /// (never from the Child, whose capsule may be pressed into a wall and would put the lip inside the rock).
+        /// When the drop is not on the straight Dad→Child line (Child almost under Dad, inner corners) the nearest
+        /// drop around Dad is used, biased toward the Child's side.
+        /// </summary>
         bool TryFindCliffEdge(Vector3 dadPos, Vector3 childPos, out Vector3 cliffEdge, out Vector3 cliffNormal)
         {
             cliffEdge = Vector3.zero;
@@ -391,76 +406,136 @@ namespace Blocks.Gameplay.Core
 
             // Xác định cao độ sàn thực tế dưới chân Ba
             float floorY = dadPos.y;
-            if (Physics.Raycast(dadPos + Vector3.up * 0.5f, Vector3.down, out var floorHit, 1.5f,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && floorHit.collider is not CharacterController)
-            {
-                floorY = floorHit.point.y;
-            }
+            if (CastSolid(dadPos + Vector3.up * 0.5f, Vector3.down, 1.5f, out var floorHit)) floorY = floorHit.point.y;
 
             // Chỉ tìm mép vực khi Con đang ở thấp hơn sàn của Ba
             if (childPos.y >= floorY - 0.25f) return false;
 
             Vector3 toChildH = new Vector3(childPos.x - dadPos.x, 0f, childPos.z - dadPos.z);
             float distH = toChildH.magnitude;
-            if (distH < 0.10f) return false;
+            Vector3 preferred = distH > .1f ? toChildH / distH : Vector3.zero;
 
-            Vector3 dir = toChildH / distH;
-
-            // Cách 1: Bắn tia ngang từ phía Con hướng vào Ba ở cao độ vách đá (floorY - 0.15m)
-            Vector3 probeStart = new Vector3(childPos.x, floorY - 0.15f, childPos.z);
-            if (Physics.Raycast(probeStart, -dir, out var hit, distH + 2.0f,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && hit.collider is not CharacterController)
+            bool found = false;
+            Vector3 bestDir = Vector3.zero;
+            float bestDistance = 0f;
+            if (preferred != Vector3.zero && TryEdgeAlong(dadPos, preferred, floorY, Mathf.Max(distH + 1f, 2f), out float direct))
             {
-                cliffNormal = hit.normal;
-                cliffEdge = new Vector3(hit.point.x, floorY + 0.035f, hit.point.z) + dir * 0.04f;
-                return true;
+                found = true; bestDir = preferred; bestDistance = direct;
             }
-
-            // Cách 2: Quét nhị phân từ vị trí Ba ra phía Con dọc mặt sàn để tìm chính xác mép sàn/gờ đá
-            float low = 0f;
-            float high = Mathf.Max(distH, Length);
-            bool foundHole = false;
-
-            // Tìm điểm ngoài rìa không còn sàn
-            for (float d = Mathf.Min(distH, 1.0f); d <= high; d += 0.5f)
+            else
             {
-                Vector3 checkP = dadPos + dir * d;
-                bool hasGround = Physics.Raycast(checkP + Vector3.up * 0.35f, Vector3.down, out var gHit, 0.7f,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
-                    gHit.collider is not CharacterController &&
-                    Mathf.Abs(gHit.point.y - floorY) < 0.35f;
-
-                if (!hasGround)
+                float bestScore = float.MaxValue;
+                for (int k = 0; k < 16; k++)
                 {
-                    high = d;
-                    low = Mathf.Max(0f, d - 0.5f);
-                    foundHole = true;
-                    break;
+                    Vector3 dir = Quaternion.Euler(0f, k * 22.5f, 0f) * Vector3.forward;
+                    if (!TryEdgeAlong(dadPos, dir, floorY, 4f, out float d)) continue;
+                    float score = d - Vector3.Dot(dir, preferred) * 1.5f;
+                    if (score < bestScore) { bestScore = score; found = true; bestDir = dir; bestDistance = d; }
                 }
             }
+            if (!found) return false;
 
-            if (foundHole)
+            cliffNormal = bestDir;
+            cliffEdge = dadPos + bestDir * (bestDistance + .04f);
+            cliffEdge.y = floorY + .035f;
+            // A thin lip or rounded rim can still overlap the pivot: lift it until it is in open air.
+            for (int i = 0; i < 8 && Blocked(cliffEdge, cliffEdge, .04f); i++) cliffEdge.y += .05f;
+            return true;
+        }
+
+        /// <summary>Walks Dad's floor along <paramref name="dir"/>; returns the distance of the last floor point before a drop.</summary>
+        static bool TryEdgeAlong(Vector3 origin, Vector3 dir, float floorY, float maxDistance, out float edge)
+        {
+            edge = 0f;
+            float low = 0f, high = -1f;
+            Vector3 previous = new Vector3(origin.x, floorY + .3f, origin.z);
+            for (float d = .25f; d <= maxDistance; d += .25f)
             {
-                for (int iter = 0; iter < 6; iter++)
-                {
-                    float mid = (low + high) * 0.5f;
-                    Vector3 midP = dadPos + dir * mid;
-                    bool hasGround = Physics.Raycast(midP + Vector3.up * 0.35f, Vector3.down, out var gHit, 0.7f,
-                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
-                        gHit.collider is not CharacterController &&
-                        Mathf.Abs(gHit.point.y - floorY) < 0.35f;
+                Vector3 p = origin + dir * d;
+                Vector3 waist = new Vector3(p.x, floorY + .3f, p.z);
+                // A wall before any drop: this is not the side the Child fell off.
+                if (CastSolid(previous, waist - previous, Vector3.Distance(previous, waist), out _)) return false;
+                previous = waist;
+                if (HasFloor(p, floorY)) { low = d; continue; }
+                high = d;
+                break;
+            }
+            if (high < 0f) return false;
+            for (int i = 0; i < 6; i++)
+            {
+                float mid = (low + high) * .5f;
+                if (HasFloor(origin + dir * mid, floorY)) low = mid; else high = mid;
+            }
+            edge = low;
+            return true;
+        }
 
-                    if (hasGround) low = mid;
-                    else high = mid;
-                }
+        static bool HasFloor(Vector3 p, float floorY) =>
+            CastSolid(new Vector3(p.x, floorY + .35f, p.z), Vector3.down, .7f, out var hit) && Mathf.Abs(hit.point.y - floorY) < .35f;
 
-                Vector3 edgePos = dadPos + dir * low;
-                edgePos.y = floorY + 0.035f;
-                cliffNormal = dir;
-                cliffEdge = edgePos + dir * 0.04f;
+        /// <summary>Safe standing spot on Dad's level: just inside the lip first, then around Dad.</summary>
+        static bool TryFindLanding(CorePlayerManager dadActor, Vector3? edge, Vector3 inward, CharacterController cc, out Vector3 spot)
+        {
+            Vector3 dadPos = dadActor.transform.position;
+            Vector3 side = Vector3.Cross(Vector3.up, inward).normalized;
+            float minY = dadPos.y - .5f;
+            float slope = Mathf.Cos(cc.slopeLimit * Mathf.Deg2Rad);
+            float radius = Mathf.Max(.1f, cc.radius);
+            float height = Mathf.Max(cc.height, radius * 2f);
+            int count = 0;
+            if (edge.HasValue)
+            {
+                Vector3 e = edge.Value;
+                LandingCandidates[count++] = e + inward;
+                LandingCandidates[count++] = e + inward * .7f;
+                LandingCandidates[count++] = e + inward + side * .7f;
+                LandingCandidates[count++] = e + inward - side * .7f;
+            }
+            LandingCandidates[count++] = dadPos + inward * .9f;
+            LandingCandidates[count++] = dadPos + side * .9f;
+            LandingCandidates[count++] = dadPos - side * .9f;
+            LandingCandidates[count++] = dadPos - inward * .9f;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 c = LandingCandidates[i];
+                if (!CastSolid(new Vector3(c.x, dadPos.y + 1.5f, c.z), Vector3.down, 3f, out var top)) continue;
+                if (top.point.y < minY || top.normal.y < slope) continue;
+                Vector3 bottom = top.point + Vector3.up * (radius + .06f);
+                Vector3 head = top.point + Vector3.up * (height - radius + .02f);
+                if (Blocked(bottom, head, radius * .9f)) continue;
+                spot = top.point + Vector3.up * .08f;
                 return true;
             }
+            spot = default;
+            return false;
+        }
 
+        static readonly Vector3[] LandingCandidates = new Vector3[8];
+        static readonly RaycastHit[] HitBuffer = new RaycastHit[16];
+        static readonly Collider[] OverlapBuffer = new Collider[16];
+
+        /// <summary>Nearest non-player hit (players' CharacterControllers are ignored, unlike a plain Raycast).</summary>
+        static bool CastSolid(Vector3 origin, Vector3 direction, float distance, out RaycastHit hit)
+        {
+            hit = default;
+            if (distance <= 0f || direction == Vector3.zero) return false;
+            int n = Physics.RaycastNonAlloc(origin, direction.normalized, HitBuffer, distance,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            bool found = false;
+            for (int i = 0; i < n; i++)
+            {
+                if (HitBuffer[i].collider is CharacterController) continue;
+                if (!found || HitBuffer[i].distance < hit.distance) { hit = HitBuffer[i]; found = true; }
+            }
+            return found;
+        }
+
+        static bool Blocked(Vector3 bottom, Vector3 top, float radius)
+        {
+            int n = Physics.OverlapCapsuleNonAlloc(bottom, top, radius, OverlapBuffer,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+                if (OverlapBuffer[i] is not CharacterController) return true;
             return false;
         }
 

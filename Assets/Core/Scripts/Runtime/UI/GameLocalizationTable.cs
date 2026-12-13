@@ -677,6 +677,8 @@ namespace Blocks.Gameplay.Core
             // Level 3 dynamic objectives & hang alert
             new PatternRule(@"^Cùng vượt năm cọc đá\. Mỗi cọc sụp sau ([\d,\.]+) giây\.$",
                 m => $"Cross the five stone pillars together. Each collapses after {m.Groups[1].Value.Replace(',', '.')}s."),
+            new PatternRule(@"^Một người đã ngã xuống! Cả đội hồi sinh sau (\d+) giây\.\.\.$",
+                m => $"Someone fell! The team respawns together in {m.Groups[1].Value}s..."),
             new PatternRule(@"^Con đang rơi! Ba giữ \[G\] kéo Con lên — còn (\d+) giây$",
                 m => $"Child is falling! Dad holds [G] to haul up — {m.Groups[1].Value}s left"),
 

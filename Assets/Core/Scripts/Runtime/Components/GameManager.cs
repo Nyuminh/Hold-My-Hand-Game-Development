@@ -23,6 +23,27 @@ namespace Blocks.Gameplay.Core
         /// </summary>
         public static GameManager Instance { get; private set; }
 
+        // Bumped each time the local player is placed at this scene's default spawn point. A campaign
+        // checkpoint restore that arrived earlier (e.g. while a slow client was still loading) gets
+        // overwritten by that placement, so the level controllers re-seat the crew after it.
+        public static int LocalPlacementCount { get; private set; }
+        public static string LocalPlacementScene { get; private set; }
+
+        /// <summary>True once per new default-spawn placement of the local player in the active scene.</summary>
+        public static bool TakeNewLocalPlacement(ref int handled)
+        {
+            if (LocalPlacementCount == handled ||
+                LocalPlacementScene != UnityEngine.SceneManagement.SceneManager.GetActiveScene().name) return false;
+            handled = LocalPlacementCount;
+            return true;
+        }
+
+        private static void MarkLocalPlacement()
+        {
+            LocalPlacementScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+            LocalPlacementCount++;
+        }
+
         [Tooltip("If true, uses Unity Multiplayer Services for session management. If false, uses NetworkManager callbacks.")]
         [SerializeField] private bool isUsingMultiplayerServices = false;
 
@@ -287,6 +308,7 @@ namespace Blocks.Gameplay.Core
                 movement.transform.rotation = GetSpawnRotation(NetworkManager.Singleton.LocalClientId);
                 movement.SetPosition(spawnPos);
                 movement.ResetMovementForces();
+                MarkLocalPlacement();
             }
 
             if (localPlayer.TryGetComponent<CoreStatsHandler>(out var coreStats))
@@ -374,6 +396,7 @@ namespace Blocks.Gameplay.Core
 
                 movement.SetPosition(spawnPos);
                 movement.ResetMovementForces();
+                MarkLocalPlacement();
             }
             else
             {

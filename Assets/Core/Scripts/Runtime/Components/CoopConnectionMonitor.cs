@@ -405,20 +405,21 @@ namespace Blocks.Gameplay.Core
 
         #region Rejoin
 
-        /// <summary>Host: đưa người vừa vào lại về cạnh mình (Màn 2: đặt lại cả đội và thuyền tại checkpoint hiện tại).</summary>
+        /// <summary>
+        /// Host: người vừa vào lại. Ở các màn campaign, máy kia tự báo khi GameManager đặt nhân vật xong
+        /// và CampaignCheckpointController / LevelThreeManager đặt lại CẢ ĐỘI tại checkpoint hiện tại.
+        /// Chỉ khi scene không có các bộ điều khiển đó mới đưa người vào lại về cạnh Host.
+        /// </summary>
         private IEnumerator SyncRejoinedPartner(ulong clientId)
         {
+            var levelOneTwo = FindAnyObjectByType<CampaignCheckpointController>();
+            var levelThree = FindAnyObjectByType<LevelThreeManager>();
+            if ((levelOneTwo != null && levelOneTwo.IsSpawned) || (levelThree != null && levelThree.IsSpawned)) yield break;
+
             // Chờ GameManager của máy kia đặt nhân vật xong ở điểm spawn mặc định.
             yield return new WaitForSecondsRealtime(2f);
             var net = NetworkManager.Singleton;
             if (net == null || !net.IsServer || m_Leaving) yield break;
-
-            var campaign = FindAnyObjectByType<CampaignCheckpointController>();
-            if (campaign != null && campaign.IsSpawned && campaign.level == 2)
-            {
-                campaign.RestoreAfterRejoin();
-                yield break;
-            }
 
             var host = net.LocalClient?.PlayerObject;
             if (host == null || m_Messaging == null) yield break;
