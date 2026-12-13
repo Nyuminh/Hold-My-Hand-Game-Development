@@ -50,6 +50,7 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (Passed || (previous != null && !previous.Passed) || boat == null || !boat.HasCoopCrew) return;
+            GameplayHudRouter.SetObjective(this, 30, "Lái thuyền đi qua giữa cổng phao " + gateNumber + "/3");
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 GameplayHudRouter.SetContinuousQuest(this, 30, "MÀN 2 · CỔNG PHAO",

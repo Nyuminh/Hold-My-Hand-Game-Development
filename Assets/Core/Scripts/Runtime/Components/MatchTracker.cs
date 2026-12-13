@@ -21,6 +21,7 @@ namespace Blocks.Gameplay.Core
 
         private const float HeartbeatSec = 20f;
         private static string sessionId, sessionLobby;
+        public static string CurrentSessionId => sessionId;
         private static bool finished;
         private static Task queue = Task.CompletedTask;
         private static Runner runner;

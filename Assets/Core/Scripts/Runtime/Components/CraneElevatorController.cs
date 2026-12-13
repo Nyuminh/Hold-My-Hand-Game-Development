@@ -1933,6 +1933,9 @@ namespace Blocks.Gameplay.Core
 
             if (!string.IsNullOrEmpty(currentPrompt) && !isWirePuzzleOpen)
             {
+                var me = LevelTwoActors.Local;
+                if (me != null) GameplayHudRouter.WorldPromptFromText(this, me.transform, currentPrompt);
+                GameplayHudRouter.SetObjective(this, 25, StageObjective());
                 if (GameplayHudRouter.IsUnifiedHudActive)
                 {
                     GameplayHudRouter.SetContextPrompt(this, 22, currentPrompt, HudNoticeKind.Action);
@@ -1951,6 +1954,23 @@ namespace Blocks.Gameplay.Core
                 float y = Screen.height - 130f;
 
                 GUI.Box(new Rect(x, y, width, height), currentPrompt, style);
+            }
+        }
+
+        private string StageObjective()
+        {
+            switch (currentStage)
+            {
+                case ElevatorStage.ReadyForFirstRide: return "Ba quay ròng rọc đưa Con sang bên kia vực";
+                case ElevatorStage.MovingToZone3_First: return "Thang đang đưa Con sang bên kia vực...";
+                case ElevatorStage.ConAtZone3_NeedsBoulder: return "Con nối dây hộp điện và đẩy tảng đá đối trọng vào nôi";
+                case ElevatorStage.BoulderMoving: return "Tảng đá đang lăn vào nôi...";
+                case ElevatorStage.BoulderPlaced_WaitingDad: return "Ba nhả phanh ròng rọc ở bục cần cẩu";
+                case ElevatorStage.BothUnlocked_ReadyReturn: return "Con kéo cần tời gửi thang về đón Ba";
+                case ElevatorStage.ReturningToIslet: return "Thang đang quay về đón Ba...";
+                case ElevatorStage.ThangAtIslet_ReadyDad: return "Ba lên thang, Con kéo cần tời đưa Ba sang";
+                case ElevatorStage.MovingToZone3_Second: return "Thang đang đưa Ba sang bên kia vực...";
+                default: return null;
             }
         }
 

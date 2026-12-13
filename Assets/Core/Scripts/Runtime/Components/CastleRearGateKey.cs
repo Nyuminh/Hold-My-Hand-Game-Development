@@ -74,6 +74,11 @@ namespace Blocks.Gameplay.Core
                     GameplayHudRouter.SetContextPrompt(this, 25, "[E] Nhặt Chìa Khóa Cổng Sau", HudNoticeKind.Action);
                 }
             }
+            {
+                var quest = CastleCourtyardQuestManager.Instance;
+                if (quest == null || quest.CurrentStep >= CourtyardQuestStep.FindKey)
+                    GameplayHudRouter.WorldPromptNear(this, startPosition, localPlayerTransform, interactionDistance, "E", "nhặt chìa khóa", height: 0.8f);
+            }
 
             bool interactPressed = (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
                 || (Gamepad.current != null && (Gamepad.current.buttonWest.wasPressedThisFrame || Gamepad.current.buttonSouth.wasPressedThisFrame));

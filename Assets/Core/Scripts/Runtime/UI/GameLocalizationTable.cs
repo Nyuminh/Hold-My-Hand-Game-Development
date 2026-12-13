@@ -277,14 +277,14 @@ namespace Blocks.Gameplay.Core
             ["Phím C"] = "Key C",
             ["Phím B"] = "Key B",
             ["Đổi vai: Ba ↔ Con"] = "Swap role: Dad ↔ Child",
-            ["Bật / Tắt Dây Xích Co-op"] = "Toggle Co-op Chain",
+            ["Nối / Tháo Dải Lụa Co-op"] = "Tie / Untie Co-op Silk Ribbon",
             ["Giữ E / F"] = "Hold E / F",
-            ["Ba gồng kéo xích (thân trên)"] = "Dad pulls the chain (upper body)",
+            ["Ba gồng kéo dải lụa (thân trên)"] = "Dad pulls the silk ribbon (upper body)",
             ["Đến Thuyền Tập Lái"] = "Teleport to Practice Boat",
             ["Menu tạm dừng / Thoát"] = "Pause Menu / Quit",
-            ["⛓️  BẬT DÂY XÍCH CO-OP [C]"] = "⛓️  ENABLE CO-OP CHAIN [C]",
-            ["⛓️  BẬT DÂY XÍCH CO-OP [K]"] = "⛓️  ENABLE CO-OP CHAIN [K]",
-            ["⛓️  TẮT DÂY XÍCH CO-OP [K]"] = "⛓️  DISABLE CO-OP CHAIN [K]",
+            ["🎀  NỐI DẢI LỤA CO-OP [C]"] = "🎀  TIE CO-OP SILK RIBBON [C]",
+            ["🎀  NỐI DẢI LỤA CO-OP [K]"] = "🎀  TIE CO-OP SILK RIBBON [K]",
+            ["🎀  THÁO DẢI LỤA CO-OP [K]"] = "🎀  UNTIE CO-OP SILK RIBBON [K]",
             ["⛵  ĐẾN THUYỀN TẬP LÁI [B]"] = "⛵  GO TO PRACTICE BOAT [B]",
             ["🔄  ĐỔI VAI: BA ↔ CON [T]"] = "🔄  SWAP ROLE: DAD ↔ CHILD [T]",
             ["🔄  ĐỔI SANG BA (🧔) [T]"] = "🔄  SWITCH TO DAD (🧔) [T]",
@@ -293,10 +293,10 @@ namespace Blocks.Gameplay.Core
             ["NHIỆM VỤ HIỆN TẠI"] = "CURRENT QUEST",
             ["Khởi động…"] = "Warming up…",
             ["💡 BÀI TẬP: "] = "💡 EXERCISES: ",
-            ["1. Vượt chướng ngại vật  |  2. Bệ nhún bật cao  |  3. Kéo dây xích co-op [C] / [E] / [F]  |  4. Đổi vai Ba & Con [T]  |  5. Luyện tập lái thuyền [B]!"] =
-                "1. Obstacles  |  2. Jump Pads  |  3. Co-op Chain [C]/[E]/[F]  |  4. Swap Dad & Child [T]  |  5. Practice Boating [B]!",
-            ["1. Vượt chướng ngại vật  |  2. Bệ nhún bật cao  |  3. Kéo dây xích co-op [C] / [E] / [F]  |  4. Đổi vai Ba &amp; Con [T]  |  5. Luyện tập lái thuyền [B]!"] =
-                "1. Obstacles  |  2. Jump Pads  |  3. Co-op Chain [C]/[E]/[F]  |  4. Swap Dad & Child [T]  |  5. Practice Boating [B]!",
+            ["1. Vượt chướng ngại vật  |  2. Bệ nhún bật cao  |  3. Kéo dải lụa co-op [C] / [E] / [F]  |  4. Đổi vai Ba & Con [T]  |  5. Luyện tập lái thuyền [B]!"] =
+                "1. Obstacles  |  2. Jump Pads  |  3. Co-op Silk Ribbon [C]/[E]/[F]  |  4. Swap Dad & Child [T]  |  5. Practice Boating [B]!",
+            ["1. Vượt chướng ngại vật  |  2. Bệ nhún bật cao  |  3. Kéo dải lụa co-op [C] / [E] / [F]  |  4. Đổi vai Ba &amp; Con [T]  |  5. Luyện tập lái thuyền [B]!"] =
+                "1. Obstacles  |  2. Jump Pads  |  3. Co-op Silk Ribbon [C]/[E]/[F]  |  4. Swap Dad & Child [T]  |  5. Practice Boating [B]!",
             ["🏆 HOÀN THÀNH MÀN HUẤN LUYỆN!"] = "🏆 TUTORIAL COMPLETE!",
             ["Bạn đã nắm vững các cơ chế. Hãy vào Game thật!"] = "You've mastered the basics. Ready for the real adventure!",
 
@@ -478,6 +478,9 @@ namespace Blocks.Gameplay.Core
             ["Con đã bước vào Cổng! Đang chờ Ba bước vào cùng..."] = "Child entered the Portal! Waiting for Dad to step in...",
             ["Cổng Ánh Sáng đã mở! Hai cha con hãy cùng bước qua cánh cổng."] = "The Portal of Light is open! Step through together.",
             ["Một người đã ngã xuống! Cả đội quay lại checkpoint..."] = "Someone fell! Returning the team to checkpoint...",
+            ["Đã nối dải lụa giữa Ba và Con. Nhấn [K] để tháo."] = "Silk ribbon tied between Dad and Child. Press [K] to untie.",
+            ["Đã tháo dải lụa. Nhấn [K] để nối lại."] = "Silk ribbon untied. Press [K] to tie it again.",
+            ["[K] Nối / tháo dải lụa"] = "[K] Tie / untie silk ribbon",
             ["Cảm ơn hai cha con đã nắm tay nhau đi đến cuối hành trình."] = "Thank you for holding hands all the way to the end of the journey.",
             ["Hai cha con đã hoàn thành hành trình."] = "Dad and Child have completed the journey.",
             ["Hai cha con đã cùng vượt qua vách vực và giông bão.\nHành trình đã trọn vẹn!"] = "Dad and Child overcame every chasm and storm together.\nThe journey is complete!",
@@ -674,6 +677,8 @@ namespace Blocks.Gameplay.Core
             // Level 3 dynamic objectives & hang alert
             new PatternRule(@"^Cùng vượt năm cọc đá\. Mỗi cọc sụp sau ([\d,\.]+) giây\.$",
                 m => $"Cross the five stone pillars together. Each collapses after {m.Groups[1].Value.Replace(',', '.')}s."),
+            new PatternRule(@"^Một người đã ngã xuống! Cả đội hồi sinh sau (\d+) giây\.\.\.$",
+                m => $"Someone fell! The team respawns together in {m.Groups[1].Value}s..."),
             new PatternRule(@"^Con đang rơi! Ba giữ \[G\] kéo Con lên — còn (\d+) giây$",
                 m => $"Child is falling! Dad holds [G] to haul up — {m.Groups[1].Value}s left"),
 

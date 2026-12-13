@@ -642,6 +642,14 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (string.IsNullOrEmpty(currentPrompt) || promptTimer <= 0f) return;
+            {
+                var me = LevelTwoActors.Local;
+                if (me != null && !string.IsNullOrEmpty(currentPrompt) && promptTimer > 0f)
+                    GameplayHudRouter.WorldPromptFromText(this, me.transform, currentPrompt);
+            }
+            if (!isCompleted)
+                GameplayHudRouter.SetObjective(this, 25, !isPinRemoved ? "Con chui qua thân cây rỗng, nhổ chốt kẹt bánh răng"
+                    : "Ba quay cần tời để xoay bánh răng đá");
 
             if (GameplayHudRouter.IsUnifiedHudActive)
             {

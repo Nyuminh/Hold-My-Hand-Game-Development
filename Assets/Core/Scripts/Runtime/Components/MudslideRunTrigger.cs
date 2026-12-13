@@ -54,6 +54,17 @@ namespace Blocks.Gameplay.Core
             affected = null; previous = null; mudMove = null;
         }
         private void OnDisable() => Cleanup();
+        protected override string Objective(CorePlayerManager local) =>
+            Solved ? null : "Nắm tay nhau, Ba kéo Con qua vùng bùn lún";
+
+        protected override void Guide(CorePlayerManager local)
+        {
+            if (Solved) return;
+            bool holding = local.TryGetComponent<CoopHoldHandAbility>(out var hands) && hands.IsHoldingHands;
+            if (!holding) GameplayHudRouter.PlayerWorldPrompt(this, local.transform, "H", "nắm tay nhau", hold: true);
+            else if (LevelOnePlayer.IsDad(local)) GameplayHudRouter.PlayerWorldPrompt(this, local.transform, "Shift", "kéo Con chạy qua bùn", hold: true);
+        }
+
         protected override string Hint(CorePlayerManager player) => "BÙN LÚN — Con bị giảm 60% tốc độ. Cả hai giữ [H] nắm tay; Ba giữ [Shift] kéo Con qua.";
     }
 }

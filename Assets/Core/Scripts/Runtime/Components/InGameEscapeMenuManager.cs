@@ -51,6 +51,8 @@ namespace Blocks.Gameplay.Core
         private bool m_IsOpen = false;
         public bool IsOpen => m_IsOpen;
         private bool m_IsQuitting = false;
+        /// <summary>Đang rời trận về sảnh (chủ động hoặc do mất kết nối).</summary>
+        public bool IsLeaving => m_IsQuitting;
         private bool m_HandlersRegistered = false;
         private NetworkManager m_RegisteredNetwork;
 
@@ -347,6 +349,21 @@ namespace Blocks.Gameplay.Core
             StartCoroutine(ReturnToLobbyRoutine(isInitiator: true));
         }
 
+        /// <summary>
+        /// Về sảnh vì sự cố kết nối: hiện rõ thông báo vài giây rồi mới chuyển cảnh,
+        /// và để lại một thông báo cho màn hình sảnh (CoopConnectionMonitor.PendingLobbyNotice).
+        /// </summary>
+        public void ReturnToLobbyAfterConnectionLoss(string status, string lobbyNotice)
+        {
+            if (m_IsQuitting) return;
+            m_IsQuitting = true;
+            CoopConnectionMonitor.PendingLobbyNotice = lobbyNotice;
+            if (m_BackToLobbyButton != null) m_BackToLobbyButton.SetEnabled(false);
+            if (m_ResumeButton != null) m_ResumeButton.SetEnabled(false);
+            SetStatus(status);
+            StartCoroutine(ReturnToLobbyRoutine(isInitiator: false, holdSeconds: 3f, connectionLost: true));
+        }
+
         public void SetStatus(string text)
         {
             if (m_StatusLabel != null)
@@ -427,18 +444,21 @@ namespace Blocks.Gameplay.Core
             if (this == null || !isActiveAndEnabled || !Application.isPlaying) return;
             if (m_IsQuitting) return;
 
-            // Nếu người bị ngắt là bản thân, hoặc người ngắt là Host (ServerClientId)
+            // Nếu người bị ngắt là bản thân, hoặc người ngắt là Host (ServerClientId).
+            // Người chơi cùng (Client) rớt khỏi Host do CoopConnectionMonitor xử lý: Host tạm dừng và chờ họ vào lại.
             if (clientId == NetworkManager.Singleton.LocalClientId || clientId == NetworkManager.ServerClientId)
             {
                 Debug.LogWarning("[InGameEscapeMenu] Mất kết nối session. Đang tự động chuyển về Lobby...");
-                m_IsQuitting = true;
-                SetStatus("Phiên kết nối đã đóng. Đang trở về sảnh...");
-                StartCoroutine(ReturnToLobbyRoutine(isInitiator: false));
+                CoopConnectionMonitor.DescribeConnectionClosed(out string status, out string notice);
+                ReturnToLobbyAfterConnectionLoss(status, notice);
             }
         }
 
-        private IEnumerator ReturnToLobbyRoutine(bool isInitiator)
+        private IEnumerator ReturnToLobbyRoutine(bool isInitiator, float holdSeconds = 0f, bool connectionLost = false)
         {
+            // Trận có thể đang tạm dừng (timeScale = 0) do chờ người chơi cùng.
+            Time.timeScale = 1f;
+
             // Mở menu nếu chưa mở để hiện thông báo rõ ràng
             if (!m_IsOpen && m_Root != null)
             {
@@ -449,6 +469,12 @@ namespace Blocks.Gameplay.Core
             // Mở chuột
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
+
+            // Rời trận chủ động: không cần tự vào lại phòng này khi mở lại game.
+            if (!connectionLost) LobbySessionContext.ForgetRejoin();
+
+            // Giữ thông báo sự cố kết nối trên màn hình đủ lâu để người chơi đọc được.
+            if (holdSeconds > 0f) yield return new WaitForSecondsRealtime(holdSeconds);
 
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
             {
@@ -575,6 +601,7 @@ namespace Blocks.Gameplay.Core
                     {
                         NetworkManager.Singleton.Shutdown();
                     }
+                    AutoSessionStarter.RestoreUnityTransport(NetworkManager.Singleton);
                     Destroy(NetworkManager.Singleton.gameObject);
                 }
             }

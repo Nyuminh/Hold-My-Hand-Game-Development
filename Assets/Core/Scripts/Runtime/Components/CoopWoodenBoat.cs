@@ -218,6 +218,10 @@ namespace Blocks.Gameplay.Core
         private bool m_IsStrokeActive = false;         // true khi đang diễn ra nhịp chèo
         private bool m_IsGroundedOnLand = false;       // true khi thuyền bị mắc cạn trên bờ đất (không ở dưới nước)
 
+        // Tối ưu băng thông mạng: chỉ gửi RPC lái khi input thay đổi và throttle sync NetworkVariable
+        private float m_LastSentSteerInput = float.NaN;
+        private float m_NextNetSyncTime;
+
         // Góc ban đầu của các bộ phận
         private Quaternion m_OarLeftInitialRot = Quaternion.identity;
         private Quaternion m_OarRightInitialRot = Quaternion.identity;
@@ -356,16 +360,43 @@ namespace Blocks.Gameplay.Core
                     }
                 }
 
-                // Ghi vào NetworkVariable đồng bộ xuống các Client
-                if (CanWriteNetVars)
+                // Ghi vào NetworkVariable đồng bộ xuống các Client (giới hạn 20Hz & bỏ qua sai số nhỏ/sóng tại chỗ để giảm lag mạng)
+                if (CanWriteNetVars && Time.unscaledTime >= m_NextNetSyncTime)
                 {
-                    m_NetBoatPosition.Value = transform.position;
-                    m_NetBoatRotation.Value = transform.rotation;
-                    m_NetSpeed.Value = m_CurrentSpeed;
-                    m_NetTiller.Value = m_CurrentTillerAngle;
-                    m_NetIsRowing.Value = m_IsDadRowing;
-                    m_NetRowCycleTime.Value = m_StrokePhase;
-                    m_NetIsGrounded.Value = m_IsGroundedOnLand;
+                    m_NextNetSyncTime = Time.unscaledTime + 0.05f;
+                    Vector3 curPos = transform.position;
+                    Vector3 netPos = m_NetBoatPosition.Value;
+                    float dx = curPos.x - netPos.x;
+                    float dz = curPos.z - netPos.z;
+                    float dy = Mathf.Abs(curPos.y - netPos.y);
+                    if (dx * dx + dz * dz > 0.0004f || dy > 0.06f)
+                    {
+                        m_NetBoatPosition.Value = curPos;
+                    }
+                    if (Quaternion.Angle(transform.rotation, m_NetBoatRotation.Value) > 0.35f)
+                    {
+                        m_NetBoatRotation.Value = transform.rotation;
+                    }
+                    if (Mathf.Abs(m_CurrentSpeed - m_NetSpeed.Value) > 0.03f)
+                    {
+                        m_NetSpeed.Value = m_CurrentSpeed;
+                    }
+                    if (Mathf.Abs(m_CurrentTillerAngle - m_NetTiller.Value) > 0.25f)
+                    {
+                        m_NetTiller.Value = m_CurrentTillerAngle;
+                    }
+                    if (m_NetIsRowing.Value != m_IsDadRowing)
+                    {
+                        m_NetIsRowing.Value = m_IsDadRowing;
+                    }
+                    if (m_IsStrokeActive && Mathf.Abs(m_StrokePhase - m_NetRowCycleTime.Value) > 0.05f)
+                    {
+                        m_NetRowCycleTime.Value = m_StrokePhase;
+                    }
+                    if (m_NetIsGrounded.Value != m_IsGroundedOnLand)
+                    {
+                        m_NetIsGrounded.Value = m_IsGroundedOnLand;
+                    }
                 }
             }
             else
@@ -890,9 +921,9 @@ namespace Blocks.Gameplay.Core
             }
             else
             {
-                // Nội suy mượt mà theo vị trí từ Server
-                transform.position = Vector3.Lerp(transform.position, m_NetBoatPosition.Value, Time.deltaTime * 20f);
-                transform.rotation = Quaternion.Slerp(transform.rotation, m_NetBoatRotation.Value, Time.deltaTime * 20f);
+                // Nội suy mượt mà theo vị trí từ Server (giảm hệ số để hấp thụ jitter mạng mượt hơn)
+                transform.position = Vector3.Lerp(transform.position, m_NetBoatPosition.Value, Time.deltaTime * 12f);
+                transform.rotation = Quaternion.Slerp(transform.rotation, m_NetBoatRotation.Value, Time.deltaTime * 12f);
             }
 
             m_CurrentSpeed = Mathf.Lerp(m_CurrentSpeed, m_NetSpeed.Value, Time.deltaTime * 12f);
@@ -1030,8 +1061,9 @@ namespace Blocks.Gameplay.Core
                 if (soloTestMode && m_ChildPlayer == null)
                 {
                     m_ChildSteerInput = steerInput;
-                    if (IsSpawned && !IsServer)
+                    if (IsSpawned && !IsServer && ShouldSendSteerInput(m_ChildSteerInput))
                     {
+                        m_LastSentSteerInput = m_ChildSteerInput;
                         SendSteerInputServerRpc(m_ChildSteerInput);
                     }
                 }
@@ -1040,8 +1072,9 @@ namespace Blocks.Gameplay.Core
             {
                 // Con là người DUY NHẤT bẻ cần lái
                 m_ChildSteerInput = steerInput;
-                if (IsSpawned && !IsServer)
+                if (IsSpawned && !IsServer && ShouldSendSteerInput(m_ChildSteerInput))
                 {
+                    m_LastSentSteerInput = m_ChildSteerInput;
                     SendSteerInputServerRpc(m_ChildSteerInput);
                 }
 
@@ -1601,6 +1634,19 @@ namespace Blocks.Gameplay.Core
 
             float dist = GetDistanceToPlayer(localPlayer.transform.position);
 
+            if (!isMeOnBoat)
+            {
+                bool seatFree = IsPlayerDad(localPlayer) ? m_DadPlayer == null : m_ChildPlayer == null;
+                if (seatFree && dist <= boardInteractionRadius + GameplayHudRouter.WorldPromptPreviewDistance)
+                    GameplayHudRouter.SetWorldPrompt(this, transform.position + Vector3.up * 1.6f, "E",
+                        IsPlayerDad(localPlayer) ? "lên thuyền (Ba chèo)" : "lên thuyền (Con lái)", ready: dist <= boardInteractionRadius);
+            }
+            else if (m_IsGroundedOnLand)
+                GameplayHudRouter.PlayerWorldPrompt(this, localPlayer.transform, "E", "xuống thuyền", priority: 30);
+            else if (Mathf.Abs(m_CurrentSpeed) < 1f) // only while the boat sits still, so it never nags mid-river
+                GameplayHudRouter.PlayerWorldPrompt(this, localPlayer.transform, isMeDadOnBoat ? "Space" : "A / D",
+                    isMeDadOnBoat ? "chèo thuyền" : "bẻ lái", hold: true, priority: 5);
+
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 if (isMeOnBoat && Time.time < m_DismountBlockedUntil)
@@ -1854,6 +1900,14 @@ namespace Blocks.Gameplay.Core
         {
             if (!CanRow(rpc.Receive.SenderClientId) || Time.time - m_LastStrokeAt < 0.08f) return;
             if (isRowing) ApplyRowStroke(isReverse);
+        }
+
+        private bool ShouldSendSteerInput(float steerInput)
+        {
+            if (float.IsNaN(m_LastSentSteerInput)) return true;
+            // Gửi ngay khi đổi trạng thái (nhấn/thả phím) hoặc thay đổi đáng kể trên cần analog
+            if ((steerInput == 0f) != (m_LastSentSteerInput == 0f)) return true;
+            return Mathf.Abs(steerInput - m_LastSentSteerInput) > 0.05f;
         }
 
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]

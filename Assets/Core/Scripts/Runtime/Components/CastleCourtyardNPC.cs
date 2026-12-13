@@ -66,6 +66,12 @@ namespace Blocks.Gameplay.Core
                     GameplayHudRouter.SetContextPrompt(this, 20, promptText, HudNoticeKind.Action);
                 }
             }
+            {
+                var quest = CastleCourtyardQuestManager.Instance;
+                if (quest == null || quest.CurrentStep != CourtyardQuestStep.NotStarted)
+                    GameplayHudRouter.WorldPromptNear(this, transform, localPlayerTransform, interactionDistance, "E",
+                        isConversing ? "nói tiếp" : "nói chuyện với " + npcTitle, height: 2.3f);
+            }
 
             // Only Server manages conversation cancellation by checking the active conversing client
             if (IsServer && isConversing && conversingClientId != ulong.MaxValue)

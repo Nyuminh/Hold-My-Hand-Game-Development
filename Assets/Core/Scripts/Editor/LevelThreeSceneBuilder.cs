@@ -106,6 +106,7 @@ namespace Blocks.Gameplay.Core
                 RenderSettings.fogColor = new Color(.65f, .53f, .55f);
                 RenderSettings.fogMode = FogMode.ExponentialSquared;
                 RenderSettings.fogDensity = .003f;
+                LevelThreeManager.ApplyAmbientLighting();
                 EditorSceneManager.MarkSceneDirty(scene);
                 if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("Could not save PlayScene4.");
             }

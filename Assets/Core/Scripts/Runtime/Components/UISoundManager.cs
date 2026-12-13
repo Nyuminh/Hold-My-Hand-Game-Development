@@ -43,6 +43,16 @@ namespace Blocks.Gameplay.Core
         [SerializeField] private AudioClip successClip;
         [SerializeField] private AudioClip errorClip;
 
+        [Header("Lobby Event Clips (Tùy chọn - Tự động dùng Synth nếu trống)")]
+        [SerializeField] private AudioClip playerJoinedClip;
+        [SerializeField] private AudioClip playerLeftClip;
+        [SerializeField] private AudioClip readyClip;
+        [SerializeField] private AudioClip unreadyClip;
+        [SerializeField] private AudioClip notifyClip;
+        [SerializeField] private AudioClip chatClip;
+        [SerializeField] private AudioClip countdownTickClip;
+        [SerializeField] private AudioClip countdownGoClip;
+
         [Header("Volume Scales")]
         [Range(0f, 1f)] [SerializeField] private float masterUIVolume = 1.0f;
         [Range(0f, 1f)] [SerializeField] private float hoverVolume = 0.35f;
@@ -52,8 +62,19 @@ namespace Blocks.Gameplay.Core
         [Range(0f, 1f)] [SerializeField] private float swapRoleVolume = 0.75f;
         [Range(0f, 1f)] [SerializeField] private float successVolume = 0.85f;
         [Range(0f, 1f)] [SerializeField] private float errorVolume = 0.8f;
+        [Range(0f, 1f)] [SerializeField] private float lobbyEventVolume = 0.75f;
+        [Range(0f, 1f)] [SerializeField] private float chatVolume = 0.5f;
 
         private AudioSource m_AudioSource;
+        private AudioClip m_SynthPlayerJoined;
+        private AudioClip m_SynthPlayerLeft;
+        private AudioClip m_SynthReady;
+        private AudioClip m_SynthUnready;
+        private AudioClip m_SynthNotify;
+        private AudioClip m_SynthChat;
+        private AudioClip m_SynthCountdownTick;
+        private AudioClip m_SynthCountdownGo;
+        private float m_LastHoverTime;
 
         // Fallback procedural synthesized clips
         private AudioClip m_SynthHover;
@@ -136,6 +157,16 @@ namespace Blocks.Gameplay.Core
             if (swapRoleClip == null) m_SynthSwapRole = CreateDoublePopClip("Synth_SwapRole", 480f, 720f, 0.08f);
             if (successClip == null) m_SynthSuccess = CreateArpeggioClip("Synth_Success", new float[] { 523.25f, 659.25f, 783.99f, 1046.50f }, 0.22f);
             if (errorClip == null) m_SynthError = CreateBuzzClip("Synth_Error", 160f, 0.14f);
+
+            // Lobby: vào phòng = 2 nốt đi lên, rời phòng = 2 nốt đi xuống, sẵn sàng = hợp âm sáng.
+            if (playerJoinedClip == null) m_SynthPlayerJoined = CreateArpeggioClip("Synth_PlayerJoined", new float[] { 659.25f, 987.77f }, 0.2f);
+            if (playerLeftClip == null) m_SynthPlayerLeft = CreateArpeggioClip("Synth_PlayerLeft", new float[] { 739.99f, 493.88f }, 0.22f);
+            if (readyClip == null) m_SynthReady = CreateDoublePopClip("Synth_Ready", 783.99f, 1174.66f, 0.12f);
+            if (unreadyClip == null) m_SynthUnready = CreateDoublePopClip("Synth_Unready", 659.25f, 440f, 0.12f);
+            if (notifyClip == null) m_SynthNotify = CreateChordClip("Synth_Notify", new float[] { 880f, 1318.51f }, 0.18f);
+            if (chatClip == null) m_SynthChat = CreateToneClip("Synth_Chat", 1046.5f, 1318.51f, 0.06f, WaveType.Sine, 0.8f);
+            if (countdownTickClip == null) m_SynthCountdownTick = CreateToneClip("Synth_CountdownTick", 880f, 880f, 0.09f, WaveType.Triangle, 1.4f);
+            if (countdownGoClip == null) m_SynthCountdownGo = CreateChordClip("Synth_CountdownGo", new float[] { 523.25f, 783.99f, 1046.5f, 1567.98f }, 0.35f);
         }
 
         private enum WaveType { Sine, Triangle, Square }
@@ -363,6 +394,48 @@ namespace Blocks.Gameplay.Core
         {
             if (clip == null || m_AudioSource == null) return;
             m_AudioSource.PlayOneShot(clip, volume * masterUIVolume);
+        }
+
+        private static void PlayEvent(Func<UISoundManager, AudioClip> custom, Func<UISoundManager, AudioClip> synth, bool chat = false)
+        {
+            var mgr = Instance;
+            if (mgr == null) return;
+            var clip = custom(mgr) != null ? custom(mgr) : synth(mgr);
+            mgr.PlayInternal(clip, chat ? mgr.chatVolume : mgr.lobbyEventVolume);
+        }
+
+        public static void PlayPlayerJoined() => PlayEvent(m => m.playerJoinedClip, m => m.m_SynthPlayerJoined);
+        public static void PlayPlayerLeft() => PlayEvent(m => m.playerLeftClip, m => m.m_SynthPlayerLeft);
+        public static void PlayReady() => PlayEvent(m => m.readyClip, m => m.m_SynthReady);
+        public static void PlayUnready() => PlayEvent(m => m.unreadyClip, m => m.m_SynthUnready);
+        public static void PlayNotify() => PlayEvent(m => m.notifyClip, m => m.m_SynthNotify);
+        public static void PlayChatMessage() => PlayEvent(m => m.chatClip, m => m.m_SynthChat, chat: true);
+        public static void PlayCountdownTick() => PlayEvent(m => m.countdownTickClip, m => m.m_SynthCountdownTick);
+        public static void PlayCountdownGo() => PlayEvent(m => m.countdownGoClip, m => m.m_SynthCountdownGo);
+
+        /// <summary>Hover có giới hạn tần suất để rê chuột nhanh qua nhiều nút không bị dồn tiếng.</summary>
+        internal static void PlayHoverThrottled()
+        {
+            var mgr = Instance;
+            if (mgr == null || Time.unscaledTime - mgr.m_LastHoverTime < 0.06f) return;
+            mgr.m_LastHoverTime = Time.unscaledTime;
+            PlayHover();
+        }
+
+        #endregion
+
+        #region uGUI Auto-Binding
+
+        /// <summary>
+        /// Gắn âm Hover cho mọi uGUI Button dưới root (gọi lại an toàn: nút đã gắn sẽ bỏ qua).
+        /// Âm Click vẫn do từng handler tự phát để đúng ngữ nghĩa (xác nhận / hủy / lỗi).
+        /// </summary>
+        public static void BindUGuiButtons(Transform root)
+        {
+            if (root == null) return;
+            foreach (var button in root.GetComponentsInChildren<UnityEngine.UI.Button>(true))
+                if (button.GetComponent<UIButtonHoverSound>() == null)
+                    button.gameObject.AddComponent<UIButtonHoverSound>();
         }
 
         #endregion

@@ -55,7 +55,7 @@ namespace Blocks.Gameplay.Core
             actor.CoreMovement.SetPosition(launch + new Vector3(host ? -2 : 0, .12f, -.7f));
             yield return new WaitForSeconds(1);
             bool chainTest = Environment.GetCommandLineArgs().Contains("-chainQA");
-            int fullLinks = tether.GetComponentsInChildren<MeshFilter>().Length;
+            int fullLinks = tether.ActiveSegments;
             if (chainTest)
             {
                 if (host) tether.RequestHaul();
@@ -70,7 +70,7 @@ namespace Blocks.Gameplay.Core
             {
                 if (chainTest && !shortened && tether.IsSuspended &&
                     tether.DeployedLength < CoopTetherChain.Length - .15f &&
-                    tether.GetComponentsInChildren<MeshFilter>().Length < fullLinks)
+                    tether.ActiveSegments < fullLinks)
                 {
                     shortened = true;
                     Debug.Log($"PASS reeled chain {tether.DeployedLength:F2} m");
@@ -98,7 +98,7 @@ namespace Blocks.Gameplay.Core
                     {
                         yield return new WaitForSeconds(.4f);
                         if (!shortened || tether.DeployedLength != CoopTetherChain.Length ||
-                            tether.GetComponentsInChildren<MeshFilter>().Length != fullLinks ||
+                            tether.ActiveSegments != fullLinks ||
                             !actor.CoreMovement.IsMovementEnabled || !actor.CoreMovement.IsGrounded)
                         { Fail("standing after rescue"); yield break; }
                         Debug.Log("PASS full chain and grounded movement restored");

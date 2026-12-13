@@ -73,6 +73,7 @@ namespace Blocks.Gameplay.Core
         private void Update()
         {
             if (isCompleted) return;
+            Guide();
 
             if (!isTetherActive)
             {
@@ -82,6 +83,29 @@ namespace Blocks.Gameplay.Core
             {
                 UpdateTetherPhysics();
                 CheckLatchInteraction();
+            }
+        }
+
+        private void Guide()
+        {
+            var me = LevelTwoActors.Local;
+            if (me == null || dadAnchorPoint == null || cliffEdgeDropPoint == null) return;
+            bool dad = LevelOnePlayer.IsDad(me);
+            if (!isTetherActive)
+            {
+                if (Vector3.Distance(me.transform.position, cliffEdgeDropPoint.position) > 25f) return;
+                GameplayHudRouter.SetObjective(this, 30, dad ? "Đứng ở cọc neo, ghì dây cho Con xuống vực" : "Ra mép vực chờ Ba ghì dây thả xuống");
+                if (dad) GameplayHudRouter.WorldPromptNear(this, dadAnchorPoint, me.transform, 2.5f, "F", "ghì dây thả Con xuống vực");
+                else GameplayHudRouter.WorldPromptNear(this, cliffEdgeDropPoint, me.transform, 2.5f, "F", "bắt đầu tụt xuống vực");
+            }
+            else if (!isLatchUnlocked)
+            {
+                GameplayHudRouter.SetObjective(this, 30, dad ? "Giữ chặt dây cho Con nhổ chốt dưới vực" : "Đu dây tới chốt cơ quan dưới vực và nhổ chốt");
+                if (!dad && abyssMechanismLatch != null)
+                {
+                    if (!GameplayHudRouter.WorldPromptNear(this, abyssMechanismLatch, me.transform, 2.2f, "F", "nhổ chốt cơ quan", height: 0.8f))
+                        GameplayHudRouter.PlayerWorldPrompt(this, me.transform, "A / D", "đu người (W / S thả - thu dây)", hold: true, priority: 5);
+                }
             }
         }
 

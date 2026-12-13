@@ -32,9 +32,7 @@ namespace Blocks.Gameplay.Core
 
         private GameplayInputSystem_Actions m_InputActions;
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal InputActionMap DebugPlayerActions => m_InputActions?.Player.Get();
-#endif
 
         #endregion
 

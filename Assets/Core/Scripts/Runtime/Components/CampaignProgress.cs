@@ -125,7 +125,7 @@ namespace Blocks.Gameplay.Core
         {
             if (Current != null) return Find(level)?.completed == true;
             return PlayerPrefs.GetInt("HMH.Level" + level + ".Completed", 0) == 1 ||
-                   PlayerPrefs.GetInt(CheckpointKey(level), 0) >= Final(level);
+                   CheckpointCompletes(level, PlayerPrefs.GetInt(CheckpointKey(level), 0));
         }
 
         /// <summary>First earlier level not yet completed (0 if none), used for lobby hints.</summary>
@@ -180,6 +180,11 @@ namespace Blocks.Gameplay.Core
         // Older rooms may still advertise PlayScene3. Resolve their level number using the current scene mapping.
         public static int Level(string scene) => scene == "PlayScene4" || scene == "PlayScene3" ? 3 : scene == "PlayScene2" ? 2 : scene == "PlayScene1" ? 1 : 0;
         private static int Final(int level) => level == 2 ? 6 : 4;
+        // Level 1's last chase checkpoint (4) is reached when the castle gate is won, but the
+        // courtyard quest (key -> rear gate -> exit bridge) still follows it. Only the explicit
+        // victory (MarkCompleted from CastleGateClimaxManager.OnCourtyardQuestVictory) finishes it.
+        // Levels 2 and 3 save their final checkpoint only at the real victory.
+        private static bool CheckpointCompletes(int level, int checkpoint) => level != 1 && checkpoint >= Final(level);
         public static int Clamp(int level, int checkpoint) => Mathf.Clamp(checkpoint, 0, Final(level));
         public static int SavedCheckpoint(int level)
         {
@@ -196,7 +201,7 @@ namespace Blocks.Gameplay.Core
         {
             if (level < 1 || level > 3) return;
             checkpoint = Clamp(level, checkpoint);
-            completed |= checkpoint >= Final(level);
+            completed |= CheckpointCompletes(level, checkpoint);
             PlayerPrefs.SetInt(LastLevelKey, level);
             PlayerPrefs.SetInt(CheckpointKey(level), checkpoint);
             if (completed) PlayerPrefs.SetInt("HMH.Level" + level + ".Completed", 1);
@@ -266,15 +271,26 @@ namespace Blocks.Gameplay.Core
         {
             level = slot.ResumeLevel;
             checkpoint = Clamp(level, slot.checkpoint);
-            if (checkpoint < Final(level)) return;
+            if (!SlotFinished(slot, level, checkpoint)) return;
             int next = NextAvailable(level);
             if (next == 0) return;
             var item = slot.chapters == null ? null : Array.Find(slot.chapters, c => c.scene == Scene(next));
             level = next;
-            checkpoint = item == null || item.checkpoint >= Final(next) ? 0 : Clamp(next, item.checkpoint);
+            checkpoint = item == null || SlotFinished(slot, next, item.checkpoint) ? 0 : Clamp(next, item.checkpoint);
+        }
+
+        // A level is finished at its final checkpoint only if the server also recorded the victory
+        // (level 1 sits on checkpoint 4 for the whole courtyard quest before it is won).
+        private static bool SlotFinished(SaveSlot slot, int level, int checkpoint)
+        {
+            if (checkpoint < Final(level)) return false;
+            if (level != 1) return true;
+            var item = slot.chapters == null ? null : Array.Find(slot.chapters, c => c.scene == Scene(level));
+            return item != null && item.completed;
         }
         public static string Description(int level, int checkpoint) => "Màn " + level + " · " +
-            (checkpoint >= Final(level) ? "Đã hoàn thành" : "Chặng " + (checkpoint + 1));
+            (CheckpointCompletes(level, checkpoint) ? "Đã hoàn thành" :
+             level == 1 && checkpoint >= Final(1) ? "Sân trong lâu đài" : "Chặng " + (checkpoint + 1));
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetSession()
         {

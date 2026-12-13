@@ -188,6 +188,8 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (!m_InWater) return;
+            var swimmer = LevelTwoActors.Local;
+            if (swimmer != null) GameplayHudRouter.PlayerWorldPrompt(this, swimmer.transform, "Space", m_CanClimbOut ? "leo lên bờ" : "ngoi lên mặt nước", hold: !m_CanClimbOut, priority: 40);
             string text = m_CanClimbOut ? "[SPACE] Leo lên bờ"
                 : Time.time < m_MessageUntil ? "Rơi xuống nước! Giữ [SPACE] để ngoi lên"
                 : "Đang bơi... Giữ [SPACE] để ngoi lên, bơi vào bờ để leo lên";

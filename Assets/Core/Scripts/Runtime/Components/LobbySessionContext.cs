@@ -164,6 +164,61 @@ namespace Blocks.Gameplay.Core
             CurrentLobbyId = null;
             CurrentLobbyCode = null;
             IsHost = false;
+            AutoJoinSuppressed = false;
+            AutoJoinFailures = 0;
+        }
+
+        // ── Vào lại phiên đang chơi (rejoin) ─────────────────────────────────────────────
+
+        /// <summary>
+        /// Lobby đang "InGame" nhưng chủ phòng đã thoát/mất kết nối: không tự động vào game nữa
+        /// (tránh vòng lặp kết nối tới một Host không còn tồn tại) cho tới khi phòng về "Waiting".
+        /// </summary>
+        public static bool AutoJoinSuppressed { get; set; }
+
+        /// <summary>Số lần tự vào lại liên tiếp thất bại (chưa từng gặp được chủ phòng).</summary>
+        public static int AutoJoinFailures { get; set; }
+
+        private const string RejoinLobbyKey = "HMH.Rejoin.LobbyId";
+        private const string RejoinCodeKey = "HMH.Rejoin.LobbyCode";
+        private const string RejoinOwnerKey = "HMH.Rejoin.Owner";
+        private const string RejoinTimeKey = "HMH.Rejoin.SavedAtUtc";
+        private const double RejoinLifetimeMinutes = 15;
+
+        /// <summary>
+        /// Người được mời ghi lại phòng đang chơi để nếu game bị tắt/crash thì lần mở lại sẽ tự vào lại phiên.
+        /// (Chủ phòng không cần: tiến trình của chủ phòng nằm trong phiên lưu, chỉ cần tạo phòng và "Tiếp tục".)
+        /// </summary>
+        public static void RememberForRejoin()
+        {
+            if (IsHost || string.IsNullOrEmpty(CurrentLobbyId) || string.IsNullOrEmpty(CurrentLobbyCode)) return;
+            PlayerPrefs.SetString(RejoinLobbyKey, CurrentLobbyId);
+            PlayerPrefs.SetString(RejoinCodeKey, CurrentLobbyCode);
+            PlayerPrefs.SetString(RejoinOwnerKey, ApiClient.UserId ?? "");
+            PlayerPrefs.SetString(RejoinTimeKey, DateTime.UtcNow.ToBinary().ToString());
+            PlayerPrefs.Save();
+        }
+
+        public static bool TryGetRejoin(out string lobbyId, out string lobbyCode)
+        {
+            lobbyId = PlayerPrefs.GetString(RejoinLobbyKey, "");
+            lobbyCode = PlayerPrefs.GetString(RejoinCodeKey, "");
+            if (string.IsNullOrEmpty(lobbyId) || string.IsNullOrEmpty(lobbyCode)) return false;
+            bool sameUser = PlayerPrefs.GetString(RejoinOwnerKey, "") == (ApiClient.UserId ?? "");
+            bool fresh = long.TryParse(PlayerPrefs.GetString(RejoinTimeKey, ""), out long raw) &&
+                         (DateTime.UtcNow - DateTime.FromBinary(raw)).TotalMinutes < RejoinLifetimeMinutes;
+            if (sameUser && fresh) return true;
+            ForgetRejoin();
+            return false;
+        }
+
+        public static void ForgetRejoin()
+        {
+            PlayerPrefs.DeleteKey(RejoinLobbyKey);
+            PlayerPrefs.DeleteKey(RejoinCodeKey);
+            PlayerPrefs.DeleteKey(RejoinOwnerKey);
+            PlayerPrefs.DeleteKey(RejoinTimeKey);
+            PlayerPrefs.Save();
         }
     }
 }

@@ -74,10 +74,29 @@ namespace Blocks.Gameplay.Core
             gate.localPosition = closedPosition + Vector3.up * lift.Value;
             crawlDoor.localPosition = Vector3.MoveTowards(crawlDoor.localPosition, RockTarget, 5 * Time.deltaTime);
             var actorLocal = LevelTwoActors.Local;
+            Guide(actorLocal);
             if (!actorLocal || Keyboard.current == null || !Keyboard.current.fKey.wasPressedThisFrame) return;
             if (Phase == 0 && LevelOnePlayer.IsDad(actorLocal) && LevelTwoActors.Near(actorLocal, crawlDoor, 2.8f)) PushRpc();
             if (Phase == 1 && !LevelOnePlayer.IsDad(actorLocal) && LevelTwoActors.Near(actorLocal, valve)) ValveRpc();
         }
+        private void Guide(CorePlayerManager local)
+        {
+            if (local == null || winch == null || Vector3.Distance(local.transform.position, winch.position) > 20) return;
+            bool dad = LevelOnePlayer.IsDad(local);
+            if (Open) { GameplayHudRouter.SetObjective(this, 30, "Thủy môn đã mở! Quay lại thuyền đi tiếp"); return; }
+            if (Phase == 0)
+            {
+                GameplayHudRouter.SetObjective(this, 30, dad ? "Đẩy tảng đá chắn lối chui sang bên" : "Chờ Ba đẩy tảng đá chắn lối chui");
+                if (dad && (!lastSlalom || lastSlalom.Passed))
+                    GameplayHudRouter.WorldPromptNear(this, crawlDoor, local.transform, 2.8f, "F", "đẩy tảng đá");
+            }
+            else
+            {
+                GameplayHudRouter.SetObjective(this, 30, dad ? "Chờ Con chui qua lỗ mở van thủy môn" : "Chui qua lỗ và mở van thủy môn");
+                if (!dad) GameplayHudRouter.WorldPromptNear(this, valve, local.transform, 2f, "F", "mở van thủy môn", height: 1.3f);
+            }
+        }
+
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void PushRpc(RpcParams rpc = default) => TryPushRock(LevelTwoActors.Sender(NetworkManager, rpc.Receive.SenderClientId));
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]

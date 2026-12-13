@@ -86,6 +86,7 @@ namespace Blocks.Gameplay.Core
         private void Update()
         {
             if (isTransitioning) return;
+            GameplayHudRouter.SetObjective(this, 5, "Vượt qua các thử thách, tìm đường tới Cổng Di Tích");
 
             CheckPlayersOnPads();
 
@@ -380,6 +381,12 @@ namespace Blocks.Gameplay.Core
                 msg = "CỔNG DI TÍCH: Hai Cha Con hãy cùng bước lên hai bệ đá phong ấn!";
             }
 
+            // Separate source key (transform) so this does not overwrite the level-wide fallback set in Update.
+            GameplayHudRouter.SetObjective(transform, 35, isDadOnPad && isChildOnPad ? "Nắm tay nhau để bước vào Cổng Di Tích"
+                : "Ba bước lên Bệ Trái, Con bước lên Bệ Phải");
+            var me = LevelTwoActors.Local;
+            if (me != null && isDadOnPad && isChildOnPad)
+                GameplayHudRouter.PlayerWorldPrompt(transform, me.transform, "H", "nắm tay bước vào cổng", hold: true, priority: 35);
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 GameplayHudRouter.SetContinuousQuest(this, 35, "CỔNG THOÁT", "Kích Hoạt Cổng Di Tích", msg);

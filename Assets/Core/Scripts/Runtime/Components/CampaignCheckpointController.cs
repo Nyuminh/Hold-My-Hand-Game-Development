@@ -74,6 +74,9 @@ namespace Blocks.Gameplay.Core
             LevelTwoActors.All.Any(p => !LevelOnePlayer.IsDad(p));
         private void Update()
         {
+            // Client: GameManager just put our player at the scene's default spawn (first join,
+            // "Continue", or a rejoin). Ask the host to seat the crew at the current checkpoint.
+            if (IsSpawned && !IsServer && GameManager.TakeNewLocalPlacement(ref handledPlacement)) CrewMemberPlacedRpc();
             if (!IsServer || !Ready) return;
             // Co-op rule: if either player dies, the whole crew restarts together at the checkpoint.
             if (level == 2 && !crewWipe && LevelTwoActors.AllPlayers.Any(IsEliminated))
@@ -97,6 +100,32 @@ namespace Blocks.Gameplay.Core
             if (next > checkpoint.Value) { checkpoint.Value = next; boatHealth.Value = 100; }
         }
         public void RequestRestart(bool fromBeginning) { if (IsSpawned) RestartRpc(fromBeginning); }
+
+        private int handledPlacement;
+        private Coroutine seating;
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        private void CrewMemberPlacedRpc()
+        {
+            if (seating == null) seating = StartCoroutine(SeatCrewAfterJoin());
+        }
+
+        /// <summary>
+        /// Server: the client's default-spawn placement may land after the start-of-level restore
+        /// (a slow client still loading when the host restored). Restore both players together again.
+        /// </summary>
+        private IEnumerator SeatCrewAfterJoin()
+        {
+            float until = Time.unscaledTime + 30f;
+            while ((!Ready || !HasBothRoles()) && Time.unscaledTime < until) yield return null;
+            // Level 1 before the story/chase started: the default spawn already is the start.
+            if (Ready && !(level == 1 && (boss == null || boss.State == ChaseState.Waiting)))
+            {
+                nextRestart = Time.unscaledTime + 3f;
+                Restore(checkpoint.Value);
+            }
+            seating = null;
+        }
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void RestartRpc(bool fromBeginning, RpcParams rpc = default)
         {
@@ -189,6 +218,7 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (!IsSpawned || level != 2 || TutorialIntroCutscene.IsAnyPlaying) return;
+            GameplayHudRouter.SetObjective(this, 10, BoatHealth == 0 ? "Thuyền hỏng! Đang cứu hộ..." : "Cùng chèo thuyền vượt sông tới Bến Bờ Bình Minh");
 
             if (GameplayHudRouter.IsUnifiedHudActive)
             {

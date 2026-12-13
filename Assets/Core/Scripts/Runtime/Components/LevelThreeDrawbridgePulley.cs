@@ -21,6 +21,13 @@ namespace Blocks.Gameplay.Core
             if (!actor) return;
             if (LevelOnePlayer.IsDad(actor) && actor.TryGetComponent<CoopBoostThrowAbility>(out var boost))
                 boost.AssistedLandingTarget = !Open && LevelTwoActors.Near(actor, launch, 2.8f) ? landing : null;
+            if (!Open)
+            {
+                if (LevelOnePlayer.IsDad(actor))
+                    GameplayHudRouter.WorldPromptNear(this, launch, actor.transform, 2.8f, "F", "ném Con qua vực", hold: true, height: 1.2f);
+                else
+                    GameplayHudRouter.WorldPromptNear(this, pulley, actor.transform, 2f, "E", "quay tời hạ cầu", height: 1.4f);
+            }
             if (!Open && LevelTwoActors.Near(actor, pulley) && Keyboard.current?.eKey.wasPressedThisFrame == true) RequestTurn();
         }
 

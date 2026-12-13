@@ -119,6 +119,20 @@ namespace Blocks.Gameplay.Core
                 GetQuestCardContent(out string title, out string detail, out string subNote);
                 GameplayHudRouter.SetContinuousQuest(this, 20, "MÀN 1 · SÂN THÀNH", title, detail, subNote);
             }
+            if (IsSpawned) GameplayHudRouter.SetObjective(this, 20, ObjectiveText());
+        }
+
+        private string ObjectiveText()
+        {
+            switch (CurrentStep)
+            {
+                case CourtyardQuestStep.TalkToFrontGuard: return "Nói chuyện với Người Gác Cổng Trước";
+                case CourtyardQuestStep.TalkToRearGuard: return "Đi tới cuối sân thành gặp Đội Trưởng Cổng Sau";
+                case CourtyardQuestStep.FindKey: return "Leo lên tường thành tìm Chìa Khóa Cổng Sau";
+                case CourtyardQuestStep.ReturnKeyToRearGuard: return "Mang chìa khóa về cho Đội Trưởng Cổng Sau";
+                case CourtyardQuestStep.RearGateUnlocked: return "Đi qua cổng sau và cầu đá để rời lâu đài";
+                default: return null;
+            }
         }
 
         /// <summary>

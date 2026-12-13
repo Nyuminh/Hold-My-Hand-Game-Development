@@ -61,6 +61,8 @@ namespace Blocks.Gameplay.Core
             string msg = !BeaconsLit ? "Thắp sáng cả hai hải đăng để mở đường qua cối xay." :
                 IsOpenWindow ? "CỬA MỞ! Con giữ thẳng mũi thuyền. Ba nhấn Space liên tục để nước rút!" :
                 "Chờ cối xay dừng ở góc chéo. Chu kỳ " + Seconds(CycleSeconds) + " giây, khoảng trống " + Seconds(OpeningSeconds) + " giây.";
+            GameplayHudRouter.SetObjective(this, 32, !BeaconsLit ? "Thắp sáng hai hải đăng để mở đường qua cối xay"
+                : IsOpenWindow ? "CỬA MỞ! Chèo thật nhanh qua cối xay!" : "Chờ cối xay dừng rồi chèo qua khe hở");
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 GameplayHudRouter.SetContinuousQuest(this, 32, "MÀN 2 · CỐI XAY", "Vượt Cối Xay Nước Khổng Lồ", msg);

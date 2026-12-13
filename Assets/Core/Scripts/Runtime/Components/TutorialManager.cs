@@ -168,7 +168,7 @@ namespace Blocks.Gameplay.Core
                     while (NetworkManager.Singleton.ShutdownInProgress) yield return null;
 
                     bool hostStarted = false;
-                    var utp = NetworkManager.Singleton.NetworkConfig.NetworkTransport as Unity.Netcode.Transports.UTP.UnityTransport;
+                    var utp = AutoSessionStarter.RestoreUnityTransport(NetworkManager.Singleton);
 
                     // Solo has no external clients: request a free local port from the OS.
                     // Starting Netcode on occupied fixed ports logs transport errors and can
@@ -536,7 +536,7 @@ namespace Blocks.Gameplay.Core
                 tetherChain.SetChainEnabled(m_IsTetherEnabled);
                 UpdateTetherButtonUI();
                 UISoundManager.PlayClick();
-                Debug.Log($"[TutorialManager] ⛓️ Đã {(m_IsTetherEnabled ? "BẬT" : "TẮT")} Sợi Xích Co-op!");
+                Debug.Log($"[TutorialManager] 🎀 Đã {(m_IsTetherEnabled ? "BẬT" : "TẮT")} Dải Lụa Co-op!");
             }
         }
 
@@ -545,8 +545,8 @@ namespace Blocks.Gameplay.Core
             if (m_ToggleTetherButton != null)
             {
                 m_ToggleTetherButton.text = m_IsTetherEnabled
-                    ? "⛓️  TẮT DÂY XÍCH CO-OP [K]"
-                    : "⛓️  BẬT DÂY XÍCH CO-OP [K]";
+                    ? "🎀  THÁO DẢI LỤA CO-OP [K]"
+                    : "🎀  NỐI DẢI LỤA CO-OP [K]";
             }
         }
 

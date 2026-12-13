@@ -771,6 +771,14 @@ namespace Blocks.Gameplay.Core
         private void OnGUI()
         {
             if (string.IsNullOrEmpty(currentPrompt) || promptTimer <= 0f) return;
+            {
+                var me = LevelTwoActors.Local;
+                if (me != null && !string.IsNullOrEmpty(currentPrompt) && promptTimer > 0f)
+                    GameplayHudRouter.WorldPromptFromText(this, me.transform, currentPrompt);
+            }
+            if (!isRiding)
+                GameplayHudRouter.SetObjective(this, 25, !isWinchUnlocked ? "Con gỡ khúc cây kẹt bánh răng đá"
+                    : !isZiplineReady ? "Ba quay tời để kích hoạt zipline" : "Cùng bám zipline đu sang tàu đắm");
 
             if (GameplayHudRouter.IsUnifiedHudActive)
             {

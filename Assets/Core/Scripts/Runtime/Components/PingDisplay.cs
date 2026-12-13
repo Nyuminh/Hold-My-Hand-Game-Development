@@ -6,8 +6,8 @@ namespace Blocks.Gameplay.Core
     /// <summary>
     /// Hiển thị ping (RTT, ms) ở góc trên bên trái màn hình khi đang kết nối mạng.
     /// Tự khởi tạo khi game chạy, tồn tại xuyên scene, chỉ vẽ khi NetworkManager đang hoạt động.
-    /// - Client: RTT tới server/host.
-    /// - Host: RTT tới client còn lại (ping của host tới chính nó luôn là 0).
+    /// - Hỗ trợ cả UnityTransport (LAN/Relay) lẫn EosP2PTransport (đo RTT trực tiếp tại channel 1 tầng P2PInterface
+    ///   và hiển thị rõ đang đi EOS Direct hay EOS Relay).
     /// </summary>
     public class PingDisplay : MonoBehaviour
     {
@@ -42,39 +42,56 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
-            if (!TryGetRtt(net, out ulong rtt))
+            if (!TryGetRtt(net, out ulong rtt, out string tag))
             {
                 m_Text = net.IsHost ? "Ping: -- (chờ người chơi)" : "Ping: --";
                 m_Color = Color.white;
                 return;
             }
 
-            m_Text = $"Ping: {rtt} ms";
+            m_Text = $"Ping: {rtt} ms{tag}";
             m_Color = rtt < 80 ? new Color(0.45f, 1f, 0.45f)
                     : rtt < 150 ? new Color(1f, 0.85f, 0.3f)
                     : new Color(1f, 0.4f, 0.4f);
         }
 
-        private static bool TryGetRtt(NetworkManager net, out ulong rtt)
+        private static bool TryGetRtt(NetworkManager net, out ulong rtt, out string tag)
         {
             rtt = 0;
+            tag = "";
             var transport = net.NetworkConfig.NetworkTransport;
             try
             {
+                ulong targetId = ulong.MaxValue;
                 if (net.IsServer)
                 {
-                    // Host/Server: lấy RTT tới client remote đầu tiên.
                     foreach (var clientId in net.ConnectedClientsIds)
                     {
                         if (clientId == net.LocalClientId) continue;
-                        rtt = transport.GetCurrentRtt(clientId);
-                        return true;
+                        targetId = clientId;
+                        break;
                     }
-                    return false;
+                    if (targetId == ulong.MaxValue) return false;
+                }
+                else
+                {
+                    if (!net.IsConnectedClient) return false;
+                    targetId = NetworkManager.ServerClientId;
                 }
 
-                if (!net.IsConnectedClient) return false;
-                rtt = transport.GetCurrentRtt(NetworkManager.ServerClientId);
+                rtt = transport.GetCurrentRtt(targetId);
+
+                if (transport is EosP2PTransport eosTransport)
+                {
+                    var connType = eosTransport.GetClientNetworkType(targetId);
+                    tag = connType == Epic.OnlineServices.P2P.NetworkConnectionType.DirectConnection
+                        ? " (EOS Direct)"
+                        : connType == Epic.OnlineServices.P2P.NetworkConnectionType.RelayedConnection
+                            ? " (EOS Relay)"
+                            : " (EOS P2P)";
+                    if (rtt == 0) return false;
+                }
+
                 return true;
             }
             catch (System.Exception)

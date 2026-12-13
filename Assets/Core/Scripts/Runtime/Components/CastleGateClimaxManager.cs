@@ -263,6 +263,31 @@ namespace Blocks.Gameplay.Core
             transition.Begin(NetworkManager,destination);
         }
 
+        protected override string Objective(CorePlayerManager local)
+        {
+            bool dad = LevelOnePlayer.IsDad(local);
+            switch (ClimaxPhase)
+            {
+                case GateClimaxPhase.Drain: return dad ? "Chờ ở chân cổng, Con chui cống kéo cần mở cổng" : "Chui qua cống bên phải và kéo cần mở cổng";
+                case GateClimaxPhase.Opening: return dad ? "Đến chân cổng chuẩn bị giữ cổng" : "Quay lại đứng cạnh Ba";
+                case GateClimaxPhase.ChainBreak: return dad ? "Xích đứt! Đỡ cổng thành ngay!" : "Xích đứt! Chờ Ba đỡ cổng";
+                case GateClimaxPhase.Holding: return dad ? "Giữ cổng cho Con trượt vào trong" : "Trượt qua khe cổng vào sân trong";
+                case GateClimaxPhase.Victory: return null;
+                default: return "Chạy vào trong lâu đài!";
+            }
+        }
+
+        protected override void Guide(CorePlayerManager local)
+        {
+            bool dad = LevelOnePlayer.IsDad(local);
+            if (!dad && ClimaxPhase == GateClimaxPhase.Drain && enteredDrain.Value)
+                GameplayHudRouter.WorldPromptNear(this, childLever, local.transform, 2f, "E", "kéo cần mở cổng", height: 1.4f);
+            else if (dad && ClimaxPhase == GateClimaxPhase.ChainBreak)
+                GameplayHudRouter.WorldPromptNear(this, dadGrip, local.transform, 2.5f, "E", "đỡ cổng thành", priority: 40);
+            else if (!dad && ClimaxPhase == GateClimaxPhase.Holding)
+                GameplayHudRouter.WorldPromptNear(this, slideEntry, local.transform, 2f, "E", "trượt vào sân trong", height: 1.2f, priority: 40);
+        }
+
         protected override string Hint(CorePlayerManager player)
         {
             switch(ClimaxPhase)

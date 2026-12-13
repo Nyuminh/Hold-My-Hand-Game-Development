@@ -398,6 +398,8 @@ namespace Blocks.Gameplay.Core
         {
             if (!string.IsNullOrEmpty(currentPrompt))
             {
+                var me = LevelTwoActors.Local;
+                if (me != null) GameplayHudRouter.WorldPromptFromText(this, me.transform, currentPrompt);
                 if (GameplayHudRouter.IsUnifiedHudActive)
                 {
                     GameplayHudRouter.SetContextPrompt(this, 22, currentPrompt, HudNoticeKind.Action);

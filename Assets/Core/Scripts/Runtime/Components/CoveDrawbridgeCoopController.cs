@@ -599,6 +599,14 @@ namespace Blocks.Gameplay.Core
 
         private void OnGUI()
         {
+            {
+                var me = LevelTwoActors.Local;
+                if (me != null && !string.IsNullOrEmpty(currentPrompt) && promptTimer > 0f)
+                    GameplayHudRouter.WorldPromptFromText(this, me.transform, currentPrompt);
+            }
+            if (!isLatchPressed && IsAnyPlayerInCoveZone())
+                GameplayHudRouter.SetObjective(this, 25, !isPinReleased ? "Con chui vào khe hẹp nhổ chốt chiến"
+                    : "Ba quay tời hạ cầu, Con đạp chốt giữ trên tháp");
             if (GameplayHudRouter.IsUnifiedHudActive)
             {
                 if (IsAnyPlayerInCoveZone())

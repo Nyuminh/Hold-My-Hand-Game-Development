@@ -3,12 +3,31 @@ using UnityEngine.UI;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 namespace Blocks.Gameplay.Core
 {
     public sealed class LevelThreeManager : NetworkBehaviour
     {
         public CoopTetherChain tether;
+        [Tooltip("Dải lụa nối Ba và Con có được nối sẵn khi vào màn không. Người chơi bật/tắt bằng phím K.")]
+        public bool tetherOnAtStart = true;
+        const string TetherTiedNotice = "Đã nối dải lụa giữa Ba và Con. Nhấn [K] để tháo.";
+        const string TetherUntiedNotice = "Đã tháo dải lụa. Nhấn [K] để nối lại.";
+        const string TetherHint = "[K] Nối / tháo dải lụa";
+        bool? lastTetherEnabled;
+        string toastText;
+        float toastUntil;
+        [Tooltip("Thời gian chờ (giây) sau khi một người ngã/chết trước khi cả đội cùng hồi sinh, giống Màn 1 và 2.")]
+        public float crewRespawnDelay = 3f;
+        // Server time at which the eliminated crew is revived together (-1: no crew wipe in progress).
+        readonly NetworkVariable<double> crewRespawnAt = new(-1);
+        bool crewWiping;
+        // Server: after Restore, wait until both revived life states have replicated back (see Update).
+        bool awaitingRevive;
+        float reviveTimeout;
         public LevelThreeDrawbridgePulley bridge;
         public LevelThreeCryptCrawlGate gate;
         public CollapsingPlatform[] pillars;
@@ -23,8 +42,6 @@ namespace Blocks.Gameplay.Core
         readonly NetworkVariable<double> hangDeadline = new(-1);
         bool ready;
         float recoverAfter;
-        float wipeAt = -1f;
-        float crewDownUntil;
         int start;
         const float DefaultHangRescueSeconds = 15f;
         static float HangRescueSeconds => LevelTuning.Get("childHangRescueSeconds", DefaultHangRescueSeconds);
@@ -37,6 +54,21 @@ namespace Blocks.Gameplay.Core
             "Né bánh răng và con lắc. Ba đứng bệ trái, Con đứng bệ phải.",
             "Hai cha con đã mở Cổng Ánh Sáng. Hoàn thành Màn 3!"
         };
+        /// <summary>
+        /// Gradient (trilight) ambient so faces turned away from the low sun are never pitch black.
+        /// The scene's skybox ambient came from another scene's baked lighting data and rendered silhouettes black.
+        /// </summary>
+        public static void ApplyAmbientLighting()
+        {
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(.42f, .47f, .56f);
+            RenderSettings.ambientEquatorColor = new Color(.34f, .33f, .30f);
+            RenderSettings.ambientGroundColor = new Color(.16f, .15f, .14f);
+            RenderSettings.ambientIntensity = .95f;
+        }
+
+        void Awake() => ApplyAmbientLighting();
+
         public override void OnNetworkSpawn()
         {
             if (endingDirector == null) endingDirector = GetComponent<LevelThreeEndingDirector>();
@@ -89,29 +121,50 @@ namespace Blocks.Gameplay.Core
                 var legacyCanvas = objective.GetComponentInParent<Canvas>();
                 if (legacyCanvas != null && legacyCanvas.enabled) legacyCanvas.enabled = false;
                 string detail = altar != null && altar.Lit ? objective.text : progress.Value < 0 ? "Đang chờ đủ Ba và Con…" : ObjectiveText(progress.Value);
-                GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 3 · PHÁO ĐÀI", "Chinh Phục Pháo Đài", detail);
+                bool canToggle = CanToggleTether;
+                GameplayHudRouter.SetContinuousQuest(this, 10, "MÀN 3 · PHÁO ĐÀI", "Chinh Phục Pháo Đài", detail, canToggle ? TetherHint : null);
             }
+            if (IsSpawned) GameplayHudRouter.SetObjective(this, 10, ShortObjective());
+            HandleTetherToggle();
             PresentCrewAlerts();
 
+            if (IsSpawned && !IsServer && GameManager.TakeNewLocalPlacement(ref handledPlacement)) CrewMemberPlacedRpc();
             if (!IsServer || !IsSpawned) return;
+            if (ready) SeatPendingCrew();
             if (!ready)
             {
                 if (!LevelTwoActors.All.Any(LevelOnePlayer.IsDad) || !LevelTwoActors.All.Any(p => !LevelOnePlayer.IsDad(p))) return;
                 ready = true;
+                tether.SetChainEnabled(tetherOnAtStart);
                 Restore(start);
                 return;
             }
             if (endingDirector != null && endingDirector.HasStarted) return;
-            // Co-op rule: if either player dies, the whole crew restarts together at the checkpoint
-            // (otherwise only the dead player respawns and the other one is left hanging on the chain).
-            if (LevelTwoActors.AllPlayers.Any(IsEliminated))
+            if (crewWiping)
             {
-                if (wipeAt < 0f) { wipeAt = Time.time + 2f; CrewDownRpc(); }
-                else if (Time.time >= wipeAt) { wipeAt = -1f; Restore(progress.Value); }
+                // Cooldown like Levels 1/2: both players stay down, then are revived together.
+                if (NetworkManager.ServerTime.Time >= crewRespawnAt.Value) Restore(progress.Value);
                 return;
             }
-            wipeAt = -1f;
-            if (tether.CrewIsFalling || Time.time < recoverAfter) return;
+            if (awaitingRevive)
+            {
+                // Each owner revives its own player when PlaceCrewRpc arrives, and the client's life state
+                // replicates back a few frames later. Until then the server still sees "Eliminated":
+                // judging it now would knock the crew down again forever.
+                if (LevelTwoActors.AllPlayers.Any(IsEliminated) && Time.time < reviveTimeout) return;
+                awaitingRevive = false;
+                recoverAfter = Mathf.Max(recoverAfter, Time.time + 1f);
+            }
+            // Co-op rule: if either player dies, the whole crew restarts together at the checkpoint
+            // (otherwise only the dead player respawns and the other one is left hanging on the ribbon).
+            if (LevelTwoActors.AllPlayers.Any(IsEliminated)) { BeginCrewWipe(); return; }
+            if (Time.time < recoverAfter) return;
+            // Dad pulled into the abyss, or anyone falling who is not hanging on the ribbon (untied with K,
+            // or the ribbon was still detached) -> the crew is down.
+            // Standing on solid ground is never "in the abyss" (a checkpoint may sit below the abyss curve).
+            bool anyoneInAbyss = tether.abyss != null &&
+                LevelTwoActors.All.Any(a => tether.abyss.Below(a.transform) && !OnGround(a.transform.position));
+            if (tether.CrewIsFalling || (anyoneInAbyss && !tether.IsSuspended)) { BeginCrewWipe(); return; }
             if (UpdateChildRescueTimer()) return;
             int enabledStage = NextStage(progress.Value);
             if (enabledStage != progress.Value) { Restore(enabledStage); return; }
@@ -123,6 +176,71 @@ namespace Blocks.Gameplay.Core
                 case 3: if (altar.Lit) progress.Value = 4; break;
             }
         }
+        bool CanToggleTether => IsSpawned && tether != null && tether.IsSpawned && progress.Value >= 0 &&
+            (endingDirector == null || !endingDirector.HasStarted) && !tether.CrewIsFalling && crewRespawnAt.Value < 0;
+
+        /// <summary>Server: knock the whole crew down together and revive both after <see cref="crewRespawnDelay"/>.</summary>
+        void BeginCrewWipe()
+        {
+            if (crewWiping) return;
+            crewWiping = true;
+            hangDeadline.Value = -1;
+            crewRespawnAt.Value = NetworkManager.ServerTime.Time + Mathf.Max(.5f, crewRespawnDelay);
+            tether.ResetForCheckpoint();
+            EliminateCrewRpc();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        void EliminateCrewRpc()
+        {
+            tether.BeginRespawnGrace();
+            foreach (var actor in LevelTwoActors.AllPlayers)
+            {
+                if (!actor.IsOwner) continue;
+                LevelOnePlayer.ReleaseCoop(actor);
+                // Same lifecycle as Level 1: elimination VFX, movement off; Restore revives both at once.
+                if (!IsEliminated(actor)) actor.PlayerState.SetLifeState(PlayerLifeState.Eliminated);
+            }
+        }
+
+        /// <summary>K: either player ties/unties the silk ribbon between Dad and Child (server-authoritative).</summary>
+        void HandleTetherToggle()
+        {
+            if (tether == null || !tether.IsSpawned) return;
+            bool pressed = false;
+#if ENABLE_INPUT_SYSTEM
+            pressed = Keyboard.current != null && Keyboard.current.kKey.wasPressedThisFrame;
+#else
+            pressed = Input.GetKeyDown(KeyCode.K);
+#endif
+            // Send the explicit target state so simultaneous presses on both peers can't cancel out.
+            if (pressed && CanToggleTether) tether.SetChainEnabled(!tether.IsChainEnabled);
+
+            bool enabled = tether.IsChainEnabled;
+            if (lastTetherEnabled.HasValue && lastTetherEnabled.Value != enabled && CanToggleTether)
+            {
+                toastText = enabled ? TetherTiedNotice : TetherUntiedNotice;
+                toastUntil = Time.unscaledTime + 2.5f;
+                if (GameplayHudRouter.IsUnifiedHudActive) GameplayHudRouter.PushNotice(toastText, 2.5f);
+                UISoundManager.PlayClick();
+            }
+            lastTetherEnabled = enabled;
+        }
+
+        string ShortObjective()
+        {
+            if (altar != null && altar.Lit) return "Cùng nhau bước vào Cổng Ánh Sáng";
+            switch (progress.Value)
+            {
+                case 0: return "Tìm cách hạ cầu: Ba ném Con qua vực, Con quay tời";
+                case 1: return "Con chui qua khe bên phải, kéo cần mở cổng cho Ba";
+                case 2: return "Cùng nhảy qua năm cọc đá trước khi chúng sụp";
+                case 3: return "Né bánh răng và con lắc, Ba lên bệ trái, Con lên bệ phải";
+                case 4: return "Cùng nhau bước vào Cổng Ánh Sáng";
+                default: return "Chờ đủ Ba và Con...";
+            }
+        }
+
         void PresentPortalObjective()
         {
             if (objective == null || altar == null || !altar.Lit || (endingDirector != null && endingDirector.HasStarted)) return;
@@ -133,6 +251,16 @@ namespace Blocks.Gameplay.Core
             else
                 objective.text = "Cổng Ánh Sáng đã mở! Hai cha con hãy cùng bước qua cánh cổng.";
         }
+        static readonly RaycastHit[] GroundHits = new RaycastHit[8];
+        static bool OnGround(Vector3 feet)
+        {
+            int n = Physics.RaycastNonAlloc(feet + Vector3.up * .2f, Vector3.down, GroundHits, .7f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+                if (GroundHits[i].collider is not CharacterController) return true;
+            return false;
+        }
+
         static bool IsEliminated(CorePlayerManager actor) =>
             actor != null && actor.PlayerState != null && actor.PlayerState.LifeState == PlayerLifeState.Eliminated;
 
@@ -142,9 +270,7 @@ namespace Blocks.Gameplay.Core
         /// </summary>
         bool UpdateChildRescueTimer()
         {
-            var child = LevelTwoActors.All.FirstOrDefault(p => !LevelOnePlayer.IsDad(p));
-            bool childFallen = tether.IsSuspended ||
-                (child != null && tether.abyss != null && tether.abyss.Below(child.transform));
+            bool childFallen = tether.IsSuspended;
             double now = NetworkManager.ServerTime.Time;
             if (!childFallen)
             {
@@ -153,18 +279,18 @@ namespace Blocks.Gameplay.Core
             }
             if (hangDeadline.Value < 0) { hangDeadline.Value = now + HangRescueSeconds; return false; }
             if (now < hangDeadline.Value) return false;
-            hangDeadline.Value = -1;
-            Restore(progress.Value);
+            BeginCrewWipe();
             return true;
         }
 
-        [Rpc(SendTo.Everyone)]
-        void CrewDownRpc() => crewDownUntil = Time.unscaledTime + 3f;
-
         string CrewAlertText()
         {
-            if (Time.unscaledTime < crewDownUntil) return "Một người đã ngã xuống! Cả đội quay lại checkpoint...";
-            if (!IsSpawned || hangDeadline.Value < 0) return null;
+            if (IsSpawned && crewRespawnAt.Value >= 0)
+            {
+                int wait = Mathf.Max(1, Mathf.CeilToInt((float)(crewRespawnAt.Value - NetworkManager.ServerTime.Time)));
+                return $"Một người đã ngã xuống! Cả đội hồi sinh sau {wait} giây...";
+            }
+            if (!IsSpawned || hangDeadline.Value < 0 || !tether.IsChainEnabled) return null;
             int left = Mathf.Max(0, Mathf.CeilToInt((float)(hangDeadline.Value - NetworkManager.ServerTime.Time)));
             return $"Con đang rơi! Ba giữ [G] kéo Con lên — còn {left} giây";
         }
@@ -179,9 +305,11 @@ namespace Blocks.Gameplay.Core
         void OnGUI()
         {
             if (GameplayHudRouter.IsUnifiedHudActive) return;
+            var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            if (toastText != null && Time.unscaledTime < toastUntil)
+                GUI.Box(new Rect((Screen.width - 620) * 0.5f, Screen.height * 0.2f, 620, 48), GameLocalization.Tr(toastText), style);
             string text = CrewAlertText();
             if (text == null) return;
-            var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), GameLocalization.Tr(text), style);
         }
 
@@ -198,14 +326,26 @@ namespace Blocks.Gameplay.Core
         void Recover()
         {
             if (endingDirector != null && endingDirector.HasStarted) return;
-            if (ready && Time.time >= recoverAfter) Restore(progress.Value);
+            if (ready && Time.time >= recoverAfter) BeginCrewWipe();
         }
         public void RequestRestart(bool fromBeginning) => RestartRpc(fromBeginning);
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         void RestartRpc(bool fromBeginning, RpcParams rpc = default)
         {
-            if (!ready || (endingDirector != null && endingDirector.HasStarted) || tether.CrewIsFalling || Time.time < recoverAfter || !LevelTwoActors.Sender(NetworkManager, rpc.Receive.SenderClientId)) return;
+            if (!ready || crewWiping || (endingDirector != null && endingDirector.HasStarted) || tether.CrewIsFalling || Time.time < recoverAfter || !LevelTwoActors.Sender(NetworkManager, rpc.Receive.SenderClientId)) return;
             Restore(fromBeginning ? 0 : Mathf.Min(progress.Value, 3));
+        }
+        int handledPlacement;
+        bool seatPending;
+        // Client: GameManager just put our player at the scene's default spawn (first join,
+        // "Continue", or a rejoin), possibly after the host's checkpoint restore. Ask to be seated again.
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        void CrewMemberPlacedRpc() => seatPending = true;
+        void SeatPendingCrew()
+        {
+            if (!seatPending || !ready || crewWiping || tether.CrewIsFalling || Time.time < recoverAfter) return;
+            seatPending = false;
+            if (progress.Value < 4 && (endingDirector == null || !endingDirector.HasStarted)) Restore(Mathf.Min(progress.Value, 3));
         }
         static int NextStage(int index)
         {
@@ -216,7 +356,10 @@ namespace Blocks.Gameplay.Core
         {
             index = NextStage(index);
             recoverAfter = Time.time + 1;
-            wipeAt = -1f;
+            crewWiping = false;
+            crewRespawnAt.Value = -1;
+            awaitingRevive = true;
+            reviveTimeout = Time.time + 3f;
             hangDeadline.Value = -1;
             progress.Value = index;
             tether.ResetForCheckpoint();

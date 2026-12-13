@@ -43,6 +43,11 @@ namespace Blocks.Gameplay.Core
             if (!IsSpawned || Keyboard.current == null) return;
             var local = LevelTwoActors.Local;
             if (local == null) return;
+            Transform wheelPoint = interactionPoint != null ? interactionPoint : transform;
+            if (localSteering)
+                GameplayHudRouter.SetWorldPrompt(this, wheelPoint.position + Vector3.up * 1.6f, "A / D", "xoay tia sáng (F để rời)", hold: true);
+            else if (!IsControlled)
+                GameplayHudRouter.WorldPromptNear(this, wheelPoint, local.transform, 2f, "F", "cầm vô-lăng xoay tia sáng", height: 1.4f);
 
             if (!localSteering)
             {

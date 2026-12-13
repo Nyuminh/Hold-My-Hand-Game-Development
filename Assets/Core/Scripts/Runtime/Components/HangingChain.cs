@@ -3,8 +3,8 @@ using UnityEngine;
 namespace Blocks.Gameplay.Core
 {
     /// <summary>
-    /// Mô phỏng vật lý chuỗi xích sắt treo (Verlet chain) với độ giật mượt mà,
-    /// chống xuyên tường/xuyên sàn tại mép vực và tỉ lệ mắt xích thu nhỏ 1/2.
+    /// Mô phỏng vật lý dây nối 2 cha con (Verlet) với độ giật mượt mà, chống xuyên tường/xuyên sàn tại mép vực.
+    /// Hiển thị dạng dải lụa (mặc định) hoặc mắt xích sắt (legacy).
     /// </summary>
     internal sealed class HangingChain
     {
@@ -25,6 +25,58 @@ namespace Blocks.Gameplay.Core
         int lastPivotIdx = -1;
         const float Dt = 1f / 60;
         public bool Visible => root.activeSelf;
+        /// <summary>Number of simulated segments currently in use (shrinks while the tether is reeled in).</summary>
+        public int ActiveSegments => activeLinks;
+
+        // Silk ribbon mode: one flat, double-sided strip instead of iron link meshes.
+        readonly bool ribbon;
+        readonly float ribbonHalfWidth;
+        readonly Mesh ribbonMesh;
+        readonly Vector3[] ribbonVertices;
+        readonly Vector3[] ribbonNormals;
+
+        /// <summary>Soft silk ribbon tether (dải lụa) rendered as a procedural double-sided strip.</summary>
+        public HangingChain(Transform parent, Material material, float width, float length)
+        {
+            ribbon = true;
+            pitch = length / Capacity;
+            ribbonHalfWidth = Mathf.Max(.005f, width * .5f);
+            root = new GameObject("Silk Ribbon", typeof(MeshFilter), typeof(MeshRenderer));
+            root.transform.SetParent(parent, false);
+
+            int columns = Capacity + 1;
+            // Front face uses vertices [0, 2*columns), back face the second half with flipped normals.
+            ribbonVertices = new Vector3[columns * 4];
+            ribbonNormals = new Vector3[columns * 4];
+            var uv = new Vector2[columns * 4];
+            var triangles = new int[Capacity * 12];
+            int back = columns * 2;
+            for (int i = 0; i < columns; i++)
+            {
+                float u = i / (float)Capacity * length / Mathf.Max(.01f, width * 4f);
+                uv[i * 2] = uv[back + i * 2] = new Vector2(u, 0);
+                uv[i * 2 + 1] = uv[back + i * 2 + 1] = new Vector2(u, 1);
+            }
+            for (int i = 0, t = 0; i < Capacity; i++)
+            {
+                int a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+                triangles[t++] = a; triangles[t++] = c; triangles[t++] = b;
+                triangles[t++] = b; triangles[t++] = c; triangles[t++] = d;
+                triangles[t++] = back + a; triangles[t++] = back + b; triangles[t++] = back + c;
+                triangles[t++] = back + b; triangles[t++] = back + d; triangles[t++] = back + c;
+            }
+            ribbonMesh = new Mesh { name = "Silk Ribbon" };
+            ribbonMesh.MarkDynamic();
+            ribbonMesh.vertices = ribbonVertices;
+            ribbonMesh.normals = ribbonNormals;
+            ribbonMesh.uv = uv;
+            ribbonMesh.triangles = triangles;
+            root.GetComponent<MeshFilter>().sharedMesh = ribbonMesh;
+            var renderer = root.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            Hide();
+        }
 
         public HangingChain(Transform parent, GameObject model, float length)
         {
@@ -57,8 +109,9 @@ namespace Blocks.Gameplay.Core
         {
             int count = Mathf.Clamp(Mathf.CeilToInt(length / pitch), 2, Capacity);
             bool countChanged = count != activeLinks;
-            for (int i = Mathf.Min(count, activeLinks); i < Mathf.Max(count, activeLinks); i++)
-                links[i].gameObject.SetActive(i < count);
+            if (!ribbon)
+                for (int i = Mathf.Min(count, activeLinks); i < Mathf.Max(count, activeLinks); i++)
+                    links[i].gameObject.SetActive(i < count);
             activeLinks = count;
             int pivotIdx = -1;
             Vector3 pivotPos = Vector3.zero;
@@ -379,6 +432,7 @@ namespace Blocks.Gameplay.Core
 
         void Draw()
         {
+            if (ribbon) { DrawRibbon(); return; }
             var forward = Vector3.forward;
             for (int i = 0; i < activeLinks; i++)
             {
@@ -391,6 +445,49 @@ namespace Blocks.Gameplay.Core
                 if ((i & 1) != 0) pose *= Quaternion.AngleAxis(90, Vector3.up);
                 links[i].SetPositionAndRotation((points[i] + points[i + 1]) * 0.5f - pose * meshOffset, pose);
             }
+        }
+
+        void DrawRibbon()
+        {
+            var space = root.transform;
+            int back = (Capacity + 1) * 2;
+            float time = Time.time;
+            // Keep the strip's width roughly horizontal (it lies flat on floors), then add a soft flutter twist.
+            Vector3 side = Vector3.right;
+            for (int i = 0; i <= Capacity; i++)
+            {
+                int p = Mathf.Min(i, activeLinks);
+                Vector3 tangent = p < activeLinks ? points[p + 1] - points[p] : points[p] - points[Mathf.Max(0, p - 1)];
+                if (tangent.sqrMagnitude < 1e-8f) tangent = Vector3.forward;
+                tangent.Normalize();
+
+                Vector3 flat = Vector3.Cross(Vector3.up, tangent);
+                if (flat.sqrMagnitude > 1e-4f)
+                {
+                    flat.Normalize();
+                    // Avoid sudden 180° flips between neighbouring columns.
+                    if (i > 0 && Vector3.Dot(flat, side) < 0f) flat = -flat;
+                    side = flat;
+                }
+                else side = Vector3.ProjectOnPlane(side, tangent).normalized;
+
+                float along = activeLinks > 0 ? p / (float)activeLinks : 0f;
+                float twist = Mathf.Sin(along * Mathf.PI * 3f + time * 1.6f) * 28f * Mathf.Sin(along * Mathf.PI);
+                Vector3 w = Quaternion.AngleAxis(twist, tangent) * side;
+                // Matches the front-face winding (a, c, b) used in the constructor.
+                Vector3 n = Vector3.Cross(tangent, w).normalized;
+
+                Vector3 centre = space.InverseTransformPoint(points[p]);
+                Vector3 offset = space.InverseTransformVector(w * ribbonHalfWidth);
+                Vector3 localNormal = space.InverseTransformDirection(n);
+                ribbonVertices[i * 2] = ribbonVertices[back + i * 2] = centre - offset;
+                ribbonVertices[i * 2 + 1] = ribbonVertices[back + i * 2 + 1] = centre + offset;
+                ribbonNormals[i * 2] = ribbonNormals[i * 2 + 1] = localNormal;
+                ribbonNormals[back + i * 2] = ribbonNormals[back + i * 2 + 1] = -localNormal;
+            }
+            ribbonMesh.vertices = ribbonVertices;
+            ribbonMesh.normals = ribbonNormals;
+            ribbonMesh.RecalculateBounds();
         }
     }
 }
