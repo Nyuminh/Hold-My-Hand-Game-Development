@@ -329,7 +329,13 @@ namespace Blocks.Gameplay.Core
             finalCharge = false; obstacles.Clear();
             distance.Value = checkpoints[checkpoint.Value].bossDistance;
             moveAfter = Time.time + startGrace;
-            state.Value = ChaseState.Chasing;
+            // The last checkpoint is inside the castle, after the gate climax has
+            // stopped the chase. Restoring it as Chasing re-enables the forest's
+            // off-route damage while the players are correctly standing in the
+            // courtyard, which is not part of the chase route.
+            state.Value = checkpoint.Value == checkpoints.Length - 1
+                ? ChaseState.Stopped
+                : ChaseState.Chasing;
             RestoreCrewRpc(checkpoint.Value);
         }
 
