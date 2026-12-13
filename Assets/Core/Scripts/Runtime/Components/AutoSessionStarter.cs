@@ -63,6 +63,9 @@ public class AutoSessionStarter : MonoBehaviour
         {
             net.NetworkConfig.NetworkTransport = utp;
         }
+        // Mặc định 30s: quá lâu để giải phóng kết nối đã chết trước khi người chơi vào lại.
+        // (Phát hiện mất kết nối nhanh do CoopConnectionMonitor đảm nhận qua ping mỗi giây.)
+        if (utp != null && !net.IsListening) utp.DisconnectTimeoutMS = 10000;
         return utp;
     }
 

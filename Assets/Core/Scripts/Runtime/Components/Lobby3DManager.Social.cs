@@ -290,6 +290,7 @@ namespace Blocks.Gameplay.Core
                 case SocialTab.Inbox: RenderInbox(ref y); break;
             }
             m_SocialScroll.content.sizeDelta = new Vector2(0, y);
+            UISoundManager.BindUGuiButtons(m_SocialScroll.content);
             Canvas.ForceUpdateCanvases();
             m_SocialScroll.verticalNormalizedPosition = resetScroll ? (world ? 0f : 1f) : Mathf.Clamp01(previousScroll);
         }

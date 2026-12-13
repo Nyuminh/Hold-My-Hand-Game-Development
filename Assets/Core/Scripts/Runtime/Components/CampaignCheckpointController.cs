@@ -97,6 +97,14 @@ namespace Blocks.Gameplay.Core
             if (next > checkpoint.Value) { checkpoint.Value = next; boatHealth.Value = 100; }
         }
         public void RequestRestart(bool fromBeginning) { if (IsSpawned) RestartRpc(fromBeginning); }
+
+        /// <summary>Server: a partner rejoined mid-level; seat the whole crew (and boat) at the current checkpoint again.</summary>
+        public void RestoreAfterRejoin()
+        {
+            if (!IsServer || !ready || restoring) return;
+            nextRestart = Time.unscaledTime + 3f;
+            Restore(checkpoint.Value);
+        }
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void RestartRpc(bool fromBeginning, RpcParams rpc = default)
         {
