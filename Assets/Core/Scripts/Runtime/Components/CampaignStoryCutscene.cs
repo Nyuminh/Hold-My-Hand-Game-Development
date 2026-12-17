@@ -34,10 +34,13 @@ namespace Blocks.Gameplay.Core
         enum Phase { WaitingForPlayers, Story, Finished }
 
         Texture2D[] slides;
+        string storyFolder;
         Phase phase = Phase.WaitingForPlayers;
         int index;
         float slideShownAt;
         CorePlayerManager lockedPlayer;
+        AudioSource musicSource;
+        bool suppressedMusicDirector;
         GUIStyle titleStyle, textStyle, buttonStyle;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -62,6 +65,7 @@ namespace Blocks.Gameplay.Core
 
         void Load(string folder)
         {
+            storyFolder = folder;
             // Natural order by the number in the name: "hmh2" before "hmh10"; stray spaces in names are fine.
             slides = Resources.LoadAll<Texture2D>(folder)
                 .OrderBy(t => SlideNumber(t.name)).ThenBy(t => t.name, System.StringComparer.OrdinalIgnoreCase)
@@ -82,6 +86,10 @@ namespace Blocks.Gameplay.Core
         {
             HoldLocalPlayer(phase != Phase.Finished);
             if (phase == Phase.WaitingForPlayers && (!Networked || SpawnedPlayerCount() >= RequiredPlayers)) BeginStory();
+            if (phase == Phase.Story && musicSource != null && musicSource.isPlaying)
+            {
+                musicSource.volume = LobbyMusicPlayer.Muted ? 0f : LobbyMusicPlayer.UserVolume;
+            }
         }
 
         static int SpawnedPlayerCount() => FindObjectsByType<CorePlayerManager>()
@@ -93,6 +101,7 @@ namespace Blocks.Gameplay.Core
             phase = Phase.Story;
             index = 0;
             slideShownAt = Time.unscaledTime;
+            StartCutsceneMusic();
         }
 
         void Next()
@@ -108,12 +117,54 @@ namespace Blocks.Gameplay.Core
             if (phase == Phase.Finished) return;
             phase = Phase.Finished;
             BlocksGameplay = false;
+            StopCutsceneMusic();
             HoldLocalPlayer(false);
         }
 
         void OnDestroy()
         {
+            StopCutsceneMusic();
             if (phase != Phase.Finished) { BlocksGameplay = false; HoldLocalPlayer(false); }
+        }
+
+        void StartCutsceneMusic()
+        {
+            var config = CutsceneAudioConfig.Load();
+            var clip = config != null ? config.GetClipForFolder(storyFolder) : null;
+            if (clip == null) return;
+
+            if (MusicDirector.Instance != null)
+            {
+                MusicDirector.Instance.SetCutsceneSuppressed(true);
+                suppressedMusicDirector = true;
+            }
+
+            if (musicSource == null)
+            {
+                musicSource = gameObject.AddComponent<AudioSource>();
+                musicSource.playOnAwake = false;
+                musicSource.loop = true;
+                musicSource.spatialBlend = 0f;
+            }
+            musicSource.clip = clip;
+            musicSource.volume = LobbyMusicPlayer.Muted ? 0f : LobbyMusicPlayer.UserVolume;
+            musicSource.Play();
+        }
+
+        void StopCutsceneMusic()
+        {
+            if (musicSource != null && musicSource.isPlaying)
+            {
+                musicSource.Stop();
+            }
+            if (suppressedMusicDirector)
+            {
+                suppressedMusicDirector = false;
+                if (MusicDirector.Instance != null)
+                {
+                    MusicDirector.Instance.SetCutsceneSuppressed(false);
+                }
+            }
         }
 
         /// <summary>Freezes the local player and frees the cursor while the overlay is up; restores afterwards.</summary>
