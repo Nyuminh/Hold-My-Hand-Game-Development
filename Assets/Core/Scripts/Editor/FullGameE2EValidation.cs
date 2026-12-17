@@ -242,7 +242,6 @@ namespace Blocks.Gameplay.Core.Validation
                     boss.SetCheckpoint(3);
                     var dad = boss.Players.First(LevelOnePlayer.IsDad);
                     var child = boss.Players.First(p => !LevelOnePlayer.IsDad(p));
-
                     dad.CoreMovement.SetPosition(climax.dadGrip.position);
                     child.CoreMovement.SetPosition(climax.drain.transform.TransformPoint(new Vector3(0, 0, -5)));
 
@@ -260,9 +259,11 @@ namespace Blocks.Gameplay.Core.Validation
                     if (boss == null || climax == null) return;
 
                     var child = boss.Players.First(p => !LevelOnePlayer.IsDad(p));
+
                     Check(child.GetComponent<CharacterController>().height < 1.0f, "[Phase 3: Level 1] Drain applies child crawl height");
 
                     child.CoreMovement.SetPosition(climax.childLever.position);
+                    Capture(climax.childLever.position, "full-e2e-child-lever", "LVL1");
                     Check(climax.TryInteract(child), "[Phase 3: Level 1] Child operates lever inside drain -> Gate begins Opening");
                     Next();
                     return;
@@ -610,7 +611,7 @@ namespace Blocks.Gameplay.Core.Validation
                     Check(completed, "[Level 2 Stage 5] Hand-holding at Altar of Memory triggers Level 2 Victory!");
                     Check(climax.Completed, "[Level 2 Stage 5] Level 2 Completed status is true");
 
-                    Capture(climax.altar.position, "full-e2e-haven-victory");
+                    Capture(climax.altar.position, "full-e2e-haven-victory", "LVL2");
                     File.AppendAllText(Report, "--- Phase 4: Level 2 Full Expedition Passed! ---\n\n");
                     Next();
                     return;
@@ -663,7 +664,7 @@ namespace Blocks.Gameplay.Core.Validation
             Lobby3DManager.AmIDad = SessionState.GetBool(Active + ".Role", true);
         }
 
-        private static void Capture(Vector3 target, string name)
+        private static void Capture(Vector3 target, string name, string level)
         {
             var go = new GameObject("FullE2E_QA_Camera");
             var camera = go.AddComponent<Camera>();
@@ -681,7 +682,9 @@ namespace Blocks.Gameplay.Core.Validation
                 RenderTexture.active = rt;
                 texture.ReadPixels(new Rect(0, 0, 1280, 800), 0, 0);
                 texture.Apply();
-                File.WriteAllBytes($"AI_Reports/tests/LVL2/{name}.png", texture.EncodeToPNG());
+                var directory = $"AI_Reports/tests/{level}";
+                Directory.CreateDirectory(directory);
+                File.WriteAllBytes($"{directory}/{name}.png", texture.EncodeToPNG());
             }
             finally
             {
