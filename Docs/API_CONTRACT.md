@@ -1,5 +1,12 @@
 # 📜 Hold My Hand — API Contract
 
+> **Social friend stats:** mỗi phần tử friendship do `GET /api/social/inbox` trả về có thêm
+> `stats: { "matchesPlayed": 30, "wins": 18, "winRate": 60.0 }`. `matchesPlayed` là số
+> trận tổng cộng của người bạn; `wins` là số trận thắng của người bạn; `winRate` là phần trăm
+> đã được backend làm tròn từ `0` đến `100`. Backend đổi account ID của người bạn sang profile ID
+> trước khi tổng hợp, bỏ qua session đang `Active`; `Completed` được tính là thắng, còn
+> `Abandoned`/`Aborted` được tính là không thắng. Người chưa có trận nhận `{0, 0, 0}`.
+
 ## 1. Quy Chuẩn Chung
 - **Base URL**: `http://localhost:5181/api`
 - **Authentication**: `Authorization: Bearer <JWT_TOKEN>`

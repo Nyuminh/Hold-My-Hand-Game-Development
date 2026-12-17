@@ -199,6 +199,9 @@ namespace Blocks.Gameplay.Core
             ["TỪ CHỐI"] = "DECLINE",
             ["Đang online"] = "Online",
             ["Offline vừa xong"] = "Offline just now",
+            ["— trận"] = "— matches",
+            ["Tỉ lệ thắng —"] = "Win rate —",
+            ["Tỉ lệ thắng 0%"] = "Win rate 0%",
             ["Chưa có bạn bè."] = "No friends yet.",
             ["Chưa có phòng đang chờ người chơi."] = "No open rooms waiting for players.",
             ["Chưa có tin nhắn trong kênh."] = "No messages in this channel yet.",
@@ -660,6 +663,8 @@ namespace Blocks.Gameplay.Core
             new PatternRule(@"^Offline (\d+) giờ (\d+) phút$", m => $"Offline {m.Groups[1].Value}h {m.Groups[2].Value}m ago"),
             new PatternRule(@"^Offline (\d+) giờ$", m => $"Offline {m.Groups[1].Value}h ago"),
             new PatternRule(@"^Offline (\d+) ngày$", m => $"Offline {m.Groups[1].Value}d ago"),
+            new PatternRule(@"^(\d+) trận$", m => $"{m.Groups[1].Value} matches"),
+            new PatternRule(@"^Tỉ lệ thắng (\d+)%$", m => $"Win rate {m.Groups[1].Value}%"),
 
             // Social Inbox / Requests / Rooms
             new PatternRule(@"^YÊU CẦU \((\d+)\)$", m => $"REQUESTS ({m.Groups[1].Value})"),

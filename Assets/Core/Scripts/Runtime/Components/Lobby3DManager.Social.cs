@@ -17,7 +17,8 @@ namespace Blocks.Gameplay.Core
         [Serializable] private class RoomListing { public string id; public int chapter; public Person host; }
         [Serializable] private class WorldMessage { public string id, text; public Person person; }
         [Serializable] private class WorldFeed { public RoomListing[] rooms; public WorldMessage[] messages; }
-        [Serializable] private class Friendship { public Person person; public string status; public bool incoming; }
+        [Serializable] private class FriendshipStats { public int matchesPlayed, wins; public float winRate; }
+        [Serializable] private class Friendship { public Person person; public string status; public bool incoming; public FriendshipStats stats; }
         [Serializable] private class Ticket { public string id, kind, roomId, status, updatedAt; public bool incoming; public Person person; }
         [Serializable] private class SocialInbox { public Friendship[] friendships; public Ticket[] tickets; public bool roomOpen; }
         [Serializable] private class PersonResult { public Person person; }
@@ -361,9 +362,12 @@ namespace Blocks.Gameplay.Core
             foreach (var friend in accepted)
             {
                 hasFriends = true;
-                var row = SocialRow(ref y, $"{friend.person.name}   @{friend.person.username}", 54f, 300f);
+                var row = SocialRow(ref y, $"{friend.person.name}   @{friend.person.username}", 72f, 300f);
+                var name = row.Find("row-label") as RectTransform;
+                if (name != null) PlaceTop(name, 12, 5, 300, 27);
                 AddPresence(row, friend.person);
-                if (CanInvite) SocialButton(row, "invite-friend", "MỜI CHƠI", 552, 6, 132,
+                AddFriendStats(row, friend.stats);
+                if (CanInvite) SocialButton(row, "invite-friend", "MỜI CHƠI", 552, 15, 132,
                     () => SendTicket("invite", m_CurrentLobbyId, friend.person.id));
             }
             if (!hasFriends) SocialRow(ref y, "Chưa có bạn bè.");
@@ -373,17 +377,53 @@ namespace Blocks.Gameplay.Core
 
         private static readonly Color OnlineColor = new Color(.35f, .92f, .53f);
         private static readonly Color OfflineColor = new Color(.55f, .6f, .68f);
+        private static readonly Color FriendStatColor = new Color(1f, .72f, .18f);
 
         private void AddPresence(Transform row, Person person)
         {
             var color = person.online ? OnlineColor : OfflineColor;
             var dot = SocialRect(row, "presence-dot", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            PlaceTop(dot, 322, 22, 10, 10);
+            PlaceTop(dot, 322, 15, 10, 10);
             SocialImage(dot, color).raycastTarget = false;
             var label = SocialText(row, "presence-label", 15f);
-            PlaceTop(label.rectTransform, 340, 4, 205, 46);
+            PlaceTop(label.rectTransform, 340, 4, 205, 32);
             label.color = color;
             label.text = PresenceText(person);
+        }
+
+        private void AddFriendStats(Transform row, FriendshipStats stats)
+        {
+            bool hasStats = stats != null;
+            int matches = Mathf.Max(0, stats?.matchesPlayed ?? 0);
+            // The backend owns the aggregation rules; display its rounded percentage verbatim.
+            int percent = hasStats ? Mathf.RoundToInt(Mathf.Clamp(stats.winRate, 0f, 100f)) : 0;
+
+            var badge = SocialRect(row, "matches-icon", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            PlaceTop(badge, 12, 39, 25, 22);
+            var badgeImage = SocialImage(badge, new Color(FriendStatColor.r, FriendStatColor.g, FriendStatColor.b, .12f));
+            badgeImage.raycastTarget = false;
+            var outline = badge.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(FriendStatColor.r, FriendStatColor.g, FriendStatColor.b, .7f);
+            outline.effectDistance = new Vector2(1f, -1f);
+            var icon = SocialText(badge, "matches-icon-label", 10f);
+            icon.alignment = TextAlignmentOptions.Center;
+            icon.fontStyle = FontStyles.Bold;
+            icon.color = FriendStatColor;
+            icon.text = "2P";
+
+            var matchesLabel = SocialText(row, "matches-label", 14f);
+            PlaceTop(matchesLabel.rectTransform, 45, 35, 100, 30);
+            matchesLabel.color = hasStats ? FriendStatColor : SaveMutedText;
+            matchesLabel.text = hasStats ? $"{matches} trận" : "— trận";
+
+            var separator = SocialRect(row, "stats-separator", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            PlaceTop(separator, 150, 42, 2, 14);
+            SocialImage(separator, new Color(1f, 1f, 1f, .18f)).raycastTarget = false;
+
+            var winRateLabel = SocialText(row, "win-rate-label", 14f);
+            PlaceTop(winRateLabel.rectTransform, 163, 35, 175, 30);
+            winRateLabel.color = SaveMutedText;
+            winRateLabel.text = hasStats ? $"Tỉ lệ thắng {percent}%" : "Tỉ lệ thắng —";
         }
 
         private static string PresenceText(Person person)
