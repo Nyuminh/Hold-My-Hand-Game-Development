@@ -107,6 +107,8 @@ namespace Blocks.Gameplay.Core
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void CrewMemberPlacedRpc()
         {
+            // Nếu là người chơi vừa mất mạng vào lại: giữ nguyên vị trí lúc mất kết nối, không kéo cả 2 về checkpoint!
+            if (CoopConnectionMonitor.Instance != null && CoopConnectionMonitor.Instance.HasSavedPartnerPosition) return;
             if (seating == null) seating = StartCoroutine(SeatCrewAfterJoin());
         }
 

@@ -325,7 +325,7 @@ namespace Blocks.Gameplay.Core
             if (string.IsNullOrEmpty(m_ReadySignature))
             {
                 UISoundManager.PlayError();
-                ShowToast("Phòng chưa đủ thông tin vai — thử lại sau giây lát.");
+                ShowToast("Cả 2 người chơi cần bấm chọn vai Ba và Con trước khi Sẵn sàng!");
                 return;
             }
 
@@ -384,16 +384,18 @@ namespace Blocks.Gameplay.Core
                     SetButtonTextColor(m_PlayButton, Color.white);
                     return;
                 }
-                bool canStart = !m_StartingGame && roomOpen && m_HasGuest && m_GuestReady && CampaignProgress.Available(SelectedLevel);
-                SetButtonText(m_PlayButton, !m_HasGuest ? "CHỜ NGƯỜI CHƠI" : !m_GuestReady ? "CHỜ SẴN SÀNG" : "BẮT ĐẦU");
+                bool rolesComplete = !string.IsNullOrEmpty(m_ReadySignature);
+                bool canStart = !m_StartingGame && roomOpen && m_HasGuest && rolesComplete && m_GuestReady && CampaignProgress.Available(SelectedLevel);
+                SetButtonText(m_PlayButton, !m_HasGuest ? "CHỜ NGƯỜI CHƠI" : !rolesComplete ? "CHỌN VAI TRƯỚC" : !m_GuestReady ? "CHỜ SẴN SÀNG" : "BẮT ĐẦU");
                 m_PlayButton.interactable = canStart;
                 SetButtonColor(m_PlayButton, canStart ? gold : new Color(1f, 1f, 1f, 0.1f));
                 SetButtonTextColor(m_PlayButton, canStart ? darkText : new Color(1f, 1f, 1f, 0.45f));
                 return;
             }
 
-            bool canToggle = !m_ReadyBusy && !m_StartingGame && roomOpen && !string.IsNullOrEmpty(m_ReadySignature);
-            SetButtonText(m_PlayButton, m_GuestReady ? "HỦY SẴN SÀNG" : "SẴN SÀNG");
+            bool rolesPicked = !string.IsNullOrEmpty(m_ReadySignature);
+            bool canToggle = !m_ReadyBusy && !m_StartingGame && roomOpen && rolesPicked;
+            SetButtonText(m_PlayButton, !rolesPicked ? "CHỌN VAI TRƯỚC" : m_GuestReady ? "HỦY SẴN SÀNG" : "SẴN SÀNG");
             m_PlayButton.interactable = canToggle;
             if (!canToggle)
             {

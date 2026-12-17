@@ -429,6 +429,7 @@ namespace Blocks.Gameplay.Core
         private void OnDestroy()
         {
             StopPolling();
+            CleanupDemoHudResources();
         }
 
         #endregion
@@ -620,6 +621,8 @@ namespace Blocks.Gameplay.Core
                 EnsurePreviewAnimator(player2Preview);
                 player2Preview.SetActive(false);
             }
+
+            UpdateRolePedestalsVisual(false, true, false);
 
             RefreshEquippedSkinsInLobby();
         }
@@ -813,6 +816,7 @@ namespace Blocks.Gameplay.Core
         {
             PositionPreviewNameplate(m_DadNameplate, player1Preview);
             PositionPreviewNameplate(m_ChildNameplate, player2Preview);
+            UpdateRolePedestalsAnimation();
         }
 
         private void PositionPreviewNameplate(TextMeshProUGUI label, GameObject preview)
@@ -967,8 +971,10 @@ namespace Blocks.Gameplay.Core
             {
                 await EnsureUnityServicesReadyAsync();
                 var data = CampaignLobbyData();
-                data["dadUserId"] = new DataObject(DataObject.VisibilityOptions.Public, AuthenticationService.Instance.PlayerId);
+                // Bắt đầu ở trạng thái CHƯA CHỌN VAI (hiện 2 bục dấu "?" bí ẩn -> bấm chọn mới lộ nhân vật 3D!)
+                data["dadUserId"] = new DataObject(DataObject.VisibilityOptions.Public, "");
                 data["childUserId"] = new DataObject(DataObject.VisibilityOptions.Public, "");
+                data[ExplicitRolesKey] = new DataObject(DataObject.VisibilityOptions.Public, "1");
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "Waiting");
                 var options = new CreateLobbyOptions {
                     IsPrivate = true,
@@ -1045,15 +1051,17 @@ namespace Blocks.Gameplay.Core
             try
             {
                 await EnsureUnityServicesReadyAsync();
+                Debug.Log($"[ROOM_JOIN_AUDIT] ATTEMPT | user={ApiClient.Username} ({ApiClient.UserId}) | code={code} | timeUtc={DateTime.UtcNow:O}");
                 var lobby = await RunLobbyCallAsync(() => LobbyService.Instance.JoinLobbyByCodeAsync(code, new JoinLobbyByCodeOptions { Player = LocalLobbyPlayer() }));
                 
                 m_CurrentLobbyId = lobby.Id;
                 m_CurrentLobbyCode = lobby.LobbyCode;
                 m_IsHost = false;
+                m_IsRoomLocked = lobby.IsLocked;
                 CampaignProgress.ClearSlot(); // Người được mời chơi theo phiên lưu của chủ phòng.
                 LobbySessionContext.SetCurrentLobby(lobby.Id, lobby.LobbyCode, false);
 
-                Debug.Log($"[Lobby3D] Joined Unity lobby: {lobby.LobbyCode}");
+                Debug.Log($"[ROOM_JOIN_AUDIT] SUCCESS | user={ApiClient.Username} ({ApiClient.UserId}) | code={lobby.LobbyCode} | players={lobby.Players?.Count ?? 0}/{lobby.MaxPlayers} | timeUtc={DateTime.UtcNow:O}");
                 HideJoinCodePanel();
                 ApplyLobbyState(lobby);
                 ShowLobbyButtons();
@@ -1068,15 +1076,25 @@ namespace Blocks.Gameplay.Core
             catch (LobbyServiceException ex)
             {
                 UISoundManager.PlayError();
-                if (ex.Reason == LobbyExceptionReason.LobbyNotFound || ex.ErrorCode == 16010 || (ex.Message != null && ex.Message.ToLower().Contains("not found")))
+                if (ex.Reason == LobbyExceptionReason.LobbyFull || ex.ErrorCode == 16006 || (ex.Message != null && ex.Message.ToLower().Contains("full")))
+                {
+                    ShowToast("Phòng đã đủ 2/2 người! Không thể tham gia thêm.");
+                    Debug.LogWarning($"[ROOM_JOIN_AUDIT] REJECTED_FULL | user={ApiClient.Username} ({ApiClient.UserId}) | code={code} | reason={ex.Reason} ({ex.ErrorCode}) | timeUtc={DateTime.UtcNow:O}");
+                }
+                else if (ex.Reason == LobbyExceptionReason.LobbyLocked || (ex.Message != null && ex.Message.ToLower().Contains("locked")))
+                {
+                    ShowToast("Phòng đang bị khóa bởi chủ phòng! Không thể tham gia.");
+                    Debug.LogWarning($"[ROOM_JOIN_AUDIT] REJECTED_LOCKED | user={ApiClient.Username} ({ApiClient.UserId}) | code={code} | reason={ex.Reason} ({ex.ErrorCode}) | timeUtc={DateTime.UtcNow:O}");
+                }
+                else if (ex.Reason == LobbyExceptionReason.LobbyNotFound || ex.ErrorCode == 16010 || (ex.Message != null && ex.Message.ToLower().Contains("not found")))
                 {
                     ShowToast("Không tìm thấy phòng! Hãy kiểm tra lại mã hoặc phòng đã hết hạn.");
-                    Debug.LogWarning("[Lobby3D] Phòng không tồn tại hoặc đã hết hạn (404 Not Found).");
+                    Debug.LogWarning($"[ROOM_JOIN_AUDIT] REJECTED_NOT_FOUND | user={ApiClient.Username} ({ApiClient.UserId}) | code={code} | timeUtc={DateTime.UtcNow:O}");
                 }
                 else
                 {
                     ShowToast($"Lỗi vào phòng: {ex.Message}");
-                    Debug.LogWarning($"[Lobby3D] Join lobby error: {ex.Message}");
+                    Debug.LogWarning($"[ROOM_JOIN_AUDIT] REJECTED_ERROR | user={ApiClient.Username} ({ApiClient.UserId}) | code={code} | reason={ex.Reason} | msg={ex.Message}");
                 }
                 return false;
             }
@@ -1105,25 +1123,37 @@ namespace Blocks.Gameplay.Core
             try
             {
                 var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
-                // Dùng vai đã chuẩn hóa (ô trống tự điền theo host / người thứ 2) để không bao giờ gán cả 2 vai cho 1 người.
                 var roles = MapToFakeResponse(lobby);
-                var currentDad = roles.dadUserId;
-                var currentChild = roles.childUserId;
+                string me = AuthenticationService.Instance.PlayerId;
+                string currentDad = roles.dadUserId ?? "";
+                string currentChild = roles.childUserId ?? "";
+
+                string nextDad, nextChild;
                 if (string.IsNullOrEmpty(currentDad) || string.IsNullOrEmpty(currentChild) || currentDad == currentChild)
-                    throw new InvalidOperationException("Cần đủ 2 người chơi để đổi vai.");
+                {
+                    // Cho phép Host tự chọn sẵn vai Ba hoặc Con ngay cả khi phòng mới có 1 người!
+                    bool currentlyDad = (currentDad == me) || string.IsNullOrEmpty(currentChild);
+                    nextDad = currentlyDad ? "" : me;
+                    nextChild = currentlyDad ? me : "";
+                }
+                else
+                {
+                    nextDad = currentChild;
+                    nextChild = currentDad;
+                }
 
                 var options = new UpdateLobbyOptions {
                     Data = new Dictionary<string, DataObject> {
-                        { "dadUserId", new DataObject(DataObject.VisibilityOptions.Public, currentChild) },
-                        { "childUserId", new DataObject(DataObject.VisibilityOptions.Public, currentDad) }
+                        { "dadUserId", new DataObject(DataObject.VisibilityOptions.Public, nextDad) },
+                        { "childUserId", new DataObject(DataObject.VisibilityOptions.Public, nextChild) }
                     }
                 };
                 lobby = await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, options);
-                AmIDad = (AuthenticationService.Instance.PlayerId == currentChild);
+                AmIDad = (me == nextDad);
 
                 ApplyLobbyState(lobby);
                 UISoundManager.PlaySwapRole();
-                ShowToast("Đã đổi vai — bạn giờ là " + (AmIDad ? "Ba." : "Con."));
+                ShowToast("Đã chọn vai — bạn giờ là " + (AmIDad ? "👨 Ba." : "👦 Con."));
             }
             catch (System.Exception ex)
             {
@@ -2123,7 +2153,9 @@ namespace Blocks.Gameplay.Core
                 {
                     var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
                     if (ct.IsCancellationRequested) break;
+                    m_IsRoomLocked = lobby.IsLocked;
                     ApplyLobbyState(lobby);
+                    if (m_IsHost) _ = ProcessGuestRolePickIfHostAsync(lobby);
                     ReceiveChatMessages(lobby, playSound: true);
                     ReadCampaignSelection(lobby);
                     VoiceChatManager.Instance?.ApplyLobbyData(lobby.Data);
@@ -2258,17 +2290,21 @@ namespace Blocks.Gameplay.Core
             
             string dadId = lobby.Data.ContainsKey("dadUserId") ? lobby.Data["dadUserId"].Value : "";
             string childId = lobby.Data.ContainsKey("childUserId") ? lobby.Data["childUserId"].Value : "";
+            m_LobbyUsesExplicitRoles = lobby.Data != null && lobby.Data.TryGetValue(ExplicitRolesKey, out var expObj) && expObj.Value == "1";
 
-            // Nếu 1 trong 2 role đang trống, tự động điền bằng Host hoặc P2
-            if (string.IsNullOrEmpty(dadId)) 
+            // Chỉ tự điền role cho phòng cũ; phòng mới dùng 2 bục "?" để người chơi tự bấm chọn vai!
+            if (!m_LobbyUsesExplicitRoles)
             {
-                if (string.IsNullOrEmpty(childId) || childId != lobby.HostId) dadId = lobby.HostId;
-                else dadId = p2Id;
-            }
-            if (string.IsNullOrEmpty(childId))
-            {
-                if (string.IsNullOrEmpty(dadId) || dadId != lobby.HostId) childId = lobby.HostId;
-                else childId = p2Id;
+                if (string.IsNullOrEmpty(dadId)) 
+                {
+                    if (string.IsNullOrEmpty(childId) || childId != lobby.HostId) dadId = lobby.HostId;
+                    else dadId = p2Id;
+                }
+                if (string.IsNullOrEmpty(childId))
+                {
+                    if (string.IsNullOrEmpty(dadId) || dadId != lobby.HostId) childId = lobby.HostId;
+                    else childId = p2Id;
+                }
             }
 
             return new ApiClient.LobbyResponseData
@@ -2336,6 +2372,8 @@ namespace Blocks.Gameplay.Core
                 EnsurePreviewAnimator(player2Preview);
                 player2Preview.SetActive(hasChild);
             }
+
+            UpdateRolePedestalsVisual(!string.IsNullOrEmpty(m_CurrentLobbyId), hasDad, hasChild);
 
             // Nút chính: chủ phòng BẮT ĐẦU (chỉ khi người kia đã sẵn sàng), người khách SẴN SÀNG / HỦY.
             RefreshCampaignSelection();

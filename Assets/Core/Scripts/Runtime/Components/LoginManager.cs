@@ -2,6 +2,9 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 namespace Blocks.Gameplay.Core
 {
@@ -36,6 +39,7 @@ namespace Blocks.Gameplay.Core
             passwordField.contentType = TMP_InputField.ContentType.Password;
             if (versionLabel != null) versionLabel.text = "v1.0 — Hold My Hand";
             loginButton.onClick.AddListener(OnLoginClicked);
+            if (passwordField != null) passwordField.onSubmit.AddListener(_ => OnLoginClicked());
             if (playButton != null) playButton.onClick.AddListener(OnPlayClicked);
             if (logoutButton != null) logoutButton.onClick.AddListener(OnLogoutClicked);
             EnsureQuitButton();
@@ -46,7 +50,13 @@ namespace Blocks.Gameplay.Core
             GameLocalization.OnLanguageChanged += OnLanguageChanged;
             RefreshLanguageButtons();
             ApiClient.OnSessionExpired += OnSessionExpired;
-            if (ApiClient.LoadSession())
+            string kickedNotice = PresencePinger.ConsumeLoginNotice();
+            if (!string.IsNullOrEmpty(kickedNotice))
+            {
+                ShowLoginForm();
+                SetStatus(kickedNotice);
+            }
+            else if (ApiClient.LoadSession())
             {
                 ShowLoggedInState();
                 SetStatus("");
@@ -55,9 +65,28 @@ namespace Blocks.Gameplay.Core
             else ShowLoginForm();
         }
 
+        private void Update()
+        {
+            if (loginForm != null && loginForm.activeInHierarchy && usernameField != null && passwordField != null)
+            {
+                bool tabPressed = false;
+#if ENABLE_INPUT_SYSTEM
+                if (Keyboard.current != null && Keyboard.current.tabKey.wasPressedThisFrame) tabPressed = true;
+#else
+                if (Input.GetKeyDown(KeyCode.Tab)) tabPressed = true;
+#endif
+                if (tabPressed)
+                {
+                    if (usernameField.isFocused) passwordField.ActivateInputField();
+                    else usernameField.ActivateInputField();
+                }
+            }
+        }
+
         private void OnDisable()
         {
             if (loginButton != null) loginButton.onClick.RemoveListener(OnLoginClicked);
+            if (passwordField != null) passwordField.onSubmit.RemoveAllListeners();
             if (playButton != null) playButton.onClick.RemoveListener(OnPlayClicked);
             if (logoutButton != null) logoutButton.onClick.RemoveListener(OnLogoutClicked);
             if (quitButton != null) quitButton.onClick.RemoveListener(OnQuitClicked);
@@ -178,10 +207,19 @@ namespace Blocks.Gameplay.Core
                 Debug.LogError($"[LoginManager] {ex}");
             }
         }
-        private void OnLogoutClicked()
+        private async void OnLogoutClicked()
         {
             UISoundManager.PlayCancel();
-            ApiClient.ClearSession();
+            if (logoutButton != null) logoutButton.interactable = false;
+            SetStatus("Đang đăng xuất...");
+            try
+            {
+                await ApiClient.LogoutAsync();
+            }
+            finally
+            {
+                if (logoutButton != null) logoutButton.interactable = true;
+            }
             ShowLoginForm();
             SetStatus("Đã đăng xuất.");
         }
@@ -214,12 +252,26 @@ namespace Blocks.Gameplay.Core
             catch (ApiException apiEx)
             {
                 UISoundManager.PlayError();
-                SetStatus(apiEx.StatusCode switch
+                string msg = apiEx.Message ?? "";
+                bool isBanned = apiEx.StatusCode == 403 ||
+                                msg.IndexOf("banned", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                msg.IndexOf("khóa", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                if (isBanned)
                 {
-                    401 => "Sai username hoặc password!",
-                    403 => "Tài khoản đã bị khóa.",
-                    _ => $"Lỗi: {apiEx.Message}"
-                });
+                    SetStatus(string.IsNullOrWhiteSpace(msg) ? "Tài khoản đã bị khóa." : $"Tài khoản đã bị khóa ({msg})");
+                }
+                else if (apiEx.StatusCode == 409)
+                {
+                    SetStatus("Tài khoản đang được sử dụng trên thiết bị khác!");
+                }
+                else if (apiEx.StatusCode == 401)
+                {
+                    SetStatus("Sai username hoặc password!");
+                }
+                else
+                {
+                    SetStatus($"Lỗi: {msg}");
+                }
                 Debug.LogError($"[LoginManager] API error: {apiEx}");
             }
             catch (System.Exception ex)

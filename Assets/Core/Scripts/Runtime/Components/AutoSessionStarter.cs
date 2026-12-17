@@ -292,8 +292,24 @@ public class AutoSessionStarter : MonoBehaviour
         catch (System.Exception e)
         {
             Debug.LogError($"[AutoSessionStarter] EOS P2P Client Error: {e}");
-            Destroy(gameObject);
+            ReturnToLobbyOnStartupFailure("Không kết nối được EOS P2P tới chủ phòng. Đã đưa bạn về sảnh!");
         }
+    }
+
+    private void ReturnToLobbyOnStartupFailure(string reason)
+    {
+        Debug.LogWarning($"[AutoSessionStarter] Startup fallback -> Lobby: {reason}");
+        if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+        {
+            NetworkManager.Singleton.Shutdown();
+        }
+        Time.timeScale = 1f;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+        LobbySessionContext.AutoJoinSuppressed = true;
+        CoopConnectionMonitor.PendingLobbyNotice = reason;
+        Destroy(gameObject);
+        UnityEngine.SceneManagement.SceneManager.LoadScene("Lobby");
     }
 
     private async Task StartDirectHostRoutine()
@@ -384,7 +400,7 @@ public class AutoSessionStarter : MonoBehaviour
         catch (System.Exception e)
         {
             Debug.LogError($"[AutoSessionStarter] Direct LAN Client Error: {e}");
-            Destroy(gameObject);
+            ReturnToLobbyOnStartupFailure("Không kết nối được mạng LAN tới chủ phòng. Hãy kiểm tra IP và thử lại!");
         }
     }
 
@@ -440,7 +456,7 @@ public class AutoSessionStarter : MonoBehaviour
         catch (System.Exception e) 
         { 
             Debug.LogError($"[AutoSessionStarter] Host Error: {e}"); 
-            Destroy(gameObject);
+            ReturnToLobbyOnStartupFailure("Khởi tạo phiên chơi thất bại do lỗi mạng. Đã đưa bạn về sảnh!");
         }
     }
 
@@ -509,13 +525,15 @@ public class AutoSessionStarter : MonoBehaviour
             else
             {
                 Debug.LogError("[AutoSessionStarter] Không tìm thấy sessionId sau 30 lần thử!");
+                ReturnToLobbyOnStartupFailure("Không nhận được phiên chơi từ chủ phòng (hết thời gian chờ). Đã đưa bạn về sảnh!");
+                return;
             }
             Destroy(gameObject);
         }
         catch (System.Exception e) 
         { 
             Debug.LogError($"[AutoSessionStarter] Client Error: {e}"); 
-            Destroy(gameObject);
+            ReturnToLobbyOnStartupFailure("Kết nối tới phiên chơi thất bại do lỗi mạng. Đã đưa bạn về sảnh!");
         }
     }
 }

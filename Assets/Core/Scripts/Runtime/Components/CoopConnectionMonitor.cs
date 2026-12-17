@@ -32,8 +32,8 @@ namespace Blocks.Gameplay.Core
         private const float PingInterval = 1f;
         private const float LinkLostAfter = 6f;        // không nhận ping trong 6s -> coi là mất kết nối
         private const float RecoveredWithin = 2f;      // ping mới trong 2s -> kết nối đã ổn định lại
-        private const float ClientGiveUpAfter = 20f;   // Client chờ Host tối đa 20s rồi về sảnh để vào lại
-        private const float HostWaitSeconds = 120f;    // Host chờ người chơi cùng vào lại tối đa 2 phút
+        private const float ClientGiveUpAfter = 12f;   // Client chờ Host tối đa 12s rồi về sảnh để vào lại nhanh
+        private const float HostWaitSeconds = 180f;    // Host chờ người chơi cùng vào lại tối đa 3 phút (đủ cho mất mạng 2 phút + vào lại)
         private const float SceneEventGrace = 15f;     // đang chuyển màn: máy kia có thể khựng vài giây khi load
 
         public static CoopConnectionMonitor Instance { get; private set; }
@@ -56,8 +56,11 @@ namespace Blocks.Gameplay.Core
         private float m_NextPing;
         private float m_LastSceneEvent = -100f;
         private ulong m_PartnerClientId = ulong.MaxValue;
+        private bool m_HasLastPartnerPos;
+        private Vector3 m_LastPartnerPos;
+        private Quaternion m_LastPartnerRot = Quaternion.identity;
         private bool m_PartnerDropped, m_PartnerQuit, m_HostQuit;
-        private bool m_Leaving, m_Paused, m_QuitPending, m_QuitApproved;
+        private bool m_Leaving, m_Paused, m_QuitPending, m_QuitApproved, m_ModReportSent;
         private string m_Banner;
         private float m_BannerUntil;
 
@@ -69,6 +72,12 @@ namespace Blocks.Gameplay.Core
 
         /// <summary>Đã từng chơi cùng người kia trong lần kết nối này (đã qua phòng chờ).</summary>
         public bool HadPartner => m_State != LinkState.Connecting;
+
+        /// <summary>Đã lưu tọa độ chính xác lúc người chơi cùng mất kết nối để đưa họ về đúng chỗ cũ thay vì reset checkpoint.</summary>
+        public bool HasSavedPartnerPosition => m_HasLastPartnerPos;
+
+        /// <summary>Đang hiển thị popup mất kết nối (dùng để chặn mở chồng menu ESC).</summary>
+        public bool IsShowingLostPanel => !m_Leaving && (m_State == LinkState.PartnerLost || m_State == LinkState.HostLost);
 
         private static bool OwnNetworkDown => Application.internetReachability == NetworkReachability.NotReachable;
 
@@ -132,11 +141,14 @@ namespace Blocks.Gameplay.Core
             if (string.IsNullOrEmpty(lobbyId)) return;
             try
             {
+                int lvl = CampaignProgress.Level(sceneName);
+                int cp = lvl > 0 ? CampaignProgress.SavedCheckpoint(lvl) : 0;
                 await LobbyService.Instance.UpdateLobbyAsync(lobbyId, new UpdateLobbyOptions
                 {
                     Data = new Dictionary<string, DataObject>
                     {
-                        { "campaignScene", new DataObject(DataObject.VisibilityOptions.Member, sceneName) }
+                        { "campaignScene", new DataObject(DataObject.VisibilityOptions.Member, sceneName) },
+                        { "campaignCheckpoint", new DataObject(DataObject.VisibilityOptions.Member, cp.ToString()) }
                     }
                 });
             }
@@ -278,6 +290,20 @@ namespace Blocks.Gameplay.Core
                     if (partnerConnected && now - m_LastHeard < RecoveredWithin + PingInterval) Enter(LinkState.Playing);
                     break;
                 case LinkState.Playing:
+                    // Liên tục lưu vị trí AN TOÀN (trên mặt đất / sàn thuyền, không lưu lúc đang rơi vực) để mất mạng 2 phút vào lại đúng chỗ cũ!
+                    if (partnerConnected && m_PartnerClientId != ulong.MaxValue &&
+                        net.ConnectedClients.TryGetValue(m_PartnerClientId, out var partnerClient) &&
+                        partnerClient?.PlayerObject != null)
+                    {
+                        Vector3 pPos = partnerClient.PlayerObject.transform.position;
+                        bool safeGround = pPos.y > -10f && Physics.Raycast(pPos + Vector3.up * 0.5f, Vector3.down, 2.8f);
+                        if (safeGround)
+                        {
+                            m_LastPartnerPos = pPos;
+                            m_LastPartnerRot = partnerClient.PlayerObject.transform.rotation;
+                            m_HasLastPartnerPos = true;
+                        }
+                    }
                     if (!partnerConnected || m_PartnerQuit || (now - m_LastHeard > LinkLostAfter && !InSceneGrace(now)))
                     {
                         if (!partnerConnected) m_PartnerDropped = true;
@@ -301,8 +327,20 @@ namespace Blocks.Gameplay.Core
         private void EnterPartnerLost()
         {
             Enter(LinkState.PartnerLost);
+            m_ModReportSent = false;
             SetPaused(true);
-            Debug.LogWarning("[CoopConnection] Người chơi cùng mất kết nối / thoát game. Tạm dừng và chờ vào lại.");
+            Debug.LogWarning($"[CoopConnection] Người chơi cùng mất kết nối / thoát game (room={LobbySessionContext.CurrentLobbyCode}, session={MatchTracker.CurrentSessionId}). Giải phóng slot ngay để vào lại cùng phòng.");
+
+            // Giải phóng slot Netcode + Lobby + Relay NGAY LẬP TỨC (không đợi transport timeout 10-30s)
+            // để Client mở lại game có thể vào đúng mã phòng cũ mà không bị lỗi LobbyFull!
+            if (m_Net != null && m_Net.IsServer && m_PartnerClientId != ulong.MaxValue && m_PartnerClientId != m_Net.LocalClientId)
+            {
+                if (m_Net.ConnectedClients.ContainsKey(m_PartnerClientId))
+                {
+                    try { m_Net.DisconnectClient(m_PartnerClientId); } catch { }
+                }
+            }
+            _ = ForgetDepartedPartnerAsync();
         }
 
         private void RecoverHost()
@@ -368,13 +406,18 @@ namespace Blocks.Gameplay.Core
 
             if (monitor == null || !monitor.HadPartner)
             {
-                // Chưa từng gặp được Host trong lần kết nối này (vd. Host đã tắt game): đừng thử vào lại mãi.
-                LobbySessionContext.AutoJoinFailures++;
-                if (LobbySessionContext.AutoJoinFailures >= 2) LobbySessionContext.AutoJoinSuppressed = true;
-                status = "Không kết nối được tới chủ phòng. Đang về sảnh...";
+                // Nếu máy mình đang mất mạng thật (OwnNetworkDown), không khóa auto-rejoin để khi có mạng lại sau 2 phút tự vào lại ngay!
+                if (!OwnNetworkDown)
+                {
+                    LobbySessionContext.AutoJoinFailures++;
+                    if (LobbySessionContext.AutoJoinFailures >= 1) LobbySessionContext.AutoJoinSuppressed = true;
+                }
+                status = OwnNetworkDown
+                    ? "Máy của bạn đang mất mạng. Đang về sảnh chờ có mạng để vào lại..."
+                    : "Không kết nối được tới chủ phòng. Đang về sảnh...";
                 lobbyNotice = LobbySessionContext.AutoJoinSuppressed
                     ? "Không vào lại được phiên đang chơi — chủ phòng có thể đã thoát game. Hãy chờ chủ phòng quay lại phòng."
-                    : "Không kết nối được tới chủ phòng, đang thử vào lại phiên...";
+                    : "Không kết nối được tới chủ phòng, game sẽ tự vào lại phiên khi có mạng...";
                 return;
             }
 
@@ -406,28 +449,73 @@ namespace Blocks.Gameplay.Core
         #region Rejoin
 
         /// <summary>
-        /// Host: người vừa vào lại. Ở các màn campaign, máy kia tự báo khi GameManager đặt nhân vật xong
-        /// và CampaignCheckpointController / LevelThreeManager đặt lại CẢ ĐỘI tại checkpoint hiện tại.
-        /// Chỉ khi scene không có các bộ điều khiển đó mới đưa người vào lại về cạnh Host.
+        /// Host: đặt người vừa vào lại về ĐÚNG VỊ TRÍ LÚC MẤT KẾT NỐI (m_LastPartnerPos + m_LastPartnerRot)
+        /// để 2 người tiếp tục chơi ngay tại chỗ cũ mà không bị kéo lùi về checkpoint hay đầu màn!
         /// </summary>
         private IEnumerator SyncRejoinedPartner(ulong clientId)
         {
-            var levelOneTwo = FindAnyObjectByType<CampaignCheckpointController>();
-            var levelThree = FindAnyObjectByType<LevelThreeManager>();
-            if ((levelOneTwo != null && levelOneTwo.IsSpawned) || (levelThree != null && levelThree.IsSpawned)) yield break;
-
-            // Chờ GameManager của máy kia đặt nhân vật xong ở điểm spawn mặc định.
-            yield return new WaitForSecondsRealtime(2f);
             var net = NetworkManager.Singleton;
+            float waitUntil = Time.realtimeSinceStartup + 8f;
+            while (Time.realtimeSinceStartup < waitUntil)
+            {
+                if (net == null || !net.IsServer || m_Leaving) yield break;
+                if (net.ConnectedClients.TryGetValue(clientId, out var c) && c?.PlayerObject != null && c.PlayerObject.IsSpawned)
+                    break;
+                yield return null;
+            }
+            // Chờ GameManager của máy kia spawn xong rồi đặt đè về đúng tọa độ lúc mất kết nối
+            yield return new WaitForSecondsRealtime(0.9f);
             if (net == null || !net.IsServer || m_Leaving) yield break;
 
+            Vector3 target;
+            float targetYaw;
             var host = net.LocalClient?.PlayerObject;
-            if (host == null || m_Messaging == null) yield break;
-            Vector3 target = host.transform.position + host.transform.right * 1.5f + Vector3.up * 0.3f;
-            using (var writer = new FastBufferWriter(sizeof(float) * 3, Allocator.Temp))
+            var boat = FindAnyObjectByType<CoopWoodenBoat>();
+            bool hostOnBoat = boat != null && host != null && Vector3.Distance(host.transform.position, boat.transform.position) < 4.5f;
+
+            if (hostOnBoat && (!m_HasLastPartnerPos || Vector3.Distance(m_LastPartnerPos, boat.transform.position) > 3.5f))
+            {
+                // Màn 2: nếu thuyền đã trôi nhẹ trong lúc rớt mạng, đặt người vào lại ngay trên sàn thuyền cạnh Host (tránh rơi xuống nước!)
+                target = boat.transform.position + Vector3.up * 0.65f - boat.transform.forward * 0.45f;
+                targetYaw = boat.transform.eulerAngles.y;
+            }
+            else if (m_HasLastPartnerPos)
+            {
+                target = m_LastPartnerPos + Vector3.up * 0.15f;
+                targetYaw = m_LastPartnerRot.eulerAngles.y;
+            }
+            else
+            {
+                if (host == null) yield break;
+                target = host.transform.position + host.transform.right * 1.5f + Vector3.up * 0.3f;
+                targetYaw = host.transform.eulerAngles.y;
+            }
+
+            // Đặt trên cả Server lẫn Client để đồng bộ tuyệt đối
+            if (net.ConnectedClients.TryGetValue(clientId, out var joinedClient) && joinedClient?.PlayerObject != null)
+            {
+                if (joinedClient.PlayerObject.TryGetComponent<CoreMovement>(out var srvMove))
+                {
+                    srvMove.ResetMovementForces();
+                    srvMove.SetPosition(target);
+                    srvMove.ResetMovementForces();
+                }
+                else
+                {
+                    joinedClient.PlayerObject.transform.SetPositionAndRotation(target, Quaternion.Euler(0f, targetYaw, 0f));
+                }
+            }
+
+            if (m_Messaging == null) yield break;
+            using (var writer = new FastBufferWriter(sizeof(float) * 4, Allocator.Temp))
             {
                 writer.WriteValueSafe(target);
-                try { m_Messaging.SendNamedMessage(MsgPlaceNear, clientId, writer, NetworkDelivery.Reliable); }
+                writer.WriteValueSafe(targetYaw);
+                try
+                {
+                    m_Messaging.SendNamedMessage(MsgPlaceNear, clientId, writer, NetworkDelivery.Reliable);
+                    Debug.Log($"[CoopConnection] ✅ Đã đưa Client {clientId} về đúng vị trí lúc mất kết nối: {target}");
+                }
                 catch (Exception ex) { Debug.LogWarning($"[CoopConnection] Không gửi được vị trí vào lại: {ex.Message}"); }
             }
         }
@@ -435,10 +523,13 @@ namespace Blocks.Gameplay.Core
         private void OnPlaceNearMessage(ulong senderClientId, FastBufferReader reader)
         {
             reader.ReadValueSafe(out Vector3 target);
-            StartCoroutine(PlaceLocalPlayer(target));
+            float yaw = 0f;
+            if (reader.Length - reader.Position >= sizeof(float))
+                reader.ReadValueSafe(out yaw);
+            StartCoroutine(PlaceLocalPlayer(target, yaw));
         }
 
-        private static IEnumerator PlaceLocalPlayer(Vector3 target)
+        private static IEnumerator PlaceLocalPlayer(Vector3 target, float yaw)
         {
             float until = Time.realtimeSinceStartup + 10f;
             while (Time.realtimeSinceStartup < until)
@@ -448,6 +539,7 @@ namespace Blocks.Gameplay.Core
                 {
                     movement.ResetMovementForces();
                     movement.SetPosition(target);
+                    player.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
                     movement.ResetMovementForces();
                     yield break;
                 }
@@ -620,9 +712,14 @@ namespace Blocks.Gameplay.Core
             GUI.color = new Color(0f, 0f, 0f, 0.65f);
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
             GUI.color = new Color(0.05f, 0.07f, 0.1f, 0.95f);
-            var panel = new Rect((Screen.width - 680) * 0.5f, (Screen.height - 300) * 0.5f, 680, 300);
+            var panel = new Rect((Screen.width - 700) * 0.5f, (Screen.height - 360) * 0.5f, 700, 360);
             GUI.DrawTexture(panel, Texture2D.whiteTexture);
             GUI.color = old;
+
+            string roomCode = string.IsNullOrEmpty(LobbySessionContext.CurrentLobbyCode) ? "N/A" : LobbySessionContext.CurrentLobbyCode;
+            string sessionId = string.IsNullOrEmpty(MatchTracker.CurrentSessionId) ? "local" : MatchTracker.CurrentSessionId;
+            string modSupportLine = $"\nMã phòng: {roomCode}  |  Mã phiên: {sessionId}\n" +
+                                    "🛡️ Log sự cố đã tự động đồng bộ về hệ thống Moderator để hỗ trợ kiểm tra.";
 
             string title, body, button;
             if (m_State == LinkState.PartnerLost)
@@ -630,8 +727,8 @@ namespace Blocks.Gameplay.Core
                 int left = Mathf.Max(0, Mathf.CeilToInt(HostWaitSeconds - (now - m_StateSince)));
                 title = m_PartnerQuit ? "NGƯỜI CHƠI CÙNG ĐÃ THOÁT GAME" : "NGƯỜI CHƠI CÙNG MẤT KẾT NỐI";
                 body = "Hold My Hand cần đủ 2 người để tiếp tục, trò chơi đã tạm dừng.\n" +
-                       $"Đang chờ người chơi cùng vào lại phiên... còn {left / 60}:{left % 60:00}\n" +
-                       "Người chơi cùng chỉ cần mở lại game và đăng nhập để tự vào lại phiên này.";
+                       $"Đang chờ người chơi cùng vào lại đúng phòng này... còn {left / 60}:{left % 60:00}\n" +
+                       "Slot phòng đã được mở sẵn — người chơi cùng chỉ cần vào lại mã phòng." + modSupportLine;
                 button = "Về sảnh ngay";
             }
             else
@@ -639,13 +736,15 @@ namespace Blocks.Gameplay.Core
                 int left = Mathf.Max(0, Mathf.CeilToInt(ClientGiveUpAfter - (now - m_StateSince)));
                 title = OwnNetworkDown ? "MÁY CỦA BẠN MẤT KẾT NỐI MẠNG" : "MẤT KẾT NỐI VỚI CHỦ PHÒNG";
                 body = $"Trò chơi đã tạm dừng. Đang thử kết nối lại... ({left}s)\n" +
-                       "Nếu không kết nối lại được, bạn sẽ về sảnh và game tự đưa bạn vào lại phiên khi có mạng.";
+                       "Nếu không nối lại được, bạn sẽ về sảnh và có thể vào lại đúng phòng cũ." + modSupportLine;
                 button = "Về sảnh";
             }
 
-            GUI.Label(new Rect(panel.x + 20, panel.y + 20, panel.width - 40, 44), title, m_TitleStyle);
-            GUI.Label(new Rect(panel.x + 30, panel.y + 80, panel.width - 60, 140), body, m_BodyStyle);
-            if (GUI.Button(new Rect(panel.x + (panel.width - 220) * 0.5f, panel.y + panel.height - 70, 220, 48), button, m_ButtonStyle))
+            GUI.Label(new Rect(panel.x + 20, panel.y + 18, panel.width - 40, 44), title, m_TitleStyle);
+            GUI.Label(new Rect(panel.x + 28, panel.y + 72, panel.width - 56, 195), body, m_BodyStyle);
+
+            float btnY = panel.y + panel.height - 68;
+            if (GUI.Button(new Rect(panel.x + 110, btnY, 220, 46), button, m_ButtonStyle))
             {
                 if (m_State == LinkState.PartnerLost)
                     LeaveForLobby("Đang đưa bạn về sảnh...",
@@ -656,6 +755,16 @@ namespace Blocks.Gameplay.Core
                     LeaveForLobby(status, notice);
                 }
             }
+
+            string reportLabel = m_ModReportSent ? "✅ Đã gửi Mod" : "🛡️ Báo lỗi cho Mod";
+            GUI.enabled = !m_ModReportSent;
+            if (GUI.Button(new Rect(panel.x + 360, btnY, 230, 46), reportLabel, m_ButtonStyle))
+            {
+                m_ModReportSent = true;
+                Debug.LogError($"[MOD_SUPPORT_REPORT] user={ApiClient.Username} ({ApiClient.UserId}) | room={roomCode} | session={sessionId} | scene={SceneManager.GetActiveScene().name} | state={m_State} | ownNetDown={OwnNetworkDown}");
+                ShowBanner("Đã gửi báo cáo sự cố kèm mã phiên lên hệ thống Moderator!");
+            }
+            GUI.enabled = true;
         }
 
         #endregion

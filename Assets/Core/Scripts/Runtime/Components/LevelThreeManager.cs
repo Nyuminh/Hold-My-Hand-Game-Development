@@ -340,7 +340,12 @@ namespace Blocks.Gameplay.Core
         // Client: GameManager just put our player at the scene's default spawn (first join,
         // "Continue", or a rejoin), possibly after the host's checkpoint restore. Ask to be seated again.
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
-        void CrewMemberPlacedRpc() => seatPending = true;
+        void CrewMemberPlacedRpc()
+        {
+            // Nếu là người chơi vừa mất mạng vào lại: giữ nguyên vị trí lúc mất kết nối, không kéo cả 2 về checkpoint!
+            if (CoopConnectionMonitor.Instance != null && CoopConnectionMonitor.Instance.HasSavedPartnerPosition) return;
+            seatPending = true;
+        }
         void SeatPendingCrew()
         {
             if (!seatPending || !ready || crewWiping || tether.CrewIsFalling || Time.time < recoverAfter) return;
