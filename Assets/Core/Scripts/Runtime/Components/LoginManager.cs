@@ -81,6 +81,16 @@ namespace Blocks.Gameplay.Core
                     else usernameField.ActivateInputField();
                 }
             }
+            else if (loggedInState != null && loggedInState.activeInHierarchy && playButton != null && playButton.interactable)
+            {
+                bool enterPressed = false;
+#if ENABLE_INPUT_SYSTEM
+                if (Keyboard.current != null && (Keyboard.current.enterKey.wasPressedThisFrame || Keyboard.current.numpadEnterKey.wasPressedThisFrame)) enterPressed = true;
+#else
+                if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) enterPressed = true;
+#endif
+                if (enterPressed) OnPlayClicked();
+            }
         }
 
         private void OnDisable()
@@ -192,9 +202,16 @@ namespace Blocks.Gameplay.Core
         }
         private async void OnPlayClicked()
         {
+            if (Application.internetReachability == NetworkReachability.NotReachable)
+            {
+                UISoundManager.PlayError();
+                SetStatus("Máy đang mất kết nối mạng! Vui lòng kiểm tra Wi-Fi / LAN.");
+                return;
+            }
             UISoundManager.PlayConfirm();
             SetStatus("Đang tải dữ liệu và vào Lobby...");
             if (playButton != null) playButton.interactable = false;
+            if (logoutButton != null) logoutButton.interactable = false;
             try
             {
                 await CharacterStatsService.EnsureLoadedAsync();
@@ -202,8 +219,9 @@ namespace Blocks.Gameplay.Core
             }
             catch (System.Exception ex)
             {
-                SetStatus("Không thể tải dữ liệu nhân vật.");
+                SetStatus("Không thể tải dữ liệu nhân vật. Vui lòng thử lại!");
                 if (playButton != null) playButton.interactable = true;
+                if (logoutButton != null) logoutButton.interactable = true;
                 Debug.LogError($"[LoginManager] {ex}");
             }
         }
@@ -225,18 +243,24 @@ namespace Blocks.Gameplay.Core
         }
         private async void OnLoginClicked()
         {
+            if (Application.internetReachability == NetworkReachability.NotReachable)
+            {
+                UISoundManager.PlayError();
+                SetStatus("Máy đang mất kết nối mạng! Vui lòng kiểm tra Wi-Fi / LAN.");
+                return;
+            }
             string username = usernameField.text?.Trim();
             string password = passwordField.text;
             if (string.IsNullOrWhiteSpace(username))
             {
                 UISoundManager.PlayError();
-                SetStatus("Vui lòng nhập username!");
+                SetStatus("Vui lòng nhập tên đăng nhập!");
                 return;
             }
             if (string.IsNullOrWhiteSpace(password))
             {
                 UISoundManager.PlayError();
-                SetStatus("Vui lòng nhập password!");
+                SetStatus("Vui lòng nhập mật khẩu!");
                 return;
             }
             loginButton.interactable = false;
@@ -266,7 +290,7 @@ namespace Blocks.Gameplay.Core
                 }
                 else if (apiEx.StatusCode == 401)
                 {
-                    SetStatus("Sai username hoặc password!");
+                    SetStatus("Sai tên đăng nhập hoặc mật khẩu!");
                 }
                 else
                 {
@@ -277,7 +301,7 @@ namespace Blocks.Gameplay.Core
             catch (System.Exception ex)
             {
                 UISoundManager.PlayError();
-                SetStatus("Không thể kết nối server!");
+                SetStatus("Không thể kết nối máy chủ! Vui lòng kiểm tra mạng.");
                 Debug.LogError($"[LoginManager] {ex}");
             }
             finally { if (loginButton != null) loginButton.interactable = true; }

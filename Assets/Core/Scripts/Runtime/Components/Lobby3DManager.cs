@@ -388,19 +388,26 @@ namespace Blocks.Gameplay.Core
                 else
                 {
                     Debug.LogWarning("[Lobby3D] Không thể kết nối lại phòng cũ.");
+                    bool offline = Application.internetReachability == NetworkReachability.NotReachable;
                     LobbySessionContext.Clear();
-                    LobbySessionContext.ForgetRejoin();
+                    // KHÔNG xóa mã phòng đã lưu nếu máy đang rớt mạng — để khi có mạng lại người chơi bấm 1 nút "VÀO LẠI TRẬN" được ngay!
+                    if (!offline) LobbySessionContext.ForgetRejoin();
                     ShowMainButtons();
-                    ShowPendingConnectionNotice("Không vào lại được phòng cũ (phòng đã đóng hoặc đã đủ người).");
+                    ShowPendingConnectionNotice(offline
+                        ? "Đang mất mạng — khi có mạng lại, bấm nút VÀO LẠI TRẬN ĐANG CHƠI phía trên!"
+                        : "Không vào lại được phòng cũ (phòng đã đóng hoặc đã đủ người).");
                 }
             }
             catch (System.Exception ex)
             {
                 Debug.LogWarning($"[Lobby3D] RestorePreservedLobbyAsync unhandled exception: {ex.Message}");
+                bool offline = Application.internetReachability == NetworkReachability.NotReachable;
                 LobbySessionContext.Clear();
-                LobbySessionContext.ForgetRejoin();
+                if (!offline) LobbySessionContext.ForgetRejoin();
                 ShowMainButtons();
-                ShowPendingConnectionNotice("Không vào lại được phòng cũ.");
+                ShowPendingConnectionNotice(offline
+                    ? "Đang mất mạng — khi có mạng lại, bấm nút VÀO LẠI TRẬN ĐANG CHƠI phía trên!"
+                    : "Không vào lại được phòng cũ.");
             }
             finally { m_RoomConnecting = false; }
         }
@@ -1039,6 +1046,19 @@ namespace Blocks.Gameplay.Core
 
         private async Task<bool> JoinRoomByCodeAsync(string code)
         {
+            code = code?.Trim().ToUpperInvariant() ?? "";
+            if (string.IsNullOrEmpty(code))
+            {
+                UISoundManager.PlayError();
+                ShowToast("Vui lòng nhập mã phòng!");
+                return false;
+            }
+            if (Application.internetReachability == NetworkReachability.NotReachable)
+            {
+                UISoundManager.PlayError();
+                ShowToast("Máy đang mất kết nối mạng! Vui lòng kiểm tra Wi-Fi / LAN.");
+                return false;
+            }
             if (m_RoomConnecting || m_GoingHome || m_StartingGame || !string.IsNullOrEmpty(m_CurrentLobbyId))
             {
                 ShowToast("Hãy rời phòng hiện tại trước khi vào phòng khác.");
@@ -1057,7 +1077,6 @@ namespace Blocks.Gameplay.Core
                 m_CurrentLobbyId = lobby.Id;
                 m_CurrentLobbyCode = lobby.LobbyCode;
                 m_IsHost = false;
-                m_IsRoomLocked = lobby.IsLocked;
                 CampaignProgress.ClearSlot(); // Người được mời chơi theo phiên lưu của chủ phòng.
                 LobbySessionContext.SetCurrentLobby(lobby.Id, lobby.LobbyCode, false);
 
@@ -1117,7 +1136,12 @@ namespace Blocks.Gameplay.Core
 
         private async void OnSwapRoleClicked()
         {
-            if (string.IsNullOrEmpty(m_CurrentLobbyId) || !m_IsHost || m_CountingDown || m_StartingGame) return;
+            if (string.IsNullOrEmpty(m_CurrentLobbyId) || m_CountingDown || m_StartingGame) return;
+            if (!m_IsHost)
+            {
+                await SendClientSwapRequestAsync();
+                return;
+            }
             if (m_SwapRoleButton != null) m_SwapRoleButton.interactable = false;
 
             try
@@ -1142,18 +1166,23 @@ namespace Blocks.Gameplay.Core
                     nextChild = currentDad;
                 }
 
-                var options = new UpdateLobbyOptions {
-                    Data = new Dictionary<string, DataObject> {
-                        { "dadUserId", new DataObject(DataObject.VisibilityOptions.Public, nextDad) },
-                        { "childUserId", new DataObject(DataObject.VisibilityOptions.Public, nextChild) }
-                    }
+                var data = new Dictionary<string, DataObject> {
+                    { "dadUserId", new DataObject(DataObject.VisibilityOptions.Public, nextDad) },
+                    { "childUserId", new DataObject(DataObject.VisibilityOptions.Public, nextChild) }
                 };
+                if (!string.IsNullOrEmpty(m_IncomingSwapReqToken))
+                {
+                    data[SwapRespKey] = new DataObject(DataObject.VisibilityOptions.Public, m_IncomingSwapReqToken + "|accepted");
+                    m_HandledSwapReqToken = m_IncomingSwapReqToken;
+                    m_IncomingSwapReqToken = "";
+                }
+                var options = new UpdateLobbyOptions { Data = data };
                 lobby = await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, options);
                 AmIDad = (me == nextDad);
 
                 ApplyLobbyState(lobby);
                 UISoundManager.PlaySwapRole();
-                ShowToast("Đã chọn vai — bạn giờ là " + (AmIDad ? "👨 Ba." : "👦 Con."));
+                ShowToast("Đã đổi vai — bạn giờ là " + (AmIDad ? "Ba." : "Con."));
             }
             catch (System.Exception ex)
             {
@@ -2153,7 +2182,6 @@ namespace Blocks.Gameplay.Core
                 {
                     var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
                     if (ct.IsCancellationRequested) break;
-                    m_IsRoomLocked = lobby.IsLocked;
                     ApplyLobbyState(lobby);
                     if (m_IsHost) _ = ProcessGuestRolePickIfHostAsync(lobby);
                     ReceiveChatMessages(lobby, playSound: true);

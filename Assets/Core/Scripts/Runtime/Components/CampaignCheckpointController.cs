@@ -217,6 +217,8 @@ namespace Blocks.Gameplay.Core
             if (index >= 2 && index < 6) boat.MountCrewAtCheckpoint();
             restoring = false;
         }
+        private GUIStyle m_CrewDownStyle;
+
         private void OnGUI()
         {
             if (!IsSpawned || level != 2 || TutorialIntroCutscene.IsAnyPlaying) return;
@@ -242,9 +244,9 @@ namespace Blocks.Gameplay.Core
                 (BoatHealth == 0 ? " · Đang cứu hộ..." : " · ESC: chơi lại"));
             if (Time.unscaledTime < crewDownUntil)
             {
-                var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+                m_CrewDownStyle ??= new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
                 GUI.Box(new Rect((Screen.width - 520) * 0.5f, Screen.height * 0.35f, 520, 54),
-                    "Một người đã ngã xuống! Cả đội quay lại checkpoint...", style);
+                    "Một người đã ngã xuống! Cả đội quay lại checkpoint...", m_CrewDownStyle);
             }
         }
     }

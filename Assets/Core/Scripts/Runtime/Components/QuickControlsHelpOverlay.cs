@@ -115,8 +115,11 @@ namespace Blocks.Gameplay.Core
             EnsureStyles();
             GUI.depth = -120;
 
-            // Gợi ý nhỏ gọn góc trên trái (dưới thanh trạng thái) để người mới biết bấm F1
-            GUI.Box(new Rect(14f, Screen.height - 42f, 172f, 28f), "[F1] Phím điều khiển", m_PillStyle);
+            // Gợi ý nhỏ gọn góc dưới phải (không bao giờ che thanh HP/Stamina ở góc dưới trái hay Quest ở góc trên phải)
+            if (GUI.Button(new Rect(Screen.width - 184f, Screen.height - 38f, 170f, 26f), "[F1] Phím điều khiển", m_PillStyle))
+            {
+                m_ShowHelp = !m_ShowHelp;
+            }
 
             if (!m_ShowHelp) return;
 
@@ -139,7 +142,8 @@ namespace Blocks.Gameplay.Core
             GUILayout.Label("• <b>Shift (giữ)</b> : Chạy nhanh (tốn thể lực)", m_RowStyle);
             GUILayout.Label("• <b>Space</b> : Nhảy / vượt chướng ngại vật", m_RowStyle);
             GUILayout.Label("• <b>E</b> : Tương tác (mở cửa, gạt cần, nâng vật, lên thuyền)", m_RowStyle);
-            GUILayout.Label("• <b>F</b> : Nắm tay dẫn đường / Ba tung Con qua vực", m_RowStyle);
+            GUILayout.Label("• <b>H (giữ)</b> : Nắm tay dẫn đường (Ctrl + H để buông tay)", m_RowStyle);
+            GUILayout.Label("• <b>F (giữ)</b> : Ba tung Con qua vực / hỗ trợ leo cao", m_RowStyle);
             GUILayout.Label("• <b>G</b> : Gọi đồng đội / đánh dấu vị trí", m_RowStyle);
             GUILayout.Label("• <b>V</b> : Nói chuyện qua Mic (Push-to-Talk)", m_RowStyle);
             GUILayout.Label("• <b>ESC</b> : Mở Menu / Chơi lại Checkpoint / Về Sảnh", m_RowStyle);

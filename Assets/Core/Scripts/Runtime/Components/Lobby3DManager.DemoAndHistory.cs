@@ -6,21 +6,15 @@ using UnityEngine;
 namespace Blocks.Gameplay.Core
 {
     /// <summary>
-    /// Giao diện bổ trợ đồng bộ phong cách Navy-Gold của Lobby 3D (không đè lên bất kỳ thẻ UI sẵn có nào):
-    /// 1. Nút "LỊCH SỬ & GỢI Ý" đặt gọn trên thanh top bar (bên phải nút TRANG CHỦ).
-    /// 2. Nút "KHÓA PHÒNG" (Host) / "XIN ĐỔI VAI" (Client) đặt gọn ngay dưới thẻ MÃ PHÒNG góc trên phải.
-    /// 3. Banner cảnh báo đỏ khi máy mất mạng ngay tại Lobby.
-    /// 4. 2 thẻ chọn vai cân đối ngay dưới 2 bục 3D (DrawPedestalChooseButtons).
+    /// Giao diện bổ trợ đồng bộ phong cách Navy-Gold của Lobby 3D (không chồng chéo UI):
+    /// 1. Nút CÔNG KHAI / RIÊNG TƯ (Host) đặt ĐÚNG BÊN DƯỚI hộp MÃ PHÒNG (hiện hoặc ẩn khỏi mục Tìm phòng).
+    /// 2. Popup xác nhận đổi vai cho Chủ phòng khi Khách bấm nút Đổi vai.
+    /// 3. Banner cảnh báo đỏ khi mất mạng & nút 1 chạm vào lại phòng cũ.
+    /// 4. 2 thẻ chọn vai gọn nhẹ (VAI BA / VAI CON) ngay dưới 2 nhân vật 3D.
     /// </summary>
     public partial class Lobby3DManager
     {
-        private bool m_IsRoomLocked;
-        private bool m_LockBusy;
-        private bool m_ShowHistoryPanel;
-        private bool m_HistoryLoading;
-        private string m_HistoryError;
-        private CampaignProgress.SaveSlot[] m_CachedHistorySlots = Array.Empty<CampaignProgress.SaveSlot>();
-        private float m_LastRoleRequestTime = -10f;
+        private bool m_IsRoomPublic = true;
 
         private GUIStyle m_HudBoxStyle;
         private GUIStyle m_HudTitleStyle;
@@ -28,8 +22,9 @@ namespace Blocks.Gameplay.Core
         private GUIStyle m_HudBtnStyle;
         private GUIStyle m_GoldBtnStyle;
         private GUIStyle m_LockBtnStyle;
+        private GUIStyle m_PublicBtnStyle;
+        private GUIStyle m_PrivateBtnStyle;
         private GUIStyle m_CardTitleStyle;
-        private GUIStyle m_CardSubStyle;
         private GUIStyle m_CardSelectedStyle;
         private GUIStyle m_CardTakenStyle;
         private GUIStyle m_OfflineBannerStyle;
@@ -39,16 +34,22 @@ namespace Blocks.Gameplay.Core
         private Texture2D m_GoldTex;
         private Texture2D m_GoldHoverTex;
         private Texture2D m_DangerTex;
+        private Texture2D m_PublicTex;
+        private Texture2D m_PrivateTex;
+
+        private readonly Vector3[] m_RoomPanelCorners = new Vector3[4];
 
         private void EnsureDemoHudStyles()
         {
-            if (m_HudBoxStyle != null) return;
+            if (m_HudBoxStyle != null && m_PublicBtnStyle != null && m_PrivateBtnStyle != null) return;
             m_HudBgTex = MakeSolidTex(new Color(0.06f, 0.09f, 0.15f, 0.94f));
             m_HudBtnTex = MakeSolidTex(new Color(0.10f, 0.14f, 0.22f, 0.96f));
             m_HudBtnHoverTex = MakeSolidTex(new Color(0.18f, 0.25f, 0.38f, 0.98f));
             m_GoldTex = MakeSolidTex(new Color(0.88f, 0.66f, 0.14f, 0.98f));
             m_GoldHoverTex = MakeSolidTex(new Color(0.98f, 0.78f, 0.24f, 1.0f));
             m_DangerTex = MakeSolidTex(new Color(0.72f, 0.16f, 0.16f, 0.96f));
+            m_PublicTex = MakeSolidTex(new Color(0.11f, 0.42f, 0.28f, 0.96f));
+            m_PrivateTex = MakeSolidTex(new Color(0.24f, 0.27f, 0.36f, 0.96f));
 
             m_HudBoxStyle = new GUIStyle(GUI.skin.box)
             {
@@ -57,8 +58,9 @@ namespace Blocks.Gameplay.Core
             };
             m_HudTitleStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 15,
+                fontSize = 14,
                 fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = new Color(1f, 0.84f, 0.32f) }
             };
             m_HudBodyStyle = new GUIStyle(GUI.skin.label)
@@ -66,16 +68,17 @@ namespace Blocks.Gameplay.Core
                 fontSize = 13,
                 wordWrap = true,
                 richText = true,
+                alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = new Color(0.93f, 0.95f, 0.99f) }
             };
             m_HudBtnStyle = new GUIStyle(GUI.skin.button)
             {
-                fontSize = 12,
+                fontSize = 11,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter,
                 normal = { background = m_HudBtnTex, textColor = new Color(0.96f, 0.94f, 0.88f) },
                 hover = { background = m_HudBtnHoverTex, textColor = new Color(1f, 0.86f, 0.35f) },
-                padding = new RectOffset(8, 8, 4, 4)
+                padding = new RectOffset(6, 6, 3, 3)
             };
             m_GoldBtnStyle = new GUIStyle(GUI.skin.button)
             {
@@ -91,18 +94,22 @@ namespace Blocks.Gameplay.Core
                 normal = { background = m_DangerTex, textColor = Color.white },
                 hover = { background = m_DangerTex, textColor = new Color(1f, 0.92f, 0.72f) }
             };
+            m_PublicBtnStyle = new GUIStyle(m_HudBtnStyle)
+            {
+                normal = { background = m_PublicTex, textColor = new Color(0.92f, 1f, 0.94f) },
+                hover = { background = m_PublicTex, textColor = Color.white }
+            };
+            m_PrivateBtnStyle = new GUIStyle(m_HudBtnStyle)
+            {
+                normal = { background = m_PrivateTex, textColor = new Color(0.90f, 0.92f, 0.98f) },
+                hover = { background = m_HudBtnHoverTex, textColor = new Color(1f, 0.88f, 0.40f) }
+            };
             m_CardTitleStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 12,
+                fontSize = 13,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = new Color(1f, 0.86f, 0.36f) }
-            };
-            m_CardSubStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 11,
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = new Color(0.75f, 0.82f, 0.92f) }
             };
             m_CardSelectedStyle = new GUIStyle(GUI.skin.label)
             {
@@ -143,6 +150,8 @@ namespace Blocks.Gameplay.Core
             if (m_GoldTex != null) Destroy(m_GoldTex);
             if (m_GoldHoverTex != null) Destroy(m_GoldHoverTex);
             if (m_DangerTex != null) Destroy(m_DangerTex);
+            if (m_PublicTex != null) Destroy(m_PublicTex);
+            if (m_PrivateTex != null) Destroy(m_PrivateTex);
             CleanupRoleSlotMaterials();
         }
 
@@ -159,6 +168,14 @@ namespace Blocks.Gameplay.Core
             GUI.color = prev;
         }
 
+        private bool IsAnyLobbyOverlayOpen()
+        {
+            return (m_SocialModal != null && m_SocialModal.activeInHierarchy)
+                || (m_SaveDialog != null && m_SaveDialog.activeInHierarchy)
+                || (m_JoinCodePanel != null && m_JoinCodePanel.activeInHierarchy)
+                || (m_TutorialDialogPanel != null && m_TutorialDialogPanel.activeInHierarchy);
+        }
+
         private void OnGUI()
         {
             EnsureDemoHudStyles();
@@ -170,201 +187,176 @@ namespace Blocks.Gameplay.Core
                     "MÁY ĐANG MẤT KẾT NỐI MẠNG! Vui lòng kiểm tra Wi-Fi / LAN.", m_OfflineBannerStyle);
             }
 
-            // 2. Nút "LỊCH SỬ & GỢI Ý" gọn gàng ở hàng trên (bên phải nút TRANG CHỦ, không đè thẻ tên người chơi!)
-            float histX = Mathf.Clamp(Screen.width * 0.275f, 260f, Screen.width * 0.36f);
-            Rect histRect = new Rect(histX, 16f, 152f, 30f);
-            DrawBorderedBox(histRect, new Color(0.08f, 0.11f, 0.18f, 0.94f), new Color(0.85f, 0.68f, 0.24f, 0.75f), 1.5f);
-            if (GUI.Button(histRect, m_ShowHistoryPanel ? "ĐÓNG LỊCH SỬ" : "LỊCH SỬ & GỢI Ý", m_HudBtnStyle))
-            {
-                m_ShowHistoryPanel = !m_ShowHistoryPanel;
-                if (m_ShowHistoryPanel) _ = RefreshHistorySlotsAsync();
-            }
+            if (IsAnyLobbyOverlayOpen()) return;
 
-            // 3. Khi đang trong phòng: nút KHÓA PHÒNG / XIN ĐỔI VAI gọn dưới thẻ MÃ PHÒNG (góc trên phải) + 2 thẻ chọn vai dưới 2 bục 3D
+            // 2. Khi đang trong phòng: nút CÔNG KHAI/RIÊNG TƯ + KHÓA PHÒNG (Host) + 2 thẻ chọn vai + popup đổi vai
             if (!string.IsNullOrEmpty(m_CurrentLobbyId))
             {
-                DrawTopRightRoomActionButton();
+                if (m_IsHost)
+                {
+                    DrawTopRightRoomControlBar();
+                    DrawHostSwapRequestPopup();
+                }
+
                 DrawPedestalChooseButtons();
-            }
 
-            // 4. Modal Lịch sử phiên lưu & Gợi ý chơi thông minh
-            if (m_ShowHistoryPanel)
-            {
-                DrawHistoryAndSuggestionModal();
-            }
-        }
-
-        private void DrawTopRightRoomActionButton()
-        {
-            const float bw = 172f;
-            const float bh = 30f;
-            Rect r = new Rect(Screen.width - bw - 18f, 108f, bw, bh);
-
-            if (m_IsHost)
-            {
-                Color border = m_IsRoomLocked ? new Color(1f, 0.35f, 0.35f, 0.95f) : new Color(0.85f, 0.68f, 0.24f, 0.8f);
-                DrawBorderedBox(r, new Color(0.08f, 0.11f, 0.18f, 0.94f), border, 1.5f);
-                GUI.enabled = !m_LockBusy && !m_StartingGame;
-                string label = m_IsRoomLocked ? "PHÒNG ĐANG KHÓA (MỞ)" : "KHÓA PHÒNG";
-                if (GUI.Button(r, label, m_IsRoomLocked ? m_LockBtnStyle : m_HudBtnStyle))
+                // Nếu Client đang trong phòng mà trận vẫn InGame nhưng auto-join bị tạm dừng -> hiện nút 1 chạm VÀO LẠI TRẬN!
+                if (!m_IsHost && m_LobbyStatus == "InGame" && LobbySessionContext.AutoJoinSuppressed)
                 {
-                    _ = ToggleRoomLockAsync();
-                }
-                GUI.enabled = true;
-            }
-            else
-            {
-                DrawBorderedBox(r, new Color(0.08f, 0.11f, 0.18f, 0.94f), new Color(0.85f, 0.68f, 0.24f, 0.8f), 1.5f);
-                bool canRequest = Time.unscaledTime - m_LastRoleRequestTime > 4f;
-                GUI.enabled = canRequest && !m_StartingGame;
-                if (GUI.Button(r, canRequest ? "XIN HOST ĐỔI VAI" : "ĐÃ GỬI YÊU CẦU...", m_HudBtnStyle))
-                {
-                    m_LastRoleRequestTime = Time.unscaledTime;
-                    SendRoleSwapRequestToChat();
-                }
-                GUI.enabled = true;
-            }
-        }
-
-        private async Task ToggleRoomLockAsync()
-        {
-            if (string.IsNullOrEmpty(m_CurrentLobbyId) || !m_IsHost || m_LockBusy) return;
-            m_LockBusy = true;
-            try
-            {
-                bool nextLocked = !m_IsRoomLocked;
-                var lobby = await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, new UpdateLobbyOptions
-                {
-                    IsLocked = nextLocked
-                });
-                m_IsRoomLocked = lobby.IsLocked;
-                Debug.Log($"[ROOM_LOCK_AUDIT] host={ApiClient.Username} | code={m_CurrentLobbyCode} | isLocked={m_IsRoomLocked}");
-                ShowToast(m_IsRoomLocked ? "Đã khóa phòng — người ngoài không thể vào thêm!" : "Đã mở khóa phòng!");
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[Lobby3D] ToggleRoomLock failed: {ex.Message}");
-                ShowToast("Không thể đổi trạng thái khóa phòng!");
-            }
-            finally
-            {
-                m_LockBusy = false;
-            }
-        }
-
-        private void SendRoleSwapRequestToChat()
-        {
-            if (m_ChatInput != null && m_ChatSendButton != null)
-            {
-                m_ChatInput.text = "Mình muốn xin đổi vai Ba <-> Con nhé!";
-                m_ChatSendButton.onClick.Invoke();
-            }
-            ShowToast("Đã gửi yêu cầu đổi vai tới Chủ phòng!");
-        }
-
-        private async Task RefreshHistorySlotsAsync()
-        {
-            if (m_HistoryLoading) return;
-            m_HistoryLoading = true;
-            m_HistoryError = null;
-            try
-            {
-                await CampaignProgress.RefreshCatalog();
-                m_CachedHistorySlots = ApiClient.IsLoggedIn
-                    ? await CampaignProgress.ListSlots()
-                    : Array.Empty<CampaignProgress.SaveSlot>();
-            }
-            catch (Exception ex)
-            {
-                m_HistoryError = ex.Message;
-            }
-            finally
-            {
-                m_HistoryLoading = false;
-            }
-        }
-
-        private void DrawHistoryAndSuggestionModal()
-        {
-            const float w = 520f;
-            const float h = 400f;
-            Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
-            DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.96f), new Color(0.92f, 0.74f, 0.24f, 0.9f), 2f);
-
-            GUILayout.BeginArea(new Rect(r.x + 16, r.y + 14, r.width - 32, r.height - 28));
-            GUILayout.Label("DỮ LIỆU NGƯỜI CHƠI, LỊCH SỬ & GỢI Ý", m_HudTitleStyle);
-            GUILayout.Space(6);
-
-            string userText = ApiClient.IsLoggedIn
-                ? $"Tài khoản: <b>{ApiClient.DisplayName ?? ApiClient.Username}</b> ({ApiClient.Username})  |  Quyền: <b>{ApiClient.Role ?? "Player"}</b>"
-                : "Chế độ Offline (Chưa đăng nhập Backend)";
-            GUILayout.Label(userText, m_HudBodyStyle);
-            GUILayout.Space(8);
-
-            GUILayout.Label("<b>Lịch sử phiên lưu (Save Slots từ Backend):</b>", m_HudBodyStyle);
-            if (m_HistoryLoading)
-            {
-                GUILayout.Label("  Đang tải lịch sử từ máy chủ...", m_HudBodyStyle);
-            }
-            else if (!string.IsNullOrEmpty(m_HistoryError))
-            {
-                GUILayout.Label($"  <color=#FF8888>Lỗi tải dữ liệu: {m_HistoryError}</color>", m_HudBodyStyle);
-            }
-            else if (m_CachedHistorySlots == null || m_CachedHistorySlots.Length == 0)
-            {
-                GUILayout.Label("  Chưa có phiên lưu nào. Hãy bấm <b>GAME MỚI</b> để bắt đầu!", m_HudBodyStyle);
-            }
-            else
-            {
-                int shown = Mathf.Min(m_CachedHistorySlots.Length, 4);
-                for (int i = 0; i < shown; i++)
-                {
-                    var s = m_CachedHistorySlots[i];
-                    int doneCount = 0;
-                    if (s.chapters != null)
+                    DrawRejoinMatchBanner($"VÀO LẠI TRẬN ĐANG CHƠI (PHÒNG {m_CurrentLobbyCode})", () =>
                     {
-                        foreach (var c in s.chapters) if (c != null && c.completed) doneCount++;
-                    }
-                    GUILayout.Label($"  • <b>{s.name}</b> — Màn {s.ResumeLevel} (CP {s.checkpoint}) | Hoàn thành: {doneCount}/3 màn", m_HudBodyStyle);
+                        LobbySessionContext.AutoJoinSuppressed = false;
+                        LobbySessionContext.AutoJoinFailures = 0;
+                        ShowToast("Đang kết nối lại vào trận đang chơi...");
+                    });
                 }
             }
-
-            GUILayout.Space(10);
-            GUILayout.Label("<b>Gợi ý thông minh cho lượt chơi tiếp theo:</b>", m_HudBodyStyle);
-            GUILayout.Label(BuildSmartSuggestion(), m_HudBodyStyle);
-
-            GUILayout.FlexibleSpace();
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("LÀM MỚI DỮ LIỆU", m_HudBtnStyle, GUILayout.Height(30)))
+            else if (LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
             {
-                _ = RefreshHistorySlotsAsync();
+                // Nếu Client bị văng về màn chính lúc mất mạng -> hiện nút vàng nổi bật để vào lại đúng phòng cũ & tiếp tục ngay!
+                DrawRejoinMatchBanner($"VÀO LẠI PHÒNG CŨ ({savedRejoinCode}) ĐỂ CHƠI TIẾP", () =>
+                {
+                    if (Application.internetReachability == NetworkReachability.NotReachable)
+                    {
+                        ShowToast("Máy vẫn đang mất mạng! Hãy bật lại Wi-Fi/LAN rồi bấm lại.");
+                        return;
+                    }
+                    LobbySessionContext.AutoJoinSuppressed = false;
+                    LobbySessionContext.AutoJoinFailures = 0;
+                    _ = JoinRoomByCodeAsync(savedRejoinCode);
+                });
             }
-            if (GUILayout.Button("ĐÓNG", m_GoldBtnStyle, GUILayout.Height(30), GUILayout.Width(100)))
-            {
-                m_ShowHistoryPanel = false;
-            }
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
         }
 
-        private string BuildSmartSuggestion()
+        private void DrawRejoinMatchBanner(string label, Action onClick)
         {
-            if (m_CachedHistorySlots == null || m_CachedHistorySlots.Length == 0)
+            const float w = 420f;
+            const float h = 42f;
+            float y = Application.internetReachability == NetworkReachability.NotReachable ? 128f : 114f;
+            Rect r = new Rect((Screen.width - w) * 0.5f, y, w, h);
+            DrawBorderedBox(r, new Color(0.08f, 0.11f, 0.18f, 0.96f), new Color(1f, 0.82f, 0.24f, 1f), 2f);
+            GUI.enabled = !m_RoomConnecting && !m_StartingGame;
+            if (GUI.Button(new Rect(r.x + 4, r.y + 4, r.width - 8, r.height - 8), label, m_GoldBtnStyle))
             {
-                return "• Gợi ý 1: Chơi thử <b>Tập Luyện (Tutorial)</b> để làm quen nắm tay & đẩy/kéo.\n" +
-                       "• Gợi ý 2: Chọn <b>Ba</b> nếu thích dẫn đường & hỗ trợ lực; chọn <b>Con</b> nếu thích leo trèo & lái hướng.";
+                onClick?.Invoke();
+            }
+            GUI.enabled = true;
+        }
+
+        /// <summary>Tính chính xác vị trí đáy của hộp MÃ PHÒNG (m_RoomInfoPanel) theo tọa độ OnGUI để không bao giờ đè UI.</summary>
+        private bool TryGetRoomInfoPanelGuiRect(out Rect guiRect)
+        {
+            guiRect = default;
+            if (m_RoomInfoPanel == null || !m_RoomInfoPanel.activeInHierarchy) return false;
+            var rt = m_RoomInfoPanel.GetComponent<RectTransform>();
+            if (rt == null) return false;
+
+            rt.GetWorldCorners(m_RoomPanelCorners);
+            Camera cam = null;
+            if (lobbyCanvas != null && lobbyCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
+                cam = lobbyCanvas.worldCamera;
+
+            Vector2 bl = RectTransformUtility.WorldToScreenPoint(cam, m_RoomPanelCorners[0]);
+            Vector2 tr = RectTransformUtility.WorldToScreenPoint(cam, m_RoomPanelCorners[2]);
+            float x = bl.x;
+            float y = Screen.height - tr.y;
+            float w = Mathf.Max(140f, tr.x - bl.x);
+            float h = Mathf.Max(40f, tr.y - bl.y);
+            guiRect = new Rect(x, y, w, h);
+            return true;
+        }
+
+        /// <summary>Nút gọn đẹp cho Host nằm ĐÚNG BÊN DƯỚI hộp Mã Phòng: [CÔNG KHAI / RIÊNG TƯ].</summary>
+        private void DrawTopRightRoomControlBar()
+        {
+            float barX, barY, barW;
+            if (TryGetRoomInfoPanelGuiRect(out Rect infoRect))
+            {
+                barW = Mathf.Max(180f, infoRect.width);
+                barX = infoRect.xMax - barW;
+                barY = infoRect.yMax + 8f; // luôn cách đáy hộp Mã Phòng đúng 8px -> KHÔNG BAO GIỜ ĐÈ!
+            }
+            else
+            {
+                barW = 200f;
+                barX = Screen.width - barW - 18f;
+                barY = 138f;
             }
 
-            var latest = m_CachedHistorySlots[0];
-            int lvl = latest.ResumeLevel;
-            if (lvl == 1)
-                return $"• Phiên <b>{latest.name}</b> đang ở <b>Màn 1 (Escape to the Castle — CP {latest.checkpoint})</b>.\n" +
-                       "• Mẹo Co-op: Luôn giữ khoảng cách gần để nắm tay tránh quái vật và phối hợp mở cổng sắt lâu đài.";
-            if (lvl == 2)
-                return $"• Bạn đã vượt qua Màn 1! Tiếp tục <b>Màn 2 (River Expedition — CP {latest.checkpoint})</b>.\n" +
-                       "• Mẹo Co-op: <b>Con</b> tập trung quan sát lái hướng tránh đá, <b>Ba</b> nhịp nhàng chèo tạo lực đẩy.";
-            return $"• Bạn đã tiến tới <b>Màn 3 (Chained Parkour — CP {latest.checkpoint})</b>!\n" +
-                   "• Mẹo Co-op: Khi Con nhảy hụt trên bệ đá, <b>Ba</b> đứng trụ vững làm điểm neo để kéo Con lên an toàn.";
+            const float bh = 28f;
+            Rect pubRect = new Rect(barX, barY, barW, bh);
+            Color pubBorder = m_IsRoomPublic
+                ? new Color(0.32f, 0.86f, 0.55f, 0.92f)
+                : new Color(0.65f, 0.72f, 0.85f, 0.85f);
+            DrawBorderedBox(pubRect, new Color(0.06f, 0.09f, 0.15f, 0.94f), pubBorder, 1.5f);
+            GUI.enabled = !m_StartingGame;
+            string pubLabel = m_IsRoomPublic ? "PHÒNG CÔNG KHAI (HIỆN TÌM PHÒNG)" : "PHÒNG RIÊNG TƯ (CHỈ VÀO BẰNG MÃ)";
+            if (barW < 230f)
+                pubLabel = m_IsRoomPublic ? "CÔNG KHAI • TÌM PHÒNG" : "RIÊNG TƯ • CHỈ MÃ PHÒNG";
+            if (GUI.Button(pubRect, pubLabel, m_IsRoomPublic ? m_PublicBtnStyle : m_PrivateBtnStyle))
+            {
+                ToggleRoomPublicVisibility();
+            }
+            GUI.enabled = true;
+        }
+
+        /// <summary>Popup xác nhận đổi vai hiện gọn gàng trên màn hình Host khi Client bấm Đổi vai.</summary>
+        private void DrawHostSwapRequestPopup()
+        {
+            if (string.IsNullOrEmpty(m_IncomingSwapReqToken)) return;
+
+            const float w = 390f;
+            const float h = 104f;
+            float y = Application.internetReachability == NetworkReachability.NotReachable ? 132f : 122f;
+            Rect r = new Rect((Screen.width - w) * 0.5f, y, w, h);
+
+            DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.96f), new Color(1f, 0.82f, 0.26f, 0.98f), 2f);
+            GUI.Label(new Rect(r.x + 12, r.y + 8, r.width - 24, 22), "YÊU CẦU ĐỔI VAI", m_HudTitleStyle);
+
+            string who = string.IsNullOrEmpty(m_IncomingSwapReqName) ? "Đồng đội" : m_IncomingSwapReqName;
+            GUI.Label(new Rect(r.x + 14, r.y + 32, r.width - 28, 24),
+                $"<b>{who}</b> muốn đổi vai (Ba ↔ Con) với bạn", m_HudBodyStyle);
+
+            const float btnW = 148f;
+            const float btnH = 28f;
+            const float btnGap = 16f;
+            float startX = r.x + (r.width - (btnW * 2f + btnGap)) * 0.5f;
+            float btnY = r.y + 64f;
+
+            GUI.enabled = !m_SwapDecisionBusy && !m_StartingGame && !m_CountingDown;
+            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), "ĐỒNG Ý ĐỔI", m_GoldBtnStyle))
+            {
+                _ = RespondToRoleSwapRequestAsync(true);
+            }
+            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), "TỪ CHỐI", m_LockBtnStyle))
+            {
+                _ = RespondToRoleSwapRequestAsync(false);
+            }
+            GUI.enabled = true;
+        }
+
+        private void ToggleRoomPublicVisibility()
+        {
+            if (string.IsNullOrEmpty(m_CurrentLobbyId) || !m_IsHost) return;
+            m_IsRoomPublic = !m_IsRoomPublic;
+            m_NextPresenceUpdate = 0f;
+            m_PublishedState = null;
+            UISoundManager.PlayClick();
+            ShowToast(m_IsRoomPublic
+                ? "Phòng CÔNG KHAI — hiển thị trong mục Tìm phòng."
+                : "Phòng RIÊNG TƯ — ẩn khỏi Tìm phòng (chỉ vào bằng Mã phòng).");
+            _ = RefreshSocialRoomVisibilityNowAsync();
+        }
+
+        private async Task RefreshSocialRoomVisibilityNowAsync()
+        {
+            if (string.IsNullOrEmpty(m_CurrentLobbyId) || !m_IsHost) return;
+            try
+            {
+                var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
+                if (lobby != null) ObserveSocialRoom(lobby);
+            }
+            catch (Exception) { }
         }
     }
 }

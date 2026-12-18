@@ -17,7 +17,8 @@ namespace Blocks.Gameplay.Core
         [Serializable] private class RoomListing { public string id; public int chapter; public Person host; }
         [Serializable] private class WorldMessage { public string id, text; public Person person; }
         [Serializable] private class WorldFeed { public RoomListing[] rooms; public WorldMessage[] messages; }
-        [Serializable] private class Friendship { public Person person; public string status; public bool incoming; }
+        [Serializable] private class FriendStats { public int matchesPlayed, wins, winRate; }
+        [Serializable] private class Friendship { public Person person; public string status; public bool incoming; public FriendStats stats; }
         [Serializable] private class Ticket { public string id, kind, roomId, status, updatedAt; public bool incoming; public Person person; }
         [Serializable] private class SocialInbox { public Friendship[] friendships; public Ticket[] tickets; public bool roomOpen; }
         [Serializable] private class PersonResult { public Person person; }
@@ -178,7 +179,7 @@ namespace Blocks.Gameplay.Core
             int chapter = lobby.Data.TryGetValue("campaignScene", out var scene) ? CampaignProgress.Level(scene.Value) : 1;
             var state = JsonUtility.ToJson(new RoomPresence {
                 id = lobby.Id, code = lobby.LobbyCode, unityHostId = lobby.HostId, chapter = Mathf.Clamp(chapter, 1, 3),
-                open = lobby.AvailableSlots > 0 && !lobby.IsLocked &&
+                open = m_IsRoomPublic && lobby.AvailableSlots > 0 && !lobby.IsLocked &&
                        (!lobby.Data.TryGetValue("status", out var status) || status.Value == "Waiting")
             });
             if (state == m_PublishedState && Time.unscaledTime < m_NextPresenceUpdate) return;
@@ -361,9 +362,26 @@ namespace Blocks.Gameplay.Core
             foreach (var friend in accepted)
             {
                 hasFriends = true;
-                var row = SocialRow(ref y, $"{friend.person.name}   @{friend.person.username}", 54f, 300f);
+                var row = SocialRow(ref y, $"{friend.person.name}   @{friend.person.username}", 64f, 300f);
+                // Dịch nhãn tên lên nửa trên để nhường chỗ cho dòng thống kê trận
+                var nameLabel = row.Find("row-label")?.GetComponent<RectTransform>();
+                if (nameLabel != null) PlaceTop(nameLabel, 12, 5, 300f, 26f);
+
+                var statsLabel = SocialText(row, "friend-stats", 13.5f);
+                PlaceTop(statsLabel.rectTransform, 12, 33, 300f, 24f);
+                if (friend.stats != null && friend.stats.matchesPlayed > 0)
+                {
+                    statsLabel.color = new Color(0.95f, 0.82f, 0.42f);
+                    statsLabel.text = $"Chơi cùng: {friend.stats.matchesPlayed} trận  •  Thắng {friend.stats.winRate}% ({friend.stats.wins}/{friend.stats.matchesPlayed})";
+                }
+                else
+                {
+                    statsLabel.color = OfflineColor;
+                    statsLabel.text = "Chưa có trận đấu nào";
+                }
+
                 AddPresence(row, friend.person);
-                if (CanInvite) SocialButton(row, "invite-friend", "MỜI CHƠI", 552, 6, 132,
+                if (CanInvite) SocialButton(row, "invite-friend", "MỜI CHƠI", 552, 11, 132,
                     () => SendTicket("invite", m_CurrentLobbyId, friend.person.id));
             }
             if (!hasFriends) SocialRow(ref y, "Chưa có bạn bè.");
@@ -378,10 +396,10 @@ namespace Blocks.Gameplay.Core
         {
             var color = person.online ? OnlineColor : OfflineColor;
             var dot = SocialRect(row, "presence-dot", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            PlaceTop(dot, 322, 22, 10, 10);
+            PlaceTop(dot, 322, 27, 10, 10);
             SocialImage(dot, color).raycastTarget = false;
             var label = SocialText(row, "presence-label", 15f);
-            PlaceTop(label.rectTransform, 340, 4, 205, 46);
+            PlaceTop(label.rectTransform, 340, 9, 205, 46);
             label.color = color;
             label.text = PresenceText(person);
         }

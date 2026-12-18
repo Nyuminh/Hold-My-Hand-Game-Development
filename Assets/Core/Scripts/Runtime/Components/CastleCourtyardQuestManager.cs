@@ -322,10 +322,40 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        private GUIStyle m_HudStyle;
+        private GUIStyle m_SpeakerStyle;
+        private GUIStyle m_TextStyle;
+
+        private void EnsureCourtyardStyles()
+        {
+            if (m_HudStyle != null) return;
+            m_HudStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 17,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1f, 0.9f, 0.4f) }
+            };
+            m_SpeakerStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 17,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(0.95f, 0.75f, 0.25f) }
+            };
+            m_TextStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 15,
+                wordWrap = true,
+                normal = { textColor = Color.white }
+            };
+        }
+
         private void OnGUI()
         {
             if (CurrentStep == CourtyardQuestStep.NotStarted || CurrentStep == CourtyardQuestStep.Completed)
                 return;
+
+            EnsureCourtyardStyles();
 
             // 1. Objective HUD Tracker (Top-Center fallback only when CoreHUD unified card is inactive)
             if (!GameplayHudRouter.IsUnifiedHudActive)
@@ -333,7 +363,7 @@ namespace Blocks.Gameplay.Core
                 string objective = GetCurrentObjectiveHint();
                 if (!string.IsNullOrEmpty(objective))
                 {
-                    float hudWidth = 580f;
+                    float hudWidth = Mathf.Min(580f, Screen.width - 40f);
                     float hudHeight = 36f;
                     Rect hudRect = new Rect((Screen.width - hudWidth) / 2f, 20f, hudWidth, hudHeight);
 
@@ -341,43 +371,25 @@ namespace Blocks.Gameplay.Core
                     GUI.DrawTexture(hudRect, Texture2D.whiteTexture);
                     GUI.color = Color.white;
 
-                    var hudStyle = new GUIStyle(GUI.skin.label)
-                    {
-                        alignment = TextAnchor.MiddleCenter,
-                        fontSize = 17,
-                        fontStyle = FontStyle.Bold,
-                        normal = { textColor = new Color(1f, 0.9f, 0.4f) }
-                    };
-                    GUI.Label(hudRect, GameLocalization.Tr(objective), hudStyle);
+                    GUI.Label(hudRect, GameLocalization.Tr(objective), m_HudStyle);
                 }
             }
 
-            // 2. Subtitle Dialogue Box (Bottom-Center)
+            // 2. Subtitle Dialogue Box (Bottom-Center, tránh đè HP/Stamina góc dưới trái và [F1] góc dưới phải)
             if (!string.IsNullOrEmpty(activeSubtitle))
             {
-                float subWidth = 850f;
+                float subWidth = Mathf.Clamp(Screen.width - 400f, 420f, 740f);
                 float subHeight = 110f;
                 Rect subRect = new Rect((Screen.width - subWidth) / 2f, Screen.height - subHeight - 45f, subWidth, subHeight);
 
-                GUI.color = new Color(0.05f, 0.08f, 0.12f, 0.92f);
+                GUI.color = new Color(0.05f, 0.08f, 0.14f, 0.94f);
                 GUI.DrawTexture(subRect, Texture2D.whiteTexture);
+                GUI.color = new Color(0.95f, 0.78f, 0.25f, 0.90f);
+                GUI.DrawTexture(new Rect(subRect.x, subRect.y, subRect.width, 2f), Texture2D.whiteTexture);
                 GUI.color = Color.white;
 
-                var speakerStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 17,
-                    fontStyle = FontStyle.Bold,
-                    normal = { textColor = new Color(0.95f, 0.75f, 0.25f) }
-                };
-                GUI.Label(new Rect(subRect.x + 20f, subRect.y + 10f, subWidth - 40f, 24f), GameLocalization.Tr(activeSpeaker), speakerStyle);
-
-                var textStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 15,
-                    wordWrap = true,
-                    normal = { textColor = Color.white }
-                };
-                GUI.Label(new Rect(subRect.x + 20f, subRect.y + 36f, subWidth - 40f, 65f), GameLocalization.Tr(activeSubtitle), textStyle);
+                GUI.Label(new Rect(subRect.x + 20f, subRect.y + 10f, subWidth - 40f, 24f), GameLocalization.Tr(activeSpeaker), m_SpeakerStyle);
+                GUI.Label(new Rect(subRect.x + 20f, subRect.y + 36f, subWidth - 40f, 65f), GameLocalization.Tr(activeSubtitle), m_TextStyle);
 
                 if (activeTotalPages > 1)
                 {

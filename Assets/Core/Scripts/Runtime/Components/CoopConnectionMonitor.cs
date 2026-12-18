@@ -714,12 +714,16 @@ namespace Blocks.Gameplay.Core
             GUI.color = new Color(0.05f, 0.07f, 0.1f, 0.95f);
             var panel = new Rect((Screen.width - 700) * 0.5f, (Screen.height - 360) * 0.5f, 700, 360);
             GUI.DrawTexture(panel, Texture2D.whiteTexture);
+            // Viền vàng đồng bộ phong cách Navy-Gold
+            GUI.color = new Color(0.95f, 0.78f, 0.25f, 0.92f);
+            GUI.DrawTexture(new Rect(panel.x, panel.y, panel.width, 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(panel.x, panel.yMax - 2f, panel.width, 2f), Texture2D.whiteTexture);
             GUI.color = old;
 
             string roomCode = string.IsNullOrEmpty(LobbySessionContext.CurrentLobbyCode) ? "N/A" : LobbySessionContext.CurrentLobbyCode;
             string sessionId = string.IsNullOrEmpty(MatchTracker.CurrentSessionId) ? "local" : MatchTracker.CurrentSessionId;
             string modSupportLine = $"\nMã phòng: {roomCode}  |  Mã phiên: {sessionId}\n" +
-                                    "🛡️ Log sự cố đã tự động đồng bộ về hệ thống Moderator để hỗ trợ kiểm tra.";
+                                    "[MOD] Log sự cố đã tự động đồng bộ về hệ thống Moderator để hỗ trợ kiểm tra.";
 
             string title, body, button;
             if (m_State == LinkState.PartnerLost)
@@ -756,7 +760,7 @@ namespace Blocks.Gameplay.Core
                 }
             }
 
-            string reportLabel = m_ModReportSent ? "✅ Đã gửi Mod" : "🛡️ Báo lỗi cho Mod";
+            string reportLabel = m_ModReportSent ? "Đã gửi báo cáo Mod" : "Báo lỗi cho Mod";
             GUI.enabled = !m_ModReportSent;
             if (GUI.Button(new Rect(panel.x + 360, btnY, 230, 46), reportLabel, m_ButtonStyle))
             {

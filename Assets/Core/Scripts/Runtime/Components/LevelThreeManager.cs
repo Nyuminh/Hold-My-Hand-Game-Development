@@ -302,15 +302,17 @@ namespace Blocks.Gameplay.Core
             if (text != null) GameplayHudRouter.SetContinuousRedAlert(this, 90, text);
         }
 
+        private GUIStyle m_AlertBoxStyle;
+
         void OnGUI()
         {
             if (GameplayHudRouter.IsUnifiedHudActive) return;
-            var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            m_AlertBoxStyle ??= new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             if (toastText != null && Time.unscaledTime < toastUntil)
-                GUI.Box(new Rect((Screen.width - 620) * 0.5f, Screen.height * 0.2f, 620, 48), GameLocalization.Tr(toastText), style);
+                GUI.Box(new Rect((Screen.width - 620) * 0.5f, Screen.height * 0.2f, 620, 48), GameLocalization.Tr(toastText), m_AlertBoxStyle);
             string text = CrewAlertText();
             if (text == null) return;
-            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), GameLocalization.Tr(text), style);
+            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), GameLocalization.Tr(text), m_AlertBoxStyle);
         }
 
         static bool BothBeyond(Transform marker)

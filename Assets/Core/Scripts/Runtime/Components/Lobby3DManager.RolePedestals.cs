@@ -10,25 +10,22 @@ using UnityEngine;
 namespace Blocks.Gameplay.Core
 {
     /// <summary>
-    /// Hệ thống Chọn Vai 3D sạch đẹp trong Lobby (không dùng bục đứng dưới chân):
-    /// - Khi vai chưa được chọn: model 3D thật (Ba / Con) hiện dưới dạng Bóng Bí Ẩn (Silhouette) đứng trực tiếp
-    ///   trên sàn gỗ phòng khách + dấu "?" vàng phát sáng kèm khung kim cương xoay mượt phía TRƯỚC ngực.
-    /// - Khi bấm CHỌN VAI: dấu "?" biến mất, model lập tức lộ diện đầy đủ màu sắc + skin đang trang bị.
-    /// - Hỗ trợ cả Host lẫn Client tự chọn vai, tự đổi sang vai trống đối diện bằng 1 chạm (có nonce chống xung đột với nút Đổi vai).
+    /// Hệ thống Chọn Vai 3D sạch đẹp trong Lobby (không dùng bục đứng, không dấu "?"):
+    /// - Khi vai chưa được chọn: model 3D thật (Ba / Con) hiện dưới dạng Bóng Bí Ẩn (Silhouette) đứng trực tiếp trên sàn.
+    /// - Khi bấm CHỌN VAI: model lập tức lộ diện đầy đủ màu sắc + skin đang trang bị.
+    /// - Hỗ trợ cả Host lẫn Client tự chọn vai, tự đổi sang vai trống đối diện bằng 1 chạm.
     /// </summary>
     public partial class Lobby3DManager
     {
         private const string ExplicitRolesKey = "explicitRoles";
         private const string DesiredRoleKey = "desiredRole";
+        private const string SwapReqKey = "swapReq";
+        private const string SwapRespKey = "swapResp";
 
         private sealed class RoleSlotVisual
         {
             public GameObject Root;
-            public GameObject QuestionGroup;
-            public Transform QuestionTextTransform;
-            public Transform DiamondFrameTransform;
             public Light RimLight;
-            public Vector3 BaseQuestionLocalPos;
             public bool IsRevealed;
             public bool IsSilhouetteApplied;
             public readonly Dictionary<Renderer, Material[]> SavedMaterials = new Dictionary<Renderer, Material[]>();
@@ -37,13 +34,21 @@ namespace Blocks.Gameplay.Core
         private RoleSlotVisual m_DadSlotVisual;
         private RoleSlotVisual m_ChildSlotVisual;
         private Material m_SilhouetteMat;
-        private Material m_DiamondFrameMat;
         private bool m_RolePickBusy;
         private bool m_LobbyUsesExplicitRoles;
         private string m_LastProcessedGuestPickToken = "";
         private Vector3 m_OrigDadPos;
         private Vector3 m_OrigChildPos;
         private bool m_SavedOrigPreviewPos;
+
+        // Trạng thái yêu cầu đổi vai có xác nhận của Host
+        private string m_IncomingSwapReqToken = "";
+        private string m_IncomingSwapReqName = "";
+        private string m_HandledSwapReqToken = "";
+        private string m_PendingClientSwapReqToken = "";
+        private float m_PendingClientSwapReqSentAt = -100f;
+        private string m_LastSeenSwapResp = "";
+        private bool m_SwapDecisionBusy;
 
         private static readonly Color ColWaitingSapphire = new Color(0.28f, 0.74f, 1.0f, 1f);
         private static readonly Color ColRevealedWarm = new Color(1.0f, 0.84f, 0.45f, 1f);
@@ -90,18 +95,11 @@ namespace Blocks.Gameplay.Core
                 if (m_SilhouetteMat.HasProperty("_EmissionColor"))
                     m_SilhouetteMat.SetColor("_EmissionColor", new Color(0.04f, 0.09f, 0.18f) * 0.45f);
             }
-            if (m_DiamondFrameMat == null)
-            {
-                m_DiamondFrameMat = new Material(litShader) { color = new Color(1f, 0.84f, 0.30f) };
-                m_DiamondFrameMat.EnableKeyword("_EMISSION");
-                if (m_DiamondFrameMat.HasProperty("_EmissionColor"))
-                    m_DiamondFrameMat.SetColor("_EmissionColor", new Color(1f, 0.80f, 0.22f) * 1.8f);
-            }
 
             var root = new GameObject(rootName);
             root.transform.position = footPos;
 
-            // Đèn hắt dịu phía trước để làm nổi bật bóng bí ẩn / nhân vật (không dựng bục dưới chân)
+            // Đèn hắt dịu phía trước để làm nổi bật bóng bí ẩn / nhân vật (không dựng bục, không dấu "?")
             var lightGo = new GameObject("Role_RimLight");
             lightGo.transform.SetParent(root.transform, false);
             lightGo.transform.localPosition = new Vector3(0f, questionHeight, -0.55f);
@@ -112,60 +110,12 @@ namespace Blocks.Gameplay.Core
             pl.intensity = 1.1f;
             pl.shadows = LightShadows.None;
 
-            // Biểu tượng "?" vàng phát sáng + Khung kim cương mảnh đặt PHÍA TRƯỚC ngực nhân vật (-Z hướng về Camera)
-            var qGroup = new GameObject("Mystery_Question_Group");
-            qGroup.transform.SetParent(root.transform, false);
-            qGroup.transform.localPosition = new Vector3(0f, questionHeight, -0.40f);
-
-            var diamond = new GameObject("Diamond_Frame");
-            diamond.transform.SetParent(qGroup.transform, false);
-            diamond.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
-            float barLen = 0.36f;
-            float barT = 0.014f;
-            CreateRoleSlotPart(diamond.transform, "Bar_T", PrimitiveType.Cube, new Vector3(0f, barLen * 0.5f, 0.02f), new Vector3(barLen + barT, barT, barT), m_DiamondFrameMat);
-            CreateRoleSlotPart(diamond.transform, "Bar_B", PrimitiveType.Cube, new Vector3(0f, -barLen * 0.5f, 0.02f), new Vector3(barLen + barT, barT, barT), m_DiamondFrameMat);
-            CreateRoleSlotPart(diamond.transform, "Bar_L", PrimitiveType.Cube, new Vector3(-barLen * 0.5f, 0f, 0.02f), new Vector3(barT, barLen + barT, barT), m_DiamondFrameMat);
-            CreateRoleSlotPart(diamond.transform, "Bar_R", PrimitiveType.Cube, new Vector3(barLen * 0.5f, 0f, 0.02f), new Vector3(barT, barLen + barT, barT), m_DiamondFrameMat);
-
-            var qTextGo = new GameObject("Question_Glyph");
-            qTextGo.transform.SetParent(qGroup.transform, false);
-            qTextGo.transform.localPosition = new Vector3(0f, 0f, -0.02f);
-            var tmp = qTextGo.AddComponent<TextMeshPro>();
-            tmp.text = "?";
-            tmp.fontSize = 4.6f;
-            tmp.fontStyle = FontStyles.Bold;
-            tmp.alignment = TextAlignmentOptions.Center;
-            tmp.color = new Color(1f, 0.88f, 0.32f);
-            tmp.rectTransform.sizeDelta = new Vector2(1.2f, 1.2f);
-
             return new RoleSlotVisual
             {
                 Root = root,
-                QuestionGroup = qGroup,
-                QuestionTextTransform = qTextGo.transform,
-                DiamondFrameTransform = diamond.transform,
                 RimLight = pl,
-                BaseQuestionLocalPos = qGroup.transform.localPosition,
                 IsRevealed = false
             };
-        }
-
-        private static GameObject CreateRoleSlotPart(Transform parent, string name, PrimitiveType type, Vector3 localPos, Vector3 localScale, Material mat)
-        {
-            var go = GameObject.CreatePrimitive(type);
-            go.name = name;
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = localPos;
-            go.transform.localScale = localScale;
-            var col = go.GetComponent<Collider>();
-            if (col != null) Destroy(col);
-            var mr = go.GetComponent<MeshRenderer>();
-            if (mr != null && mat != null)
-            {
-                mr.sharedMaterial = mat;
-                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
-            return go;
         }
 
         private void SetCharacterSilhouette(GameObject previewGo, RoleSlotVisual slot, bool silhouette)
@@ -258,7 +208,6 @@ namespace Blocks.Gameplay.Core
         {
             if (slot == null) return;
             slot.IsRevealed = revealed;
-            if (slot.QuestionGroup != null) slot.QuestionGroup.SetActive(showMystery);
             if (slot.RimLight != null)
             {
                 slot.RimLight.color = revealed ? ColRevealedWarm : ColWaitingSapphire;
@@ -266,29 +215,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        private void UpdateRolePedestalsAnimation()
-        {
-            AnimateRoleSlotVisual(m_DadSlotVisual, 0f);
-            AnimateRoleSlotVisual(m_ChildSlotVisual, 1.8f);
-        }
-
-        private static void AnimateRoleSlotVisual(RoleSlotVisual slot, float phase)
-        {
-            if (slot == null || slot.QuestionGroup == null || !slot.QuestionGroup.activeSelf) return;
-            float dt = Time.unscaledDeltaTime;
-
-            float bob = Mathf.Sin(Time.unscaledTime * 2.4f + phase) * 0.045f;
-            slot.QuestionGroup.transform.localPosition = slot.BaseQuestionLocalPos + new Vector3(0f, bob, 0f);
-
-            if (slot.DiamondFrameTransform != null)
-                slot.DiamondFrameTransform.Rotate(Vector3.forward, 28f * dt, Space.Self);
-
-            if (slot.QuestionTextTransform != null)
-            {
-                float pulse = 1f + Mathf.Sin(Time.unscaledTime * 3.2f + phase) * 0.06f;
-                slot.QuestionTextTransform.localScale = Vector3.one * pulse;
-            }
-        }
+        private void UpdateRolePedestalsAnimation() { }
 
         /// <summary>Người chơi (Host hoặc Client) bấm chọn trực tiếp vai Ba (wantDad=true) hoặc Con (wantDad=false).</summary>
         private async Task PickRoleAsync(bool wantDad)
@@ -414,22 +341,202 @@ namespace Blocks.Gameplay.Core
         private void CleanupRoleSlotMaterials()
         {
             if (m_SilhouetteMat != null) { Destroy(m_SilhouetteMat); m_SilhouetteMat = null; }
-            if (m_DiamondFrameMat != null) { Destroy(m_DiamondFrameMat); m_DiamondFrameMat = null; }
         }
 
-        /// <summary>Vẽ 2 thẻ chọn vai cân đối phía dưới 2 nhân vật — tự ẩn khi mở Cửa hàng / Hộp thoại lưu.</summary>
+        /// <summary>Xử lý yêu cầu đổi vai từ Client (Host nhận popup xác nhận; Client nhận kết quả đồng ý/từ chối).</summary>
+        private void ObserveRoleSwapRequest(Lobby lobby)
+        {
+            if (lobby == null) return;
+            string me = LocalLobbyPlayerId;
+
+            if (m_IsHost)
+            {
+                // Nếu phòng đang đếm ngược / vào trận hoặc chưa đủ 2 vai -> hủy popup nếu đang mở
+                string curDad = LobbyValue(lobby, "dadUserId");
+                string curChild = LobbyValue(lobby, "childUserId");
+                if (m_CountingDown || m_StartingGame || string.IsNullOrEmpty(curDad) || string.IsNullOrEmpty(curChild))
+                {
+                    m_IncomingSwapReqToken = "";
+                    return;
+                }
+
+                if (lobby.Players == null) return;
+                foreach (var p in lobby.Players)
+                {
+                    if (p.Id == me || p.Data == null) continue;
+                    if (!p.Data.TryGetValue(SwapReqKey, out var reqObj) || string.IsNullOrEmpty(reqObj.Value)) continue;
+
+                    string token = p.Id + ":" + reqObj.Value;
+                    if (token == m_HandledSwapReqToken || token == m_IncomingSwapReqToken) continue;
+
+                    m_IncomingSwapReqToken = token;
+                    m_IncomingSwapReqName = ResolveRolePlainName(p.Id);
+                    UISoundManager.PlayClick();
+                    break;
+                }
+            }
+            else
+            {
+                m_IncomingSwapReqToken = "";
+                // Tự nhả trạng thái chờ nếu Host không phản hồi sau 25 giây để Client không bị kẹt nút
+                if (!string.IsNullOrEmpty(m_PendingClientSwapReqToken) && Time.unscaledTime - m_PendingClientSwapReqSentAt > 25f)
+                {
+                    m_PendingClientSwapReqToken = "";
+                    RefreshPlayButton();
+                }
+                string resp = LobbyValue(lobby, SwapRespKey);
+                if (!string.IsNullOrEmpty(resp) && resp != m_LastSeenSwapResp)
+                {
+                    m_LastSeenSwapResp = resp;
+                    if (!string.IsNullOrEmpty(m_PendingClientSwapReqToken) && resp.StartsWith(m_PendingClientSwapReqToken + "|", StringComparison.Ordinal))
+                    {
+                        bool accepted = resp.EndsWith("|accepted", StringComparison.Ordinal);
+                        m_PendingClientSwapReqToken = "";
+                        if (accepted)
+                        {
+                            UISoundManager.PlaySwapRole();
+                            ShowToast("Chủ phòng đã đồng ý đổi vai!");
+                        }
+                        else
+                        {
+                            UISoundManager.PlayError();
+                            ShowToast("Chủ phòng đã từ chối yêu cầu đổi vai.");
+                        }
+                        RefreshPlayButton();
+                    }
+                }
+            }
+        }
+
+        /// <summary>Client gửi yêu cầu đổi vai cho Chủ phòng xác nhận.</summary>
+        private async Task SendClientSwapRequestAsync()
+        {
+            if (string.IsNullOrEmpty(m_CurrentLobbyId) || m_IsHost || m_CountingDown || m_StartingGame) return;
+            if (!string.IsNullOrEmpty(m_PendingClientSwapReqToken))
+            {
+                ShowToast("Đang chờ Chủ phòng xác nhận đổi vai...");
+                return;
+            }
+
+            // Nếu còn vai trống -> tự nhận luôn vai trống đó, không cần xin Host!
+            string me = LocalLobbyPlayerId;
+            bool bothPicked = !string.IsNullOrEmpty(m_LobbyDadUserId) && !string.IsNullOrEmpty(m_LobbyChildUserId);
+            if (!bothPicked)
+            {
+                bool wantDad = string.IsNullOrEmpty(m_LobbyDadUserId) && m_LobbyDadUserId != me;
+                if (!wantDad && !string.IsNullOrEmpty(m_LobbyChildUserId)) wantDad = true;
+                await PickRoleAsync(wantDad);
+                return;
+            }
+
+            try
+            {
+                string ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
+                string token = me + ":" + ts;
+                m_PendingClientSwapReqToken = token;
+                m_PendingClientSwapReqSentAt = Time.unscaledTime;
+                RefreshPlayButton();
+
+                var pData = LocalLobbyPlayer().Data;
+                pData[SwapReqKey] = new PlayerDataObject(PlayerDataObject.VisibilityOptions.Member, ts);
+                await LobbyService.Instance.UpdatePlayerAsync(m_CurrentLobbyId, me, new UpdatePlayerOptions { Data = pData });
+
+                UISoundManager.PlayClick();
+                ShowToast("Đã gửi yêu cầu đổi vai cho Chủ phòng!");
+            }
+            catch (Exception ex)
+            {
+                m_PendingClientSwapReqToken = "";
+                UISoundManager.PlayError();
+                Debug.LogWarning($"[Lobby3D] SendClientSwapRequest failed: {ex.Message}");
+                ShowToast("Không gửi được yêu cầu đổi vai!");
+                RefreshPlayButton();
+            }
+        }
+
+        /// <summary>Host bấm Đồng ý hoặc Từ chối yêu cầu đổi vai từ Client.</summary>
+        private async Task RespondToRoleSwapRequestAsync(bool accept)
+        {
+            if (!m_IsHost || string.IsNullOrEmpty(m_CurrentLobbyId) || string.IsNullOrEmpty(m_IncomingSwapReqToken) || m_SwapDecisionBusy) return;
+            m_SwapDecisionBusy = true;
+            string reqToken = m_IncomingSwapReqToken;
+            m_HandledSwapReqToken = reqToken;
+            m_IncomingSwapReqToken = "";
+
+            try
+            {
+                var data = new Dictionary<string, DataObject>
+                {
+                    { SwapRespKey, new DataObject(DataObject.VisibilityOptions.Public, reqToken + (accept ? "|accepted" : "|declined")) }
+                };
+
+                if (accept)
+                {
+                    var lobby = await LobbySessionContext.GetLobbyThrottledAsync(m_CurrentLobbyId);
+                    var roles = MapToFakeResponse(lobby);
+                    string curDad = roles.dadUserId ?? "";
+                    string curChild = roles.childUserId ?? "";
+                    if (!string.IsNullOrEmpty(curDad) && !string.IsNullOrEmpty(curChild))
+                    {
+                        data["dadUserId"] = new DataObject(DataObject.VisibilityOptions.Public, curChild);
+                        data["childUserId"] = new DataObject(DataObject.VisibilityOptions.Public, curDad);
+                    }
+                }
+
+                var updated = await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, new UpdateLobbyOptions { Data = data });
+                string me = LocalLobbyPlayerId;
+                if (accept && updated.Data != null && updated.Data.TryGetValue("dadUserId", out var newDad))
+                    AmIDad = (me == newDad.Value);
+
+                ApplyLobbyState(updated);
+                if (accept)
+                {
+                    UISoundManager.PlaySwapRole();
+                    ShowToast("Đã đồng ý đổi vai — bạn giờ là " + (AmIDad ? "Ba." : "Con."));
+                }
+                else
+                {
+                    UISoundManager.PlayClick();
+                    ShowToast("Đã từ chối yêu cầu đổi vai.");
+                }
+            }
+            catch (Exception ex)
+            {
+                UISoundManager.PlayError();
+                Debug.LogWarning($"[Lobby3D] RespondToRoleSwapRequest failed: {ex.Message}");
+                ShowToast("Không xử lý được yêu cầu đổi vai!");
+            }
+            finally
+            {
+                m_SwapDecisionBusy = false;
+                if (this) RefreshPlayButton();
+            }
+        }
+
+        private void ResetRoleSwapState()
+        {
+            m_IncomingSwapReqToken = "";
+            m_IncomingSwapReqName = "";
+            m_HandledSwapReqToken = "";
+            m_PendingClientSwapReqToken = "";
+            m_LastSeenSwapResp = "";
+            m_SwapDecisionBusy = false;
+        }
+
+        /// <summary>Vẽ 2 thẻ chọn vai gọn gàng phía dưới 2 nhân vật — chỉ hiện VAI BA / VAI CON, không mô tả dài dòng.</summary>
         private void DrawPedestalChooseButtons()
         {
-            if (string.IsNullOrEmpty(m_CurrentLobbyId) || m_ShowHistoryPanel) return;
+            if (string.IsNullOrEmpty(m_CurrentLobbyId)) return;
             if (m_SaveDialog != null && m_SaveDialog.activeInHierarchy) return;
+            if (m_SocialModal != null && m_SocialModal.activeInHierarchy) return;
             EnsureRolePedestals();
 
-            string me = AuthenticationService.Instance.IsSignedIn ? AuthenticationService.Instance.PlayerId : "";
+            string me = LocalLobbyPlayerId ?? "";
             float centerX = Screen.width * 0.5f;
-            const float cardW = 206f;
-            const float cardH = 74f;
-            const float gap = 26f;
-            float cardY = Screen.height - 148f;
+            const float cardW = 192f;
+            const float cardH = 56f;
+            const float gap = 24f;
+            float cardY = Screen.height - 134f;
 
             DrawSinglePedestalCard(new Rect(centerX - gap * 0.5f - cardW, cardY, cardW, cardH), true, m_LobbyDadUserId, me);
             DrawSinglePedestalCard(new Rect(centerX + gap * 0.5f, cardY, cardW, cardH), false, m_LobbyChildUserId, me);
@@ -441,14 +548,12 @@ namespace Blocks.Gameplay.Core
             bool isMine = occupied && occupantId == myId;
             Color borderCol = occupied ? new Color(0.95f, 0.76f, 0.22f, 0.95f) : new Color(0.28f, 0.74f, 1.0f, 0.90f);
 
-            DrawBorderedBox(rect, new Color(0.06f, 0.09f, 0.15f, 0.90f), borderCol, 2f);
+            DrawBorderedBox(rect, new Color(0.06f, 0.09f, 0.15f, 0.92f), borderCol, 2f);
 
-            string title = isDadSlot ? "VAI BA  •  SỨC MẠNH" : "VAI CON  •  NHANH NHẸN";
-            string sub = isDadSlot ? "Tung Con • Chèo thuyền" : "Leo cao • Lái hướng";
-            GUI.Label(new Rect(rect.x + 8, rect.y + 5, rect.width - 16, 20), title, m_CardTitleStyle);
-            GUI.Label(new Rect(rect.x + 8, rect.y + 23, rect.width - 16, 17), sub, m_CardSubStyle);
+            string title = isDadSlot ? "VAI BA" : "VAI CON";
+            GUI.Label(new Rect(rect.x + 8, rect.y + 4, rect.width - 16, 20), title, m_CardTitleStyle);
 
-            Rect btnRect = new Rect(rect.x + 12, rect.y + 42, rect.width - 24, 24);
+            Rect btnRect = new Rect(rect.x + 12, rect.y + 26, rect.width - 24, 24);
             if (!occupied)
             {
                 bool alreadyHasOtherRole = (isDadSlot && m_LobbyChildUserId == myId) || (!isDadSlot && m_LobbyDadUserId == myId);

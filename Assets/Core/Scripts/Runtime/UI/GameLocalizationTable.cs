@@ -595,10 +595,10 @@ namespace Blocks.Gameplay.Core
             ["👶 [E] Nhổ Cành Rễ Gai & Khom Người Chui Qua Thân Cây"] = "👶 [E] Clear thorny roots & crawl through trunk",
             ["👶 [E] Nhổ Khúc Cây Kẹt Bánh Răng Đá Khổng Lồ"] = "👶 [E] Remove log jamming the Giant Stone Gear",
             ["👶 [E] Tháo Dây Buộc Thả Cầu Treo | [F] Tuột Thang Xuống Boong"] = "👶 [E] Untie rope to drop gangway | [F] Slide down ladder",
-            ["👶 [E] Đạp CHỐT GIU trên tháp để ghim cầu vĩnh viễn!"] = "👶 [E] Step on LOCKING PIN to lock the bridge permanently!",
+            ["👶 [E] Đạp CHỐT GIỮ trên tháp để ghim cầu vĩnh viễn!"] = "👶 [E] Step on LOCKING PIN to lock the bridge permanently!",
             ["🔄 Thang máy đang quay lại Trụ đá Islet đón Cha..."] = "🔄 Lift is returning to the Islet Pillar for Dad...",
             ["🔒 Bánh răng đá đang bị kẹt cứng! Hãy để 👶 Con chui qua thân cây nhổ chốt!"] = "🔒 Stone gear is jammed! Let 👶 Child crawl through the trunk to pull the pin!",
-            ["🔒 CHỐT GIU ĐÃ VÀO KHỚP! Cầu được ghim vĩnh viễn — Hai Cha Con cùng bước qua sang KHU MỎ!"] = "🔒 LOCKING PIN ENGAGED! Bridge locked permanently — cross together to the MINES!",
+            ["🔒 CHỐT GIỮ ĐÃ VÀO KHỚP! Cầu được ghim vĩnh viễn — Hai Cha Con cùng bước qua sang KHU MỎ!"] = "🔒 LOCKING PIN ENGAGED! Bridge locked permanently — cross together to the MINES!",
             ["🔒 [Cần Tời Mất Điện] Hộp điện bên cạnh bị chập đứt dây! Con hãy qua kiểm tra hộp điện!"] = "🔒 [Winch Unpowered] Fuse box nearby is shorted! Child, inspect the fuse box!",
             ["🗝️ ĐÃ MỞ RƯƠNG THUYỀN TRƯỞNG & HẠ CẦU TÀU! Hai Cha Con hãy xuống bến cảng đến ĐÀI HẢI ĐĂNG CỔ ĐẠI để sang Màn 1!"] =
                 "🗝️ CAPTAIN'S CHEST OPENED & RAMP LOWERED! Head down to the Ancient Lighthouse to advance!",

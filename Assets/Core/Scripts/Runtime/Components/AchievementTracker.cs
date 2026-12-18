@@ -293,16 +293,33 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        private Texture2D m_ToastBgTex;
+
         private void OnGUI()
         {
             if (m_CurrentToast == null) return;
+            if (m_ToastBgTex == null)
+            {
+                m_ToastBgTex = new Texture2D(1, 1);
+                m_ToastBgTex.SetPixel(0, 0, new Color(0.06f, 0.09f, 0.15f, 0.94f));
+                m_ToastBgTex.Apply();
+            }
             m_ToastStyle ??= new GUIStyle(GUI.skin.box)
             {
-                fontSize = 20, alignment = TextAnchor.MiddleCenter, wordWrap = true,
-                normal = { textColor = new Color(1f, 0.85f, 0.4f) },
+                fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = true,
+                normal = { background = m_ToastBgTex, textColor = new Color(1f, 0.86f, 0.36f) },
+                padding = new RectOffset(14, 14, 8, 8)
             };
-            float width = Mathf.Min(520f, Screen.width - 40f);
-            GUI.Box(new Rect((Screen.width - width) * 0.5f, 24f, width, 56f), GameLocalization.Tr(m_CurrentToast), m_ToastStyle);
+            float width = Mathf.Min(480f, Screen.width - 40f);
+            // Đặt thấp hơn Objective Banner (y=16..88) để không bao giờ che nhiệm vụ
+            var r = new Rect((Screen.width - width) * 0.5f, 108f, width, 46f);
+            GUI.depth = -950;
+            GUI.Box(r, GameLocalization.Tr(m_CurrentToast), m_ToastStyle);
+            var old = GUI.color;
+            GUI.color = new Color(0.95f, 0.78f, 0.25f, 0.92f);
+            GUI.DrawTexture(new Rect(r.x, r.y, r.width, 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(r.x, r.yMax - 2f, r.width, 2f), Texture2D.whiteTexture);
+            GUI.color = old;
         }
     }
 }

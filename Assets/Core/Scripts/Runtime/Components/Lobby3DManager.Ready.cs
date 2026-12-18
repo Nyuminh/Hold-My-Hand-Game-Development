@@ -76,6 +76,8 @@ namespace Blocks.Gameplay.Core
             m_HasGuest = false;
             m_GuestName = null;
             m_LobbyStatus = StatusWaiting;
+            m_IsRoomPublic = true;
+            ResetRoleSwapState();
             m_NoticeFeed?.Clear();
         }
 
@@ -165,6 +167,7 @@ namespace Blocks.Gameplay.Core
                     ? "Người chơi kia đã hủy sẵn sàng — đã dừng đếm ngược."
                     : "Người chơi kia đã rời phòng — đã dừng đếm ngược.");
 
+            ObserveRoleSwapRequest(lobby);
             UpdateLobbyUI(roles);
         }
 
@@ -367,7 +370,19 @@ namespace Blocks.Gameplay.Core
         private void RefreshPlayButton()
         {
             if (m_SwapRoleButton != null)
-                m_SwapRoleButton.interactable = m_IsHost && !m_CountingDown && !m_StartingGame;
+            {
+                if (m_IsHost)
+                {
+                    m_SwapRoleButton.interactable = !m_CountingDown && !m_StartingGame;
+                    SetButtonText(m_SwapRoleButton, "ĐỔI VAI");
+                }
+                else
+                {
+                    bool waitingSwap = !string.IsNullOrEmpty(m_PendingClientSwapReqToken);
+                    m_SwapRoleButton.interactable = !waitingSwap && !m_CountingDown && !m_StartingGame;
+                    SetButtonText(m_SwapRoleButton, waitingSwap ? "ĐANG XIN ĐỔI..." : "ĐỔI VAI");
+                }
+            }
             if (m_PlayButton == null) return;
 
             bool roomOpen = m_LobbyStatus == StatusWaiting || m_LobbyStatus == StatusStarting;
