@@ -76,7 +76,7 @@ namespace Blocks.Gameplay.Core
         }
 
         static NetworkManager Net => NetworkManager.Singleton;
-        static bool Networked => Net != null && Net.IsListening;
+        static bool Networked => (Net != null && Net.IsListening) || FindAnyObjectByType<AutoSessionStarter>() != null;
 
         void Update()
         {

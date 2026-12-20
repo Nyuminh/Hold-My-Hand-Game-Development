@@ -509,14 +509,10 @@ namespace Blocks.Gameplay.Core
             {
                 if (IsServer)
                 {
-                    // We don't have this client in our map yet? (ie. We haven't seen them before)
-                    if (UserIdToTransportId.ContainsKey(userId) == false)
-                    {
-                        // Add client ID mapping
-                        ulong newClientId = NextTransportId++; // Generate new client ID (locally unique, incremental)
-                        TransportIdToUserId.Add(newClientId, userId);
-                        UserIdToTransportId.Add(userId, newClientId);
-                    }
+                    // Luôn cấp transportClientId MỚI cho mỗi lần peer kết nối lại (tránh Netcode kẹt khi dùng lại clientId vừa disconnect!)
+                    ulong newClientId = NextTransportId++;
+                    TransportIdToUserId[newClientId] = userId;
+                    UserIdToTransportId[userId] = newClientId;
                 }
 
                 // Get mapped client ID

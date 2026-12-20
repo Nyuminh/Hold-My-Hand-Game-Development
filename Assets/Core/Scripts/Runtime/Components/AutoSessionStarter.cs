@@ -287,6 +287,21 @@ public class AutoSessionStarter : MonoBehaviour
                 throw new System.InvalidOperationException($"Không thể kết nối Client EOS P2P tới {hostPuid}.");
 
             GameManager.Instance?.AttachDirectLanSession();
+
+            // Đợi tối đa 15 giây để xác nhận đã bắt tay kết nối thành công với Host (tránh đứng màn hình mãi mãi!)
+            float deadline = Time.realtimeSinceStartup + 15f;
+            while (this != null && net != null && net.IsListening && !net.IsConnectedClient && Time.realtimeSinceStartup < deadline)
+            {
+                await Task.Delay(250);
+            }
+
+            if (this == null) return;
+            if (net == null || !net.IsConnectedClient)
+            {
+                throw new System.TimeoutException($"Quá thời gian kết nối EOS P2P tới Host ({hostPuid}).");
+            }
+
+            Debug.Log("[AutoSessionStarter] Client đã kết nối EOS P2P thành công tới Host!");
             Destroy(gameObject);
         }
         catch (System.Exception e)

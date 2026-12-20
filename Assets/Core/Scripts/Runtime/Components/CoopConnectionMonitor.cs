@@ -536,6 +536,14 @@ namespace Blocks.Gameplay.Core
             float yaw = 0f;
             if (reader.Length - reader.Position >= sizeof(float))
                 reader.ReadValueSafe(out yaw);
+
+            // Vào lại giữa trận: bỏ qua màn chờ & cutscene mở màn để chơi tiếp ngay tại vị trí cũ!
+            Time.timeScale = 1f;
+            var wr = FindAnyObjectByType<WaitRoomManager>();
+            if (wr != null) wr.ResumeGameplay();
+            var cutscene = FindAnyObjectByType<CampaignStoryCutscene>();
+            if (cutscene != null) Destroy(cutscene.gameObject);
+
             StartCoroutine(PlaceLocalPlayer(target, yaw));
         }
 

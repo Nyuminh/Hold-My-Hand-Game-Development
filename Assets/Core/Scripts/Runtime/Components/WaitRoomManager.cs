@@ -238,8 +238,8 @@ namespace Blocks.Gameplay.Core
 
             try { UISoundManager.PlayConfirm(); } catch { }
 
-            // Chờ 0.5s để người chơi thấy thông báo 2/2 chuyển sang xanh lá
-            yield return new WaitForSeconds(0.5f);
+            // Chờ 0.5s thời gian thực (không bị đóng băng nếu Time.timeScale == 0!)
+            yield return new WaitForSecondsRealtime(0.5f);
 
             m_IsWaiting = false;
             m_IsStarting = false;
