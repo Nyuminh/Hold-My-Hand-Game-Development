@@ -12,6 +12,8 @@ namespace Blocks.Gameplay.Core
     [RequireComponent(typeof(NetworkObject))]
     public sealed class LevelThreeEndingDirector : NetworkBehaviour
     {
+        public static bool IsEndingActive { get; private set; }
+
         public CoopTetherChain tether;
         public DualAltarPortal altar;
         public LevelThreeManager campaign;
@@ -57,14 +59,19 @@ namespace Blocks.Gameplay.Core
         void BeginEndingRpc(double serverStartTime)
         {
             if (sequence != null) return;
+            IsEndingActive = true;
             sequence = StartCoroutine(EndingSequence(serverStartTime));
         }
 
         public void BeginEditorTest()
         {
             if (sequence != null) return;
+            IsEndingActive = true;
             sequence = StartCoroutine(EndingSequence(-1));
         }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetEndingState() => IsEndingActive = false;
 
         IEnumerator EndingSequence(double serverStartTime)
         {
@@ -204,6 +211,7 @@ namespace Blocks.Gameplay.Core
 
         public override void OnDestroy()
         {
+            IsEndingActive = false;
             if (savedFog) RenderSettings.fog = previousFog;
             if (directional != null) directional.enabled = directionalWasEnabled;
             if (stage != null) Destroy(stage.gameObject);

@@ -353,13 +353,7 @@ namespace Blocks.Gameplay.Core
 
             // Tự động kiểm tra Scene: Chỉ hiển thị thanh máu & thể lực trong Scene Gameplay (Tutorial, PlayScene1,...)
             // Ẩn thanh máu & thể lực khi ở các scene sảnh/đăng nhập (Lobby, LoginScene).
-            string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLower();
-            bool isMenuScene = sceneName.Contains("lobby") || sceneName.Contains("login");
-
-            if (m_HealthInfoContainer != null)
-            {
-                m_HealthInfoContainer.style.display = isMenuScene ? DisplayStyle.None : DisplayStyle.Flex;
-            }
+            UpdateSurvivalStatsVisibility();
 
             // Configure progress bar colors
             if (m_PlayerHealthBar != null)
@@ -580,12 +574,7 @@ namespace Blocks.Gameplay.Core
         private void UpdateLocalPlayerStats(StatChangePayload payload)
         {
             // Đảm bảo hiển thị thanh HP & Stamina trong các scene gameplay
-            string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLower();
-            bool isMenuScene = sceneName.Contains("lobby") || sceneName.Contains("login");
-            if (m_HealthInfoContainer != null)
-            {
-                m_HealthInfoContainer.style.display = isMenuScene ? DisplayStyle.None : DisplayStyle.Flex;
-            }
+            UpdateSurvivalStatsVisibility();
 
             int id = payload.statID != 0 ? payload.statID : Animator.StringToHash(payload.statName ?? "");
 
@@ -679,7 +668,18 @@ namespace Blocks.Gameplay.Core
         private void LateUpdate()
         {
             if (!IsSpawned || !IsOwner) return;
+            UpdateSurvivalStatsVisibility();
             UpdateUnifiedHud();
+        }
+
+        private void UpdateSurvivalStatsVisibility()
+        {
+            if (m_HealthInfoContainer == null) return;
+
+            string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLowerInvariant();
+            bool hidden = sceneName.Contains("lobby") || sceneName.Contains("login") ||
+                sceneName.Contains("ending") || LevelThreeEndingDirector.IsEndingActive;
+            m_HealthInfoContainer.style.display = hidden ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         /// <summary>True while cutscenes, the escape menu or the wait room should hide gameplay overlays.</summary>
