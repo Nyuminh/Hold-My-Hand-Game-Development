@@ -249,6 +249,7 @@ namespace Blocks.Gameplay.Core
                 else
                 {
                     m_UserApprovedRejoin = true;
+                    LobbySessionContext.IsRejoiningMatch = true;
                     LobbySessionContext.AutoJoinSuppressed = false;
                     LobbySessionContext.AutoJoinFailures = 0;
                     if (isAlreadyInRoom)
@@ -434,6 +435,22 @@ namespace Blocks.Gameplay.Core
                 ? "Phòng CÔNG KHAI — hiển thị trong mục Tìm phòng."
                 : "Phòng RIÊNG TƯ — ẩn khỏi Tìm phòng (chỉ vào bằng Mã phòng).");
             _ = RefreshSocialRoomVisibilityNowAsync();
+        }
+
+        private static void CleanupStaleGameplaySingletons()
+        {
+            foreach (var starter in UnityEngine.Object.FindObjectsByType<AutoSessionStarter>(FindObjectsSortMode.None))
+                if (starter != null) Destroy(starter.gameObject);
+
+            foreach (var gm in UnityEngine.Object.FindObjectsByType<GameManager>(FindObjectsSortMode.None))
+                if (gm != null) Destroy(gm.gameObject);
+
+            foreach (var net in UnityEngine.Object.FindObjectsByType<Unity.Netcode.NetworkManager>(FindObjectsSortMode.None))
+            {
+                if (net == null) continue;
+                try { if (net.IsListening) net.Shutdown(); } catch { }
+                Destroy(net.gameObject);
+            }
         }
 
         private async Task RefreshSocialRoomVisibilityNowAsync()

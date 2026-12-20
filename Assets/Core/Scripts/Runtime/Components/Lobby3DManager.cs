@@ -205,9 +205,11 @@ namespace Blocks.Gameplay.Core
 
         private async void Start()
         {
-            // RẤT QUAN TRỌNG: Đảm bảo chuột hiện lên để có thể click UI
+            // RẤT QUAN TRỌNG: Đảm bảo chuột hiện lên để có thể click UI và dọn sạch GameManager/NetworkManager cũ từ trận trước!
+            Time.timeScale = 1f;
             UnityEngine.Cursor.lockState = CursorLockMode.None;
             UnityEngine.Cursor.visible = true;
+            CleanupStaleGameplaySingletons();
 
             try
             {
@@ -2212,8 +2214,13 @@ namespace Blocks.Gameplay.Core
                         UISoundManager.PlayCountdownGo();
                         ShowToast("Chủ phòng đã bắt đầu — đang vào trận...");
 
-                        // Cùng cách chuẩn hóa vai với chủ phòng, tránh 2 máy cùng nhận vai Ba khi một ô vai đang trống.
-                        AmIDad = (AuthenticationService.Instance.PlayerId == MapToFakeResponse(lobby).dadUserId);
+                        // Chuẩn hóa vai chính xác cả lúc vào mới lẫn lúc Rejoin (khi Host đã xóa slot trống của người rớt mạng!)
+                        var roleInfo = MapToFakeResponse(lobby);
+                        string myLobbyId = AuthenticationService.Instance.PlayerId;
+                        if (!string.IsNullOrEmpty(roleInfo.dadUserId) && roleInfo.dadUserId == myLobbyId) AmIDad = true;
+                        else if (!string.IsNullOrEmpty(roleInfo.childUserId) && roleInfo.childUserId == myLobbyId) AmIDad = false;
+                        else if (!string.IsNullOrEmpty(roleInfo.dadUserId)) AmIDad = false;
+                        else if (!string.IsNullOrEmpty(roleInfo.childUserId)) AmIDad = true;
 
                         // Tải trước chỉ số nhân vật cho Client trước khi load scene
                         await CharacterStatsService.EnsureLoadedAsync();

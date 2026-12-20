@@ -135,7 +135,10 @@ namespace Blocks.Gameplay.Core
             m_LobbyStatus = string.IsNullOrEmpty(roles.status) ? StatusWaiting : roles.status;
             // Nếu người chơi đang ở sẵn trong phòng lúc Waiting/Starting rồi Host bấm Bắt đầu -> vào thẳng trận, không hiện popup Rejoin
             if (m_LobbyStatus == StatusWaiting || m_LobbyStatus == StatusStarting)
+            {
                 m_UserApprovedRejoin = true;
+                LobbySessionContext.IsRejoiningMatch = false;
+            }
 
             int level = CampaignProgress.Level(LobbyValue(lobby, "campaignScene"));
             if (level == 0) level = 1;

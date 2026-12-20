@@ -314,14 +314,21 @@ public class AutoSessionStarter : MonoBehaviour
     private void ReturnToLobbyOnStartupFailure(string reason)
     {
         Debug.LogWarning($"[AutoSessionStarter] Startup fallback -> Lobby: {reason}");
-        if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+        foreach (var net in Object.FindObjectsByType<NetworkManager>(FindObjectsSortMode.None))
         {
-            NetworkManager.Singleton.Shutdown();
+            if (net == null) continue;
+            try { if (net.IsListening) net.Shutdown(); } catch { }
+            Destroy(net.gameObject);
+        }
+        foreach (var gm in Object.FindObjectsByType<GameManager>(FindObjectsSortMode.None))
+        {
+            if (gm != null) Destroy(gm.gameObject);
         }
         Time.timeScale = 1f;
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
         LobbySessionContext.AutoJoinSuppressed = true;
+        LobbySessionContext.IsRejoiningMatch = false;
         CoopConnectionMonitor.PendingLobbyNotice = reason;
         Destroy(gameObject);
         UnityEngine.SceneManagement.SceneManager.LoadScene("Lobby");

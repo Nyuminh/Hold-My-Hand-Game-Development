@@ -133,10 +133,13 @@ namespace Blocks.Gameplay.Core
         /// </summary>
         private void Awake()
         {
-            // Enforce singleton pattern
+            // Enforce singleton pattern — ẩn ngay sessionUI / waitRoom của bản trùng để không bao giờ để lại màn hình trắng mồ côi!
             if (Instance != null && Instance != this)
             {
                 Debug.LogWarning("[GameManager] Duplicate GameManager instance detected. Destroying self.");
+                if (sessionUI != null && sessionUI.rootVisualElement != null)
+                    sessionUI.rootVisualElement.style.display = DisplayStyle.None;
+                if (waitRoomManager != null) waitRoomManager.ResumeGameplay();
                 Destroy(gameObject);
                 return;
             }
@@ -293,7 +296,7 @@ namespace Blocks.Gameplay.Core
 
             if (waitRoomManager != null)
             {
-                if (m_IsLevelContinuation) waitRoomManager.ResumeGameplay();
+                if (m_IsLevelContinuation || LobbySessionContext.IsRejoiningMatch) waitRoomManager.ResumeGameplay();
                 else waitRoomManager.EnterWaitRoom("Local Session");
             }
             else
@@ -375,7 +378,7 @@ namespace Blocks.Gameplay.Core
             // Hiện phòng chờ sau khi player đã spawn xong
             if (waitRoomManager != null)
             {
-                if (m_IsLevelContinuation) waitRoomManager.ResumeGameplay();
+                if (m_IsLevelContinuation || LobbySessionContext.IsRejoiningMatch) waitRoomManager.ResumeGameplay();
                 else waitRoomManager.EnterWaitRoom(session.Name);
             }
             else
