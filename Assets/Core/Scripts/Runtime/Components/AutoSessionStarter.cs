@@ -416,7 +416,7 @@ public class AutoSessionStarter : MonoBehaviour
             try
             {
                 var options = new SessionOptions { 
-                    MaxPlayers = 2, 
+                    MaxPlayers = 6, // Dư slot Relay để người chơi rớt mạng/đổi máy vào lại ngay không bị lỗi "maximum connected players limit reached" (Lobby vẫn khóa chặt 2 người!)
                     Name = $"Game_{Random.Range(1000,9999)}",
                     Type = "default-session"
                 }.WithRelayNetwork(PreferredRelayRegion).WithNetworkOptions(relayNetOpts);
@@ -426,7 +426,7 @@ public class AutoSessionStarter : MonoBehaviour
             {
                 Debug.LogWarning($"[AutoSessionStarter] Không tạo được Relay tại {PreferredRelayRegion} ({regionEx.Message}), fallback sang auto QoS...");
                 var fallbackOptions = new SessionOptions { 
-                    MaxPlayers = 2, 
+                    MaxPlayers = 6, 
                     Name = $"Game_{Random.Range(1000,9999)}",
                     Type = "default-session"
                 }.WithRelayNetwork().WithNetworkOptions(relayNetOpts);
@@ -496,8 +496,18 @@ public class AutoSessionStarter : MonoBehaviour
             {
                 Debug.Log($"[AutoSessionStarter] Tìm thấy Session: {sessionId}. Chờ SDK cleanup rồi Join...");
                 
+                // Dọn sạch các MPS session cũ còn sót lại trước khi Join lại (tránh kẹt kết nối cũ)
+                if (MultiplayerService.Instance?.Sessions != null)
+                {
+                    foreach (var oldSess in new List<ISession>(MultiplayerService.Instance.Sessions.Values))
+                    {
+                        if (oldSess == null) continue;
+                        try { await oldSess.LeaveAsync(); } catch { }
+                    }
+                }
+
                 // Đợi thêm để SDK nội bộ hoàn tất cleanup Lobby session cũ
-                await Task.Delay(2000);
+                await Task.Delay(1200);
 
                 var joinOptions = new JoinSessionOptions { Type = "default-session" }
                     .WithNetworkOptions(new NetworkOptions { RelayProtocol = RelayProtocol.UDP });

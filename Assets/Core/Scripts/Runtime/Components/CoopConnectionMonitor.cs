@@ -59,7 +59,9 @@ namespace Blocks.Gameplay.Core
         private bool m_HasLastPartnerPos;
         private Vector3 m_LastPartnerPos;
         private Quaternion m_LastPartnerRot = Quaternion.identity;
-        private bool m_PartnerDropped, m_PartnerQuit, m_HostQuit;
+        private bool m_PartnerDropped, m_PartnerQuit, m_PartnerDeclinedRejoin, m_HostQuit;
+        private float m_NextDeclinePollAt;
+        private bool m_DeclinePollBusy;
         private bool m_Leaving, m_Paused, m_QuitPending, m_QuitApproved, m_ModReportSent;
         private string m_Banner;
         private float m_BannerUntil;
@@ -312,10 +314,16 @@ namespace Blocks.Gameplay.Core
                     break;
                 case LinkState.PartnerLost:
                     if (partnerConnected && now - m_LastHeard < RecoveredWithin && PartnerSpawned(net)) RecoverHost();
-                    else if (now - m_StateSince > HostWaitSeconds)
+                    else if (!m_PartnerDeclinedRejoin && now >= m_NextDeclinePollAt && !m_DeclinePollBusy)
+                    {
+                        m_NextDeclinePollAt = now + 3.5f;
+                        _ = CheckPartnerDeclinedRejoinAsync();
+                    }
+                    if (now - m_StateSince > HostWaitSeconds)
                         LeaveForLobby("Người chơi cùng không quay lại. Đang đưa bạn về sảnh...",
-                            (m_PartnerQuit ? "Người chơi cùng đã thoát game" : "Người chơi cùng mất kết nối") +
-                            " và không quay lại sau 2 phút. Tiến trình đã được lưu ở checkpoint gần nhất — " +
+                            (m_PartnerDeclinedRejoin ? "Người chơi cùng đã chọn không tiếp tục trận đấu" :
+                             m_PartnerQuit ? "Người chơi cùng đã thoát game" : "Người chơi cùng mất kết nối") +
+                            ". Tiến trình đã được lưu ở checkpoint gần nhất — " +
                             "khi đủ 2 người, bấm Chơi để tiếp tục.");
                     break;
             }
@@ -328,6 +336,8 @@ namespace Blocks.Gameplay.Core
         {
             Enter(LinkState.PartnerLost);
             m_ModReportSent = false;
+            m_PartnerDeclinedRejoin = false;
+            m_NextDeclinePollAt = Time.realtimeSinceStartup + 3f;
             SetPaused(true);
             Debug.LogWarning($"[CoopConnection] Người chơi cùng mất kết nối / thoát game (room={LobbySessionContext.CurrentLobbyCode}, session={MatchTracker.CurrentSessionId}). Giải phóng slot ngay để vào lại cùng phòng.");
 
@@ -551,6 +561,34 @@ namespace Blocks.Gameplay.Core
         /// Host: xóa người đã rớt khỏi UGS Lobby và Relay session (MaxPlayers = 2) để họ vào lại được,
         /// kể cả khi mở lại game với ID ẩn danh mới. Giữ nguyên vai Ba/Con của chủ phòng.
         /// </summary>
+        /// <summary>Host kiểm tra xem đồng đội có bấm "KHÔNG TIẾP TỤC" ở màn Lobby hay không để báo ngay.</summary>
+        private async Task CheckPartnerDeclinedRejoinAsync()
+        {
+            string lobbyId = LobbySessionContext.CurrentLobbyId;
+            if (string.IsNullOrEmpty(lobbyId) || !AuthenticationService.Instance.IsSignedIn) return;
+            m_DeclinePollBusy = true;
+            try
+            {
+                string me = AuthenticationService.Instance.PlayerId;
+                var lobby = await LobbySessionContext.GetLobbyThrottledAsync(lobbyId);
+                if (lobby?.Players == null) return;
+                foreach (var p in lobby.Players)
+                {
+                    if (p.Id == me || p.Data == null) continue;
+                    if (p.Data.TryGetValue("rejoinDeclined", out var decl) && !string.IsNullOrEmpty(decl.Value))
+                    {
+                        m_PartnerDeclinedRejoin = true;
+                        m_PartnerQuit = true;
+                        UISoundManager.PlayError();
+                        ShowBanner("Đồng đội đã chọn KHÔNG tiếp tục trận đấu — bạn có thể quay về sảnh ngay!");
+                        break;
+                    }
+                }
+            }
+            catch { }
+            finally { m_DeclinePollBusy = false; }
+        }
+
         private static async Task ForgetDepartedPartnerAsync()
         {
             try
@@ -729,10 +767,19 @@ namespace Blocks.Gameplay.Core
             if (m_State == LinkState.PartnerLost)
             {
                 int left = Mathf.Max(0, Mathf.CeilToInt(HostWaitSeconds - (now - m_StateSince)));
-                title = m_PartnerQuit ? "NGƯỜI CHƠI CÙNG ĐÃ THOÁT GAME" : "NGƯỜI CHƠI CÙNG MẤT KẾT NỐI";
-                body = "Hold My Hand cần đủ 2 người để tiếp tục, trò chơi đã tạm dừng.\n" +
-                       $"Đang chờ người chơi cùng vào lại đúng phòng này... còn {left / 60}:{left % 60:00}\n" +
-                       "Slot phòng đã được mở sẵn — người chơi cùng chỉ cần vào lại mã phòng." + modSupportLine;
+                if (m_PartnerDeclinedRejoin)
+                {
+                    title = "ĐỒNG ĐỘI KHÔNG TIẾP TỤC TRẬN ĐẤU";
+                    body = "Người chơi cùng đã chọn KHÔNG tiếp tục trận đấu này.\n" +
+                           "Tiến trình đã được lưu ở checkpoint gần nhất — bạn có thể quay về sảnh ngay!" + modSupportLine;
+                }
+                else
+                {
+                    title = m_PartnerQuit ? "NGƯỜI CHƠI CÙNG ĐÃ THOÁT GAME" : "NGƯỜI CHƠI CÙNG MẤT KẾT NỐI";
+                    body = "Hold My Hand cần đủ 2 người để tiếp tục, trò chơi đã tạm dừng.\n" +
+                           $"Đang chờ người chơi cùng vào lại đúng phòng này... còn {left / 60}:{left % 60:00}\n" +
+                           "Slot phòng đã được mở sẵn — người chơi cùng chỉ cần vào lại mã phòng." + modSupportLine;
+                }
                 button = "Về sảnh ngay";
             }
             else

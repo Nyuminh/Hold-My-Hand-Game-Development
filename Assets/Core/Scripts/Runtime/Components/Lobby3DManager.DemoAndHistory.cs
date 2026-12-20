@@ -15,6 +15,9 @@ namespace Blocks.Gameplay.Core
     public partial class Lobby3DManager
     {
         private bool m_IsRoomPublic = true;
+        private bool m_UserApprovedRejoin;
+        private bool m_DeclineRejoinBusy;
+        private bool m_DismissedSavedRejoinPopup;
 
         private GUIStyle m_HudBoxStyle;
         private GUIStyle m_HudTitleStyle;
@@ -200,31 +203,116 @@ namespace Blocks.Gameplay.Core
 
                 DrawPedestalChooseButtons();
 
-                // Nếu Client đang trong phòng mà trận vẫn InGame nhưng auto-join bị tạm dừng -> hiện nút 1 chạm VÀO LẠI TRẬN!
-                if (!m_IsHost && m_LobbyStatus == "InGame" && LobbySessionContext.AutoJoinSuppressed)
+                // Nếu Client đang trong phòng mà trận đang InGame nhưng CHƯA bấm đồng ý Tiếp tục -> hiện popup hỏi xác nhận!
+                if (!m_IsHost && m_LobbyStatus == "InGame" && !m_UserApprovedRejoin)
                 {
-                    DrawRejoinMatchBanner($"VÀO LẠI TRẬN ĐANG CHƠI (PHÒNG {m_CurrentLobbyCode})", () =>
-                    {
-                        LobbySessionContext.AutoJoinSuppressed = false;
-                        LobbySessionContext.AutoJoinFailures = 0;
-                        ShowToast("Đang kết nối lại vào trận đang chơi...");
-                    });
+                    DrawRejoinConfirmationModal(m_CurrentLobbyCode, isAlreadyInRoom: true);
                 }
             }
-            else if (LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
+            else if (!m_DismissedSavedRejoinPopup && LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
             {
-                // Nếu Client bị văng về màn chính lúc mất mạng -> hiện nút vàng nổi bật để vào lại đúng phòng cũ & tiếp tục ngay!
-                DrawRejoinMatchBanner($"VÀO LẠI PHÒNG CŨ ({savedRejoinCode}) ĐỂ CHƠI TIẾP", () =>
+                // Nếu người chơi bị văng về màn chính lúc mất mạng -> hiện popup hỏi có muốn tiếp tục trận đấu cũ không!
+                DrawRejoinConfirmationModal(savedRejoinCode, isAlreadyInRoom: false);
+            }
+        }
+
+        /// <summary>Hộp thoại xác nhận khi quay lại trận đang dở: Tiếp tục hoặc Không tiếp tục (báo ngay cho người còn lại biết).</summary>
+        private void DrawRejoinConfirmationModal(string roomCode, bool isAlreadyInRoom)
+        {
+            const float w = 470f;
+            const float h = 152f;
+            Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+
+            Color old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.55f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = old;
+
+            DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.97f), new Color(1f, 0.82f, 0.26f, 0.98f), 2f);
+            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), "TIẾP TỤC TRẬN ĐẤU?", m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 18, r.y + 42, r.width - 36, 46),
+                $"Phòng <b>{roomCode}</b> đang có trận đấu dở dang.\nBạn có muốn tiếp tục trận đấu này không?", m_HudBodyStyle);
+
+            const float btnW = 192f;
+            const float btnH = 34f;
+            const float btnGap = 18f;
+            float startX = r.x + (r.width - (btnW * 2f + btnGap)) * 0.5f;
+            float btnY = r.y + 100f;
+
+            GUI.enabled = !m_RoomConnecting && !m_StartingGame && !m_DeclineRejoinBusy;
+            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), "TIẾP TỤC TRẬN ĐẤU", m_GoldBtnStyle))
+            {
+                if (Application.internetReachability == NetworkReachability.NotReachable)
                 {
-                    if (Application.internetReachability == NetworkReachability.NotReachable)
-                    {
-                        ShowToast("Máy vẫn đang mất mạng! Hãy bật lại Wi-Fi/LAN rồi bấm lại.");
-                        return;
-                    }
+                    ShowToast("Máy vẫn đang mất mạng! Hãy bật lại Wi-Fi/LAN rồi bấm lại.");
+                }
+                else
+                {
+                    m_UserApprovedRejoin = true;
                     LobbySessionContext.AutoJoinSuppressed = false;
                     LobbySessionContext.AutoJoinFailures = 0;
-                    _ = JoinRoomByCodeAsync(savedRejoinCode);
-                });
+                    if (isAlreadyInRoom)
+                        ShowToast("Đang kết nối lại vào trận đang chơi...");
+                    else
+                        _ = JoinRoomByCodeAsync(roomCode);
+                }
+            }
+            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), "KHÔNG TIẾP TỤC", m_LockBtnStyle))
+            {
+                _ = DeclineRejoinAndNotifyHostAsync(roomCode, isAlreadyInRoom);
+            }
+            GUI.enabled = true;
+        }
+
+        /// <summary>Gửi tín hiệu "rejoinDeclined" vào Lobby để Host nhận biết ngay lập tức và quay về sảnh, sau đó hủy rejoin cục bộ.</summary>
+        private async Task DeclineRejoinAndNotifyHostAsync(string roomCode, bool isAlreadyInRoom)
+        {
+            if (m_DeclineRejoinBusy) return;
+            m_DeclineRejoinBusy = true;
+            m_DismissedSavedRejoinPopup = true;
+            m_UserApprovedRejoin = false;
+            LobbySessionContext.ForgetRejoin();
+            LobbySessionContext.AutoJoinSuppressed = true;
+            ShowToast("Đã chọn không tiếp tục — đang báo cho đồng đội biết...");
+
+            try
+            {
+                await EnsureUnityServicesReadyAsync();
+                string me = LocalLobbyPlayerId;
+                string ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
+
+                if (!string.IsNullOrEmpty(me))
+                {
+                    if (isAlreadyInRoom && !string.IsNullOrEmpty(m_CurrentLobbyId))
+                    {
+                        var pData = LocalLobbyPlayer().Data;
+                        pData["rejoinDeclined"] = new Unity.Services.Lobbies.Models.PlayerDataObject(
+                            Unity.Services.Lobbies.Models.PlayerDataObject.VisibilityOptions.Member, ts);
+                        await LobbyService.Instance.UpdatePlayerAsync(m_CurrentLobbyId, me,
+                            new UpdatePlayerOptions { Data = pData });
+                        await Task.Delay(500);
+                        OnLeaveRoomClicked();
+                    }
+                    else if (!string.IsNullOrEmpty(roomCode))
+                    {
+                        var p = LocalLobbyPlayer();
+                        p.Data["rejoinDeclined"] = new Unity.Services.Lobbies.Models.PlayerDataObject(
+                            Unity.Services.Lobbies.Models.PlayerDataObject.VisibilityOptions.Member, ts);
+                        var tempLobby = await LobbyService.Instance.JoinLobbyByCodeAsync(roomCode,
+                            new JoinLobbyByCodeOptions { Player = p });
+                        await Task.Delay(500);
+                        try { await LobbyService.Instance.RemovePlayerAsync(tempLobby.Id, me); } catch { }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Lobby3D] Không gửi được thông báo hủy rejoin tới Host (có thể phòng đã đóng): {ex.Message}");
+                if (isAlreadyInRoom && !string.IsNullOrEmpty(m_CurrentLobbyId)) OnLeaveRoomClicked();
+            }
+            finally
+            {
+                m_DeclineRejoinBusy = false;
             }
         }
 

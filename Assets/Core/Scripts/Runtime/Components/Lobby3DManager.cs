@@ -2195,12 +2195,12 @@ namespace Blocks.Gameplay.Core
                         LobbySessionContext.AutoJoinSuppressed = false;
                         LobbySessionContext.AutoJoinFailures = 0;
                     }
-                    if (inGame && !m_IsHost && LobbySessionContext.AutoJoinSuppressed)
+                    if (inGame && !m_IsHost && !m_UserApprovedRejoin)
                     {
                         if (m_RoomStatusLabel != null)
                         {
-                            m_RoomStatusLabel.text = "Chủ phòng đã rời trận — chờ chủ phòng quay lại phòng...";
-                            m_RoomStatusLabel.color = new Color(1f, 0.55f, 0.35f);
+                            m_RoomStatusLabel.text = "Phòng đang có trận dở dang — hãy chọn Tiếp tục hoặc Không tiếp tục.";
+                            m_RoomStatusLabel.color = new Color(1f, 0.82f, 0.35f);
                         }
                         continue;
                     }
