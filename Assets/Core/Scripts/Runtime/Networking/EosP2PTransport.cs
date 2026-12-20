@@ -199,6 +199,7 @@ namespace Blocks.Gameplay.Core
                 EOSManager.Instance?.Tick();
                 if (!IsServer && ServerUserId != null && ServerUserId.IsValid())
                 {
+                    P2PManager.PumpPendingOutgoingHandshakes(ServerUserId, P2PSocketName);
                     P2PManager.MaybeSendRttProbe(ServerUserId, P2PSocketName);
                 }
                 else if (IsServer && TransportIdToUserId != null)
@@ -206,7 +207,6 @@ namespace Blocks.Gameplay.Core
                     foreach (var kv in TransportIdToUserId)
                     {
                         P2PManager.MaybeSendRttProbe(kv.Value, P2PSocketName);
-                        break;
                     }
                 }
             }

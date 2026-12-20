@@ -252,6 +252,7 @@ namespace Blocks.Gameplay.Core
         private bool IsInitialized = false;
 
         private static readonly byte[] ConnectionConfirmationPacket = Encoding.ASCII.GetBytes("READY");
+        private static readonly byte[] ConnectionHelloPacket = Encoding.ASCII.GetBytes("HELLO");
 
         private const byte ConnectionConfirmationChannel = byte.MaxValue;
 
@@ -761,8 +762,14 @@ namespace Blocks.Gameplay.Core
             // Connection is now considered fully open?
             if (connection.IsFullyOpened)
             {
+                m_ConnectionOpenedAt[remoteUserId] = Time.realtimeSinceStartup;
                 // Send a confirmation packet to let the remote peer know we're fully connected and ready to send/receive application data
                 SendPacket(remoteUserId, connection.SocketName, ConnectionConfirmationPacket, ConnectionConfirmationChannel, true);
+            }
+            else if (openOutgoing && connection.IsPendingOutgoing)
+            {
+                // Gửi ngay gói handshake "READY" để đánh thức Host ngay cả khi EOS SDK giữ tunnel cũ (warm reconnect)!
+                SendHandshakeProbe(remoteUserId, connection.SocketName);
             }
 
             // Handle connection open (user callback, etc.) if appropriate to do so
@@ -1126,10 +1133,47 @@ namespace Blocks.Gameplay.Core
             return 0;
         }
 
-        /// <summary>Gửi gói ping 9-byte Unreliable trực tiếp trên P2PInterface (channel 1) mỗi 0.5s.</summary>
+        private float m_NextHandshakeRetryTime;
+        private readonly Dictionary<ProductUserId, float> m_ConnectionOpenedAt = new Dictionary<ProductUserId, float>();
+
+        /// <summary>Gửi gói handshake "HELLO" (có FragmentHeader) từ Client tới Host để kích hoạt / đánh thức reconnect.</summary>
+        private void SendHandshakeProbe(ProductUserId remoteUserId, string socketName)
+        {
+            if (P2PHandle == null || remoteUserId == null || !remoteUserId.IsValid()) return;
+            byte[] framed = new byte[FragmentHeaderSize + ConnectionHelloPacket.Length];
+            // header: index=0, fragmentPos=0, endFlag=0x8000 (1 fragment hoàn chỉnh)
+            framed[0] = 0; framed[1] = 0; framed[2] = 0x80; framed[3] = 0;
+            Buffer.BlockCopy(ConnectionHelloPacket, 0, framed, FragmentHeaderSize, ConnectionHelloPacket.Length);
+
+            var options = new SendPacketOptions
+            {
+                LocalUserId = LocalUserId,
+                RemoteUserId = remoteUserId,
+                SocketId = new SocketId { SocketName = socketName },
+                AllowDelayedDelivery = true,
+                Channel = ConnectionConfirmationChannel,
+                Reliability = PacketReliability.ReliableOrdered,
+                Data = new ArraySegment<byte>(framed),
+            };
+            P2PHandle.SendPacket(ref options);
+        }
+
+        /// <summary>Gửi lại gói handshake mỗi 0.5s trong lúc Client đang chờ Host chấp nhận (chống rớt gói / warm tunnel).</summary>
+        public void PumpPendingOutgoingHandshakes(ProductUserId remoteUserId, string socketName)
+        {
+            if (P2PHandle == null || remoteUserId == null || !remoteUserId.IsValid()) return;
+            if (!TryGetConnection(remoteUserId, socketName, out var conn) || !conn.IsPendingOutgoing) return;
+            if (Time.unscaledTime < m_NextHandshakeRetryTime) return;
+            m_NextHandshakeRetryTime = Time.unscaledTime + 0.5f;
+            SendHandshakeProbe(remoteUserId, socketName);
+        }
+
+        /// <summary>Gửi gói ping 9-byte Unreliable trực tiếp trên P2PInterface (channel 1) mỗi 0.5s — CHỈ khi kết nối đang MỞ.</summary>
         public void MaybeSendRttProbe(ProductUserId remoteUserId, string socketName)
         {
             if (P2PHandle == null || remoteUserId == null || !remoteUserId.IsValid()) return;
+            // QUAN TRỌNG: Tuyệt đối KHÔNG gửi RTT probe cho peer đã ngắt kết nối (tránh giữ tunnel ảo làm kẹt reconnect!)
+            if (!TryGetConnection(remoteUserId, socketName, out var conn) || !conn.IsFullyOpened) return;
             if (Time.unscaledTime < m_NextRttProbeTime) return;
             m_NextRttProbeTime = Time.unscaledTime + 0.5f;
 
@@ -1304,7 +1348,34 @@ namespace Blocks.Gameplay.Core
             // Is this packet from a connection we recognize?
             if (TryGetConnection(remoteUserId, socketName, out Connection connection))
             {
-                // Is this a connection confirmation packet?
+                // Client gửi "HELLO" (reconnect) tới Host khi Host vẫn còn giữ phiên cũ
+                if (channel == ConnectionConfirmationChannel && payload.SequenceEqual(ConnectionHelloPacket))
+                {
+                    float age = m_ConnectionOpenedAt.TryGetValue(remoteUserId, out float openedAt)
+                        ? (Time.realtimeSinceStartup - openedAt)
+                        : 99f;
+                    if (connection.IsFullyOpened && OnIncomingConnectionRequestedCb != null && age > 2.5f)
+                    {
+                        Debug.Log($"[EosP2P] Peer {LoggingUtils.Redact(remoteUserId)} gửi HELLO reconnect (tuổi phiên cũ={age:F1}s) — đóng phiên cũ & mở lại!");
+                        CloseConnection(remoteUserId, socketName, true);
+                        bool reopened = Internal_OpenConnection(remoteUserId, socketName, false, out Connection freshConn);
+                        if (reopened && freshConn != null && freshConn.IsPendingIncoming)
+                            OnIncomingConnectionRequestedCb(remoteUserId, socketName);
+                    }
+                    else if (connection.IsFullyOpened)
+                    {
+                        // Phiên vừa mới mở (<2.5s): chỉ gửi lại "READY" phòng trường hợp gói READY trước bị rớt
+                        SendPacket(remoteUserId, connection.SocketName, ConnectionConfirmationPacket, ConnectionConfirmationChannel, true);
+                    }
+                    else if (connection.IsPendingIncoming && OnIncomingConnectionRequestedCb != null)
+                    {
+                        OnIncomingConnectionRequestedCb(remoteUserId, socketName);
+                    }
+                    remoteUserId = null; socketName = null; channel = 0; packet = null;
+                    return false;
+                }
+
+                // Is this a connection confirmation packet ("READY" từ Host)?
                 if (channel == ConnectionConfirmationChannel && payload.SequenceEqual(ConnectionConfirmationPacket))
                 {
                     Log($"EOSTransportManager.TryReceivePacket: Connection confirmation packet received for socket connection named '{socketName}' with remote peer '{LoggingUtils.Redact(remoteUserId)}'.");
@@ -1330,6 +1401,22 @@ namespace Blocks.Gameplay.Core
             }
             else
             {
+                // WARM-TUNNEL RECONNECT FIX: Nếu EOS SDK giữ tunnel cũ nên không bắn lại OnConnectionRequestNotification,
+                // mà Host nhận được gói handshake "HELLO" từ peer đang reconnect -> tự mở kết nối nhận ngay lập tức!
+                if (channel == ConnectionConfirmationChannel && payload.SequenceEqual(ConnectionHelloPacket))
+                {
+                    Debug.Log($"[EosP2P] Nhận gói HELLO reconnect từ peer {LoggingUtils.Redact(remoteUserId)} trên socket '{socketName}' — đang chấp nhận kết nối lại!");
+                    bool opened = Internal_OpenConnection(remoteUserId, socketName, false, out Connection reConn);
+                    if (opened && reConn != null && reConn.IsPendingIncoming)
+                    {
+                        OnIncomingConnectionRequestedCb?.Invoke(remoteUserId, socketName);
+                    }
+                    remoteUserId = null;
+                    socketName = null;
+                    channel = 0;
+                    packet = null;
+                    return false;
+                }
                 LogWarning($"EOSTransportManager.TryReceivePacket: Received a {packet.Length} byte packet from unknown RemoteUserId '{LoggingUtils.Redact(remoteUserId)}', discarding packet.");
             }
 
