@@ -20,6 +20,22 @@ namespace Blocks.Gameplay.Core
 
         private static CancellationTokenSource s_HeartbeatCts;
 
+        /// <summary>
+        /// Project tắt Domain Reload (Enter Play Mode Options) nên static + Task nền sống qua lần bấm Stop:
+        /// không dừng ở đây thì Editor cứ ping giữ phòng UGS mãi → "phòng ma" vẫn InGame dù trận đã hết.
+        /// Application.quitting chạy cả khi thoát Play Mode lẫn khi tắt bản build.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetOnPlayModeStart()
+        {
+            StopHeartbeat();
+            CurrentLobbyId = null;
+            CurrentLobbyCode = null;
+            IsHost = false;
+            Application.quitting -= StopHeartbeat;
+            Application.quitting += StopHeartbeat;
+        }
+
         // UGS Lobby allows ~1 GetLobby per second per player. Poll, keep-alive, Swap and Play used to
         // call it independently and collided -> 429 request_rate_limited. All reads go through here.
         private const double MinGetLobbySpacingSec = 1.1;
@@ -94,7 +110,7 @@ namespace Blocks.Gameplay.Core
         private static async Task HeartbeatRoutine(string lobbyId, CancellationToken ct)
         {
             Debug.Log($"[LobbySessionContext] Bắt đầu Host Heartbeat cho Lobby: {lobbyId}");
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && Application.isPlaying)
             {
                 int nextDelayMs = 15000;
                 try
@@ -130,7 +146,7 @@ namespace Blocks.Gameplay.Core
         private static async Task ClientKeepAliveRoutine(string lobbyId, CancellationToken ct)
         {
             Debug.Log($"[LobbySessionContext] Bắt đầu Client Keep-Alive cho Lobby: {lobbyId}");
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && Application.isPlaying)
             {
                 try
                 {
@@ -141,7 +157,7 @@ namespace Blocks.Gameplay.Core
                     break;
                 }
 
-                if (ct.IsCancellationRequested) break;
+                if (ct.IsCancellationRequested || !Application.isPlaying) break;
 
                 try
                 {

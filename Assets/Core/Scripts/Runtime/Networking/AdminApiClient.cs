@@ -127,6 +127,7 @@ namespace Blocks.Gameplay.Core
             public int fullLobbies;
             public int lobbiesInGame;
             public int lobbiesWithIssues;
+            public int orphanedLobbies;
             public int disconnectedPlayers;
             public int unstablePlayers;
         }
@@ -201,9 +202,11 @@ namespace Blocks.Gameplay.Core
         [Serializable]
         public class UgsLobbyConnection
         {
-            /// <summary>Healthy | Unstable | Disconnected | Waiting | Unknown</summary>
+            /// <summary>Healthy | Unstable | Disconnected | Waiting | Unknown | Orphaned</summary>
             public string status;
             public bool inGame;
+            /// <summary>Phòng treo: UGS vẫn báo InGame nhưng trận trên backend đã kết thúc.</summary>
+            public bool orphaned;
             public string sessionId;
             public string currentScene;
             public string lastActivityAt;

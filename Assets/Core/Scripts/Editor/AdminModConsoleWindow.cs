@@ -554,6 +554,9 @@ namespace Blocks.Gameplay.Core
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.LabelField(
+                (conn != null && conn.orphaned
+                    ? "PHÒNG TREO: trận đã kết thúc nhưng phòng vẫn báo đang chơi — có thể Force Đóng. | "
+                    : "") +
                 $"Lobby ID: {lobby.id} | Session: {(string.IsNullOrEmpty(conn?.sessionId) ? "Chưa có" : conn.sessionId)} | Scene: {(string.IsNullOrEmpty(conn?.currentScene) ? "-" : conn.currentScene)}",
                 EditorStyles.miniLabel);
 
@@ -604,7 +607,7 @@ namespace Blocks.Gameplay.Core
         {
             "Connected" or "Healthy" => new Color(0.4f, 0.9f, 0.4f),
             "Unstable" => new Color(1f, 0.8f, 0.3f),
-            "Disconnected" => new Color(1f, 0.4f, 0.4f),
+            "Disconnected" or "Orphaned" => new Color(1f, 0.4f, 0.4f),
             "InLobby" or "Waiting" => new Color(0.6f, 0.8f, 1f),
             _ => Color.gray,
         };
@@ -624,6 +627,7 @@ namespace Blocks.Gameplay.Core
             "Unstable" => "● Có người lag",
             "Disconnected" => "● Có người mất KN",
             "Waiting" => "● Đang chờ",
+            "Orphaned" => "● Phòng treo",
             _ => "● Không rõ",
         };
 
