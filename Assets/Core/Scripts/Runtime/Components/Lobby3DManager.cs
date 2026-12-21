@@ -574,6 +574,7 @@ namespace Blocks.Gameplay.Core
 
             ShowMainButtons();
             SetupSocial();
+            SetupGiftInbox();
             SetupNotifications();
             UISoundManager.BindUGuiButtons(lobbyCanvas.transform);
         }

@@ -193,6 +193,14 @@ namespace Blocks.Gameplay.Core
             ["ĐANG CHỜ"] = "PENDING",
             ["MỜI CHƠI"] = "INVITE",
             ["TẶNG"] = "GIFT",
+            ["QUÀ ĐÃ NHẬN"] = "RECEIVED GIFTS",
+            ["MỞ CỬA HÀNG"] = "OPEN STORE",
+            ["MỚI"] = "NEW",
+            ["Vừa xong"] = "Just now",
+            ["Đang tải…"] = "Loading…",
+            ["Bạn chưa nhận được quà nào."] = "You have not received any gifts yet.",
+            ["Quà đã được thêm vào kho đồ."] = "Gifts are added to your inventory.",
+            ["Hãy đăng nhập để xem quà."] = "Log in to see your gifts.",
             ["XÁC NHẬN"] = "CONFIRM",
             ["ĐÃ CÓ"] = "OWNED",
             ["THIẾU COIN"] = "NOT ENOUGH",
@@ -684,6 +692,13 @@ namespace Blocks.Gameplay.Core
             new PatternRule(@"^Trang phục (Bố|Con)  •  (.+) Coins$", m => $"{(m.Groups[1].Value == "Bố" ? "Dad" : "Child")} outfit  •  {m.Groups[2].Value} Coins"),
             new PatternRule(@"^Bấm XÁC NHẬN để tặng (.+) \((.+) Coins\)\.$", m => $"Press CONFIRM to gift {m.Groups[1].Value} ({m.Groups[2].Value} Coins)."),
             new PatternRule(@"^Đã tặng (.+) cho (.+)!$", m => $"Gifted {m.Groups[1].Value} to {m.Groups[2].Value}!"),
+
+            new PatternRule(@"^(.+) đã tặng bạn (.+)!$", m => $"{m.Groups[1].Value} sent you {m.Groups[2].Value}!"),
+            new PatternRule(@"^(.+) tặng bạn (.+)$", m => $"{m.Groups[1].Value} sent you {m.Groups[2].Value}"),
+            new PatternRule(@"^Bạn có (\d+) món quà mới!$", m => $"You have {m.Groups[1].Value} new gift(s)!"),
+            new PatternRule(@"^(\d+) phút trước$", m => $"{m.Groups[1].Value}m ago"),
+            new PatternRule(@"^(\d+) giờ trước$", m => $"{m.Groups[1].Value}h ago"),
+            new PatternRule(@"^(\d+) ngày trước$", m => $"{m.Groups[1].Value}d ago"),
 
             // Social Inbox / Requests / Rooms
             new PatternRule(@"^YÊU CẦU \((\d+)\)$", m => $"REQUESTS ({m.Groups[1].Value})"),
