@@ -1601,6 +1601,11 @@ namespace Blocks.Gameplay.Core
         private Dictionary<string, DataObject> CampaignLobbyData()
         {
             ResolveSelection(out int level, out int checkpoint);
+            return CampaignLobbyData(level, checkpoint);
+        }
+
+        private Dictionary<string, DataObject> CampaignLobbyData(int level, int checkpoint)
+        {
             return new Dictionary<string, DataObject>
             {
                 { "campaignScene", new DataObject(DataObject.VisibilityOptions.Member, CampaignProgress.Scene(level)) },
@@ -1615,8 +1620,9 @@ namespace Blocks.Gameplay.Core
             ResolveSelection(out int level, out int checkpoint);
             string name = SelectedSaveName;
             string head = string.IsNullOrEmpty(name) ? "" : "Phiên lưu: <b>" + name + "</b>\n";
+            int playable = CampaignProgress.PlayableFrom(level);
             m_LevelSelectionLabel.text = !CampaignProgress.Available(level) && CampaignProgress.Available(1)
-                ? head + "Màn " + level + " đang tạm tắt."
+                ? head + "Màn " + level + " đang tạm tắt." + (playable > 0 ? " Sẽ chơi Màn " + playable + "." : "")
                 : head + (m_IsHost ? "" : "Chủ phòng chơi: ") + CampaignProgress.Description(level, checkpoint);
         }
 
@@ -1658,8 +1664,15 @@ namespace Blocks.Gameplay.Core
                 await CampaignProgress.RefreshCatalog();
                 ResolveSelection(out int level, out int checkpoint);
                 if (!CampaignProgress.Available(level))
-                    throw new InvalidOperationException("Màn " + level + " đang tạm tắt.");
-                var data = CampaignLobbyData();
+                {
+                    // Mod đã tắt màn đang lưu: chuyển sang màn đang bật kế tiếp, chơi từ đầu màn.
+                    int next = CampaignProgress.PlayableFrom(level);
+                    if (next == 0) throw new InvalidOperationException("Màn " + level + " đang tạm tắt.");
+                    ShowToast("Màn " + level + " đang tạm tắt — chuyển sang Màn " + next + ".");
+                    level = next;
+                    checkpoint = 0;
+                }
+                var data = CampaignLobbyData(level, checkpoint);
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "InGame");
                 string lanIp = GetSelectedLanIp();
                 int activeMode = m_NetMode;
