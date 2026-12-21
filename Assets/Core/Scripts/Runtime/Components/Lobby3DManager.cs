@@ -1014,6 +1014,7 @@ namespace Blocks.Gameplay.Core
                 m_IsHost = true;
                 AmIDad = true; // Host tạo phòng mặc định đóng vai Ba
                 LobbySessionContext.SetCurrentLobby(lobby.Id, lobby.LobbyCode, true);
+                ClientEventLog.Session("RoomCreated");
 
                 Debug.Log($"[Lobby3D] Created Unity lobby: {lobby.LobbyCode}");
                 ApplyLobbyState(lobby);
@@ -1102,6 +1103,7 @@ namespace Blocks.Gameplay.Core
                 Debug.Log($"[ROOM_JOIN_AUDIT] SUCCESS | user={ApiClient.Username} ({ApiClient.UserId}) | code={lobby.LobbyCode} | players={lobby.Players?.Count ?? 0}/{lobby.MaxPlayers} | timeUtc={DateTime.UtcNow:O}");
                 HideJoinCodePanel();
                 ApplyLobbyState(lobby);
+                ClientEventLog.Session("RoomJoined", "players", $"{lobby.Players?.Count ?? 0}/{lobby.MaxPlayers}");
                 ShowLobbyButtons();
                 ReadCampaignSelection(lobby);
                 ReceiveChatMessages(lobby);
@@ -1198,6 +1200,7 @@ namespace Blocks.Gameplay.Core
                 var options = new UpdateLobbyOptions { Data = data };
                 lobby = await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, options);
                 AmIDad = (me == nextDad);
+                ClientEventLog.Session("RoleSwapped");
 
                 ApplyLobbyState(lobby);
                 UISoundManager.PlaySwapRole();
@@ -1431,7 +1434,7 @@ namespace Blocks.Gameplay.Core
             OpenSaveDialog(true, 230f);
             if (m_SaveNameInput != null)
             {
-                m_SaveNameInput.text = "Hành trình " + DateTime.Now.ToString("dd/MM HH:mm");
+                m_SaveNameInput.text = (GameLocalization.IsEnglish ? "Journey " : "Hành trình ") + DateTime.Now.ToString("dd/MM HH:mm");
                 m_SaveNameInput.ActivateInputField();
                 m_SaveNameInput.selectionAnchorPosition = 0;
                 m_SaveNameInput.selectionFocusPosition = m_SaveNameInput.text.Length;
@@ -1843,6 +1846,7 @@ namespace Blocks.Gameplay.Core
             var message = new ChatMessage { id = Guid.NewGuid().ToString("N"), sender = sender ?? "Player", content = content };
             m_OwnChatMessages.Add(message);
             while (m_OwnChatMessages.Count > 5) m_OwnChatMessages.RemoveAt(0);
+            ClientEventLog.NoteChatSent();
             m_ChatSending = true;
             if (m_ChatSendButton != null) m_ChatSendButton.interactable = false;
             try

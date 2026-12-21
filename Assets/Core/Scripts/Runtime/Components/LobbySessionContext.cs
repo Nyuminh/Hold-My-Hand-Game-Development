@@ -176,6 +176,7 @@ namespace Blocks.Gameplay.Core
 
         public static void Clear()
         {
+            if (!string.IsNullOrEmpty(CurrentLobbyCode)) ClientEventLog.Session("RoomLeft");
             StopHeartbeat();
             CurrentLobbyId = null;
             CurrentLobbyCode = null;

@@ -46,7 +46,7 @@ namespace Blocks.Gameplay.Core
                 GameplayHudRouter.SetContinuousRedAlert(this, 90, msg);
                 return;
             }
-            GUI.Box(new Rect(20, 155, 650, 60), msg);
+            GUI.Box(new Rect(20, 155, 650, 60), GameLocalization.Tr(msg));
         }
     }
 }

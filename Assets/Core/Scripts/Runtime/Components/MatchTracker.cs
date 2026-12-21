@@ -60,6 +60,7 @@ namespace Blocks.Gameplay.Core
         public static void ChapterCompleted(int level)
         {
             string scene = CampaignProgress.Scene(level);
+            ClientEventLog.NoteChapterCompleted(level);
             Enqueue(async () =>
             {
                 if (sessionId == null) await Join(scene);
@@ -68,7 +69,10 @@ namespace Blocks.Gameplay.Core
                 // Level 3 ends the campaign: close the match as Completed (full run when all levels were cleared).
                 bool lastLevel = level == 3 || (CampaignProgress.Available(level) && CampaignProgress.NextAvailable(level) == 0);
                 if (lastLevel && await Post($"/game/sessions/{sessionId}/complete", null) == 0)
+                {
                     finished = true;
+                    ClientEventLog.Session("MatchCompleted", "level", level.ToString());
+                }
             });
         }
 
@@ -82,9 +86,12 @@ namespace Blocks.Gameplay.Core
             {
                 var result = JsonUtility.FromJson<JoinResponse>(await ApiClient.PostAsync("/game/sessions/join", JsonUtility.ToJson(body)));
                 if (string.IsNullOrEmpty(result?.sessionId)) return;
-                if (result.sessionId != sessionId) finished = false;
+                bool newMatch = result.sessionId != sessionId;
+                if (newMatch) finished = false;
                 sessionId = result.sessionId;
                 sessionLobby = code;
+                if (newMatch)
+                    ClientEventLog.Session(LobbySessionContext.IsRejoiningMatch ? "MatchRejoined" : "MatchStarted", "scene", scene);
             }
             catch (Exception ex) { Debug.LogWarning("[MatchTracker] Không đăng ký được trận: " + ex.Message); }
         }
@@ -92,6 +99,8 @@ namespace Blocks.Gameplay.Core
         private static async Task Leave()
         {
             string id = sessionId;
+            // Rời về Lobby khi trận chưa xong = thoát giữa chừng (ghi trước khi bỏ sessionId để log gắn đúng trận).
+            if (id != null && !finished && ApiClient.IsLoggedIn) ClientEventLog.Session("MatchAbandoned");
             sessionId = null; sessionLobby = null;
             if (id == null || finished || !ApiClient.IsLoggedIn) { finished = false; return; }
             finished = false;
@@ -146,7 +155,12 @@ namespace Blocks.Gameplay.Core
                             // 409: the match was closed elsewhere (Admin abort, partner left). Stop reporting
                             // instead of opening a new match; network errors simply retry next tick.
                             long status = await Post($"/game/sessions/{id}/heartbeat", new SceneBody { scene = scene });
-                            if ((status == 409 || status == 404 || status == 403) && sessionId == id) finished = true;
+                            if ((status == 409 || status == 404 || status == 403) && sessionId == id)
+                            {
+                                finished = true;
+                                // Phiên bị đóng phía server: Mod/Admin cưỡng chế đóng phòng hoặc đồng đội đã kết thúc trận.
+                                ClientEventLog.Session("SessionClosedByServer", "status", status.ToString());
+                            }
                         });
                     }
                 }

@@ -483,7 +483,7 @@ namespace Blocks.Gameplay.Core
                 normal = { textColor = new Color(1f, 0.95f, 0.4f) }
             };
 
-            GUI.Label(rect, activeDeathNotice, style);
+            GUI.Label(rect, GameLocalization.Tr(activeDeathNotice), style);
         }
     }
 }

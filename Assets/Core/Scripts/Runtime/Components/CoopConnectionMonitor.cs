@@ -356,6 +356,8 @@ namespace Blocks.Gameplay.Core
             m_NextDeclinePollAt = Time.realtimeSinceStartup + 3f;
             SetPaused(true);
             Debug.LogWarning($"[CoopConnection] Người chơi cùng mất kết nối / thoát game (room={LobbySessionContext.CurrentLobbyCode}, session={MatchTracker.CurrentSessionId}). Giải phóng slot ngay để vào lại cùng phòng.");
+            ClientEventLog.Session("PartnerDisconnected",
+                "reason", m_PartnerQuit ? "Quit" : m_PartnerDropped ? "Dropped" : "Timeout");
 
             // Giải phóng slot Netcode + Lobby + Relay NGAY LẬP TỨC (không đợi transport timeout 10-30s)
             // để Client mở lại game có thể vào đúng mã phòng cũ mà không bị lỗi LobbyFull!
@@ -372,6 +374,7 @@ namespace Blocks.Gameplay.Core
         private void RecoverHost()
         {
             bool rejoined = m_PartnerDropped;
+            ClientEventLog.Session(rejoined ? "PartnerRejoined" : "ConnectionRecovered");
             m_PartnerDropped = false;
             m_PartnerQuit = false;
             Enter(LinkState.Playing);
@@ -399,6 +402,7 @@ namespace Blocks.Gameplay.Core
                         Enter(LinkState.HostLost);
                         SetPaused(true);
                         Debug.LogWarning("[CoopConnection] Mất liên lạc với chủ phòng. Tạm dừng và thử kết nối lại.");
+                        ClientEventLog.Session("HostConnectionLost", "ownNetworkDown", OwnNetworkDown ? "true" : "false");
                     }
                     break;
                 case LinkState.HostLost:
@@ -406,6 +410,7 @@ namespace Blocks.Gameplay.Core
                     {
                         Enter(LinkState.Playing);
                         SetPaused(false);
+                        ClientEventLog.Session("ConnectionRecovered");
                         ShowBanner("Kết nối đã ổn định trở lại.");
                     }
                     else
@@ -458,6 +463,7 @@ namespace Blocks.Gameplay.Core
             m_ReportFormOpen = false;
             m_Leaving = true;
             SetPaused(false);
+            ClientEventLog.Session("DisconnectedToLobby", "state", m_State.ToString(), "reason", status);
             var menu = InGameEscapeMenuManager.EnsureInstanceInScene();
             if (menu != null)
             {
@@ -785,9 +791,9 @@ namespace Blocks.Gameplay.Core
             }
 
             if (now < m_BannerUntil && !string.IsNullOrEmpty(m_Banner))
-                GUI.Box(new Rect((Screen.width - 560) * 0.5f, 40, 560, 56), m_Banner, m_BannerStyle);
+                GUI.Box(new Rect((Screen.width - 560) * 0.5f, 40, 560, 56), GameLocalization.Tr(m_Banner), m_BannerStyle);
             else if (OwnNetworkDown && m_State == LinkState.Playing)
-                GUI.Box(new Rect((Screen.width - 560) * 0.5f, 40, 560, 56), "Máy của bạn đang mất kết nối mạng!", m_BannerStyle);
+                GUI.Box(new Rect((Screen.width - 560) * 0.5f, 40, 560, 56), GameLocalization.Tr("Máy của bạn đang mất kết nối mạng!"), m_BannerStyle);
         }
 
         private void DrawLostPanel(float now)
@@ -837,7 +843,7 @@ namespace Blocks.Gameplay.Core
                 button = "Về sảnh";
             }
 
-            GUI.Label(new Rect(panel.x + 20, panel.y + 18, panel.width - 40, 44), title, m_TitleStyle);
+            GUI.Label(new Rect(panel.x + 20, panel.y + 18, panel.width - 40, 44), GameLocalization.Tr(title), m_TitleStyle);
 
             float btnY = panel.y + panel.height - 68;
             if (m_ReportFormOpen)
@@ -846,9 +852,9 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
-            GUI.Label(new Rect(panel.x + 28, panel.y + 72, panel.width - 56, 195), body, m_BodyStyle);
+            GUI.Label(new Rect(panel.x + 28, panel.y + 72, panel.width - 56, 195), GameLocalization.Tr(body), m_BodyStyle);
 
-            if (GUI.Button(new Rect(panel.x + 110, btnY, 220, 46), button, m_ButtonStyle))
+            if (GUI.Button(new Rect(panel.x + 110, btnY, 220, 46), GameLocalization.Tr(button), m_ButtonStyle))
             {
                 if (m_State == LinkState.PartnerLost)
                     LeaveForLobby("Đang đưa bạn về sảnh...",
@@ -862,7 +868,7 @@ namespace Blocks.Gameplay.Core
 
             string reportLabel = m_ModReportSent ? "Đã gửi báo cáo Mod" : "Báo lỗi cho Mod";
             GUI.enabled = !m_ModReportSent;
-            if (GUI.Button(new Rect(panel.x + 360, btnY, 230, 46), reportLabel, m_ButtonStyle))
+            if (GUI.Button(new Rect(panel.x + 360, btnY, 230, 46), GameLocalization.Tr(reportLabel), m_ButtonStyle))
             {
                 m_ReportFormOpen = true;
                 m_ReportFocusPending = true;
@@ -879,7 +885,7 @@ namespace Blocks.Gameplay.Core
         {
             float x = panel.x + 28, w = panel.width - 56;
             GUI.Label(new Rect(x, panel.y + 66, w, 24),
-                $"Mô tả lỗi bạn gặp phải (phòng {roomCode} và mã phiên sẽ được đính kèm tự động):",
+                GameLocalization.Tr($"Mô tả lỗi bạn gặp phải (phòng {roomCode} và mã phiên sẽ được đính kèm tự động):"),
                 m_HintStyle);
 
             GUI.SetNextControlName(ModReportControlName);
@@ -898,15 +904,15 @@ namespace Blocks.Gameplay.Core
             string hint = m_ReportEmptyHint
                 ? "Vui lòng nhập mô tả sự cố trước khi gửi."
                 : $"{m_ReportText.Length}/{MaxModReportLength}";
-            GUI.Label(new Rect(x, panel.y + 250, w, 24), hint, m_HintStyle);
+            GUI.Label(new Rect(x, panel.y + 250, w, 24), GameLocalization.Tr(hint), m_HintStyle);
 
-            if (GUI.Button(new Rect(panel.x + 110, btnY, 220, 46), "Gửi báo cáo", m_ButtonStyle))
+            if (GUI.Button(new Rect(panel.x + 110, btnY, 220, 46), GameLocalization.Tr("Gửi báo cáo"), m_ButtonStyle))
             {
                 if (SubmitModReport()) GUI.FocusControl(null);
                 else m_ReportEmptyHint = true;
             }
 
-            if (GUI.Button(new Rect(panel.x + 360, btnY, 230, 46), "Hủy", m_ButtonStyle))
+            if (GUI.Button(new Rect(panel.x + 360, btnY, 230, 46), GameLocalization.Tr("Hủy"), m_ButtonStyle))
             {
                 m_ReportFormOpen = false;
                 m_ReportEmptyHint = false;

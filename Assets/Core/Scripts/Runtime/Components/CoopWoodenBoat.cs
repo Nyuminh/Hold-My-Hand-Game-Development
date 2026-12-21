@@ -1689,14 +1689,14 @@ namespace Blocks.Gameplay.Core
             {
                 var staminaStyle = new GUIStyle(GUI.skin.box) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
                 GUI.Box(new Rect((Screen.width - 380f) * 0.5f, Screen.height * 0.27f, 380f, 44f),
-                    "Ba hết thể lực! Nghỉ tay một chút rồi chèo tiếp.", staminaStyle);
+                    GameLocalization.Tr("Ba hết thể lực! Nghỉ tay một chút rồi chèo tiếp."), staminaStyle);
             }
 
             if (isMeOnBoat && Time.time < m_DismountBlockedUntil)
             {
                 var hintStyle = new GUIStyle(GUI.skin.box) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
                 GUI.Box(new Rect((Screen.width - 380f) * 0.5f, Screen.height * 0.2f, 380f, 44f),
-                    "Nước sâu! Hãy chèo thuyền lại gần bờ để xuống.", hintStyle);
+                    GameLocalization.Tr("Nước sâu! Hãy chèo thuyền lại gần bờ để xuống."), hintStyle);
             }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -1708,7 +1708,7 @@ namespace Blocks.Gameplay.Core
                     fontStyle = FontStyle.Bold
                 };
                 debugStyle.normal.textColor = new Color(1f, 0.9f, 0.3f, 0.9f);
-                GUI.Label(new Rect(20, 20, 450, 25), $"[Thuyền Co-op] Bấm phím [B] để dịch chuyển nhanh đến thuyền ({dist:F0}m)", debugStyle);
+                GUI.Label(new Rect(20, 20, 450, 25), GameLocalization.Tr($"[Thuyền Co-op] Bấm phím [B] để dịch chuyển nhanh đến thuyền ({dist:F0}m)"), debugStyle);
             }
 #endif
 
@@ -1737,7 +1737,7 @@ namespace Blocks.Gameplay.Core
                 float boxY = Screen.height - 130f;
 
                 GUI.backgroundColor = new Color(0.1f, 0.15f, 0.25f, 0.88f);
-                GUI.Box(new Rect(boxX, boxY, boxW, boxH), text, promptStyle);
+                GUI.Box(new Rect(boxX, boxY, boxW, boxH), GameLocalization.Tr(text), promptStyle);
             }
 
             // 2. HUD ĐIỀU KHIỂN KHI ĐANG NGỒI TRÊN THUYỀN (MOUNTED HUD)

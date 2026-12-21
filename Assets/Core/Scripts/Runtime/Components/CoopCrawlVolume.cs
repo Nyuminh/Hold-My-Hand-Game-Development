@@ -264,13 +264,13 @@ namespace Blocks.Gameplay.Core
             if (!string.IsNullOrEmpty(m_CurrentWarning))
             {
                 GUI.color = new Color(1f, 0.25f, 0.25f, 0.95f);
-                GUI.Box(new Rect(Screen.width / 2f - 280, 80, 560, 45), m_CurrentWarning, boxStyle);
+                GUI.Box(new Rect(Screen.width / 2f - 280, 80, 560, 45), GameLocalization.Tr(m_CurrentWarning), boxStyle);
             }
             else if (m_ChildIsCrawling)
             {
                 GUI.color = new Color(0.2f, 0.9f, 0.5f, 0.9f);
                 GUI.Box(new Rect(Screen.width / 2f - 220, 80, 440, 40), 
-                    "👶 Bé đang bò chui qua khe hẹp...", boxStyle);
+                    GameLocalization.Tr("👶 Bé đang bò chui qua khe hẹp..."), boxStyle);
             }
         }
 

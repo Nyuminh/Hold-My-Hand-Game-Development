@@ -208,7 +208,7 @@ namespace Blocks.Gameplay.Core
                 return;
             }
             m_WaterBoxStyle ??= new GUIStyle(GUI.skin.box) { fontSize = 20, alignment = TextAnchor.MiddleCenter };
-            GUI.Box(new Rect(Screen.width * 0.5f - 230, Screen.height * 0.2f, 460, 44), text, m_WaterBoxStyle);
+            GUI.Box(new Rect(Screen.width * 0.5f - 230, Screen.height * 0.2f, 460, 44), GameLocalization.Tr(text), m_WaterBoxStyle);
         }
     }
 }

@@ -302,13 +302,24 @@ type MyRank = { rank: number; bestTimeSec: number; pairKey: string; role: 'Dad' 
 
 ### Log Unity client (Admin & Moderator)
 
-- `GET /mod/logs?accountId=&username=&sessionId=&level=&search=&from=&to=&order=desc&page=1&limit=100`
-  - Tìm log console Unity toàn hệ thống (mặc định mới nhất trước, `limit` tối đa 500, tự xóa sau `retentionDays = 7` ngày).
-  - `sessionId=none` để chỉ lấy log ngoài trận (vd. màn hình đăng nhập). `level` phân cách bởi dấu phẩy trong `Log,Warning,Error,Exception,Assert`. `order` ∈ `asc` | `desc` (mặc định `desc`).
-- `GET /mod/sessions/{sessionId}/logs?level=&accountId=&search=&order=asc&page=1&limit=100`
-  - Xem log của 1 game session (cả Dad và Child), mặc định theo thứ tự thời gian tăng dần (`order=asc`), kèm thông tin `session` (lobbyCode, status, players kèm `sessionRole`) và `levelCounts` theo từng mức độ.
-  - Response gồm `session`, `retentionDays`, `levelCounts`, `page`, `limit`, `total`, `totalPages`, `items[]`.
-- Lưu ý: game client tự động gửi log lên `POST /game/logs` thông qua `ClientLogUploader` (gom lô mỗi 5 giây hoặc ngay khi có lỗi, tự gắn `sessionId` khi đang trong trận). Chỉ các bản build cũ chưa có `ClientLogUploader` mới không gửi log.
+Trang Client Logs chỉ chứa **3 nhóm** sự kiện (trường `category` của mỗi dòng). Log thường / Warning vô hại của Console (vd. `LogEOSRTC TickTracker`, `LobbyMusicPlayer`) **không còn được gửi hoặc lưu**.
+
+| `category` | Nội dung | `event` tiêu biểu |
+|---|---|---|
+| `Session` | Phòng & trận | `RoomCreated`, `RoomJoined`, `RoomLeft`, `RoleSwapped`, `MatchStarted`, `MatchRejoined`, `ChapterCompleted`, `MatchCompleted`, `MatchAbandoned`, `PartnerDisconnected`, `HostConnectionLost`, `ConnectionRecovered`, `PartnerRejoined`, `DisconnectedToLobby`, `SessionClosedByServer` (Mod/Admin đóng phòng hoặc trận bị đóng phía server) |
+| `Error` | Error / Exception / Assert | `ApiError` (API 4xx/5xx), `Exception`, `Error`, `AssertFailed`, `ModSupportReport` (người chơi bấm "Báo lỗi cho Mod") |
+| `Moderation` | Hành vi bất thường | `ChatSpam` (>6 tin / 10 s), `RequestSpam` (>40 request / 10 s), `AfkInRoom` (5 phút không thao tác), `SuspiciousFastClear` (chơi từ đầu màn mà xong < 90 s), `StuckAtCheckpoint` (15 phút không lên checkpoint mới) |
+
+`message` của sự kiện có dạng `[Event] user=… | lobby=… | role=Dad | host=true | session=… | key=value`: tách theo ` | ` và `key=value` để hiện cột (giống `[MOD_SUPPORT_REPORT]`).
+
+- `GET /mod/logs?category=&event=&accountId=&username=&sessionId=&level=&search=&from=&to=&order=desc&page=1&limit=100`
+  - Tìm log toàn hệ thống (mặc định mới nhất trước, `limit` tối đa 500, tự xóa sau `retentionDays = 7` ngày).
+  - `category` phân cách dấu phẩy trong `Session,Error,Moderation` (bỏ trống = cả 3). `event` lọc đúng tên sự kiện. `sessionId=none` để chỉ lấy log ngoài trận. `level` phân cách dấu phẩy trong `Log,Warning,Error,Exception,Assert`. `order` ∈ `asc` | `desc`.
+  - Gợi ý UI: 3 tab "Phòng & Trận" (`category=Session`), "Lỗi" (`category=Error`), "Cảnh báo hành vi" (`category=Moderation`).
+- `GET /mod/sessions/{sessionId}/logs?category=&event=&level=&accountId=&search=&order=asc&page=1&limit=100`
+  - Log của 1 game session (cả Dad và Child), mặc định theo thời gian tăng dần, kèm `session` (lobbyCode, status, players kèm `sessionRole`), `categoryCounts` (`{ Session, Error, Moderation }`) và `levelCounts`.
+  - Response gồm `session`, `retentionDays`, `categoryCounts`, `levelCounts`, `page`, `limit`, `total`, `totalPages`, `items[]`. Mỗi item có thêm `category` và `event` (`null` với lỗi cũ chưa có tên sự kiện).
+- Game client gửi lên `POST /game/logs` qua `ClientLogUploader` + `ClientEventLog` (gom lô mỗi 5 giây, gửi ngay khi có Error/Moderation, tự gắn `sessionId` khi đang trong trận). Response: `{ accepted, dropped, sessionId, retentionDays }`. Dòng Log/Warning không có `category` (bản build cũ) bị bỏ qua và tính vào `dropped`.
 
 ---
 

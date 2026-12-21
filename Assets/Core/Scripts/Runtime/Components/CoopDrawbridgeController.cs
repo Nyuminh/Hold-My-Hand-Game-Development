@@ -417,7 +417,7 @@ namespace Blocks.Gameplay.Core
                 float x = (Screen.width - width) / 2f;
                 float y = Screen.height - 130f;
 
-                GUI.Box(new Rect(x, y, width, height), currentPrompt, style);
+                GUI.Box(new Rect(x, y, width, height), GameLocalization.Tr(currentPrompt), style);
             }
         }
     }

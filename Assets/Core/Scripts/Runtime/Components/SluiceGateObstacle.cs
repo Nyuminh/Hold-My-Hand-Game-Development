@@ -115,7 +115,7 @@ namespace Blocks.Gameplay.Core
                 GameplayHudRouter.SetContinuousQuest(this, 30, "MÀN 2 · THỦY MÔN", "Mở Thủy Môn", msg);
                 return;
             }
-            GUI.Box(new Rect(20, 85, 620, 38), msg);
+            GUI.Box(new Rect(20, 85, 620, 38), GameLocalization.Tr(msg));
         }
     }
 }

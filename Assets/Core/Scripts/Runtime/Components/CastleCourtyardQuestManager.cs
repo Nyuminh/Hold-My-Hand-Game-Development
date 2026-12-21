@@ -404,7 +404,7 @@ namespace Blocks.Gameplay.Core
                         fontStyle = FontStyle.Bold,
                         normal = { textColor = new Color(0.3f, 0.85f, 1f) }
                     };
-                    GUI.Label(new Rect(subRect.x + subWidth - 240f, subRect.y + subHeight - 26f, 220f, 20f), pageHint, pageStyle);
+                    GUI.Label(new Rect(subRect.x + subWidth - 240f, subRect.y + subHeight - 26f, 220f, 20f), GameLocalization.Tr(pageHint), pageStyle);
                 }
             }
         }
