@@ -178,12 +178,12 @@ namespace Blocks.Gameplay.Core
                 Allocation allocation;
                 try
                 {
-                    allocation = await RelayService.Instance.CreateAllocationAsync(1, PreferredRelayRegion);
+                    allocation = await RelayService.Instance.CreateAllocationAsync(4, PreferredRelayRegion);
                 }
                 catch (Exception regionEx)
                 {
                     Debug.LogWarning($"[VoiceRelay] Region {PreferredRelayRegion} unavailable ({regionEx.Message}), falling back to auto QoS.");
-                    allocation = await RelayService.Instance.CreateAllocationAsync(1);
+                    allocation = await RelayService.Instance.CreateAllocationAsync(4);
                 }
                 string code = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId);
                 if (generation != m_Generation) return;

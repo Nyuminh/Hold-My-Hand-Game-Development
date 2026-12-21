@@ -398,9 +398,10 @@ namespace Blocks.Gameplay.Core
                     if (!string.IsNullOrEmpty(responseBody))
                         errorMsg += $"\nResponse: {responseBody}";
 
-                    // 401 is handled by ExecuteWithTokenRetryAsync (refresh + retry). Logging it as an error
-                    // would trigger the Console's "Error Pause" and freeze Play mode for a recoverable case.
-                    if (request.responseCode == 401)
+                    // 401 (refresh + retry) và 409 trên /heartbeat (phiên đã đóng sau khi mất mạng) đều là trường hợp đã xử lý,
+                    // không log thành Error đỏ gây nhiễu Console.
+                    bool expectedConflict = request.responseCode == 409 && request.url != null && request.url.Contains("/heartbeat");
+                    if (request.responseCode == 401 || expectedConflict)
                         Debug.LogWarning($"[ApiClient] {errorMsg}");
                     else
                         Debug.LogError($"[ApiClient] {errorMsg}");

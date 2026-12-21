@@ -1010,6 +1010,8 @@ namespace Blocks.Gameplay.Core
             }
         }
 
+        private GUIStyle m_HoldRingCenterStyle;
+
         private void DrawCircularLoadRing(float progress)
         {
             float centerX = Screen.width * 0.5f;
@@ -1035,16 +1037,19 @@ namespace Blocks.Gameplay.Core
                 GUI.DrawTexture(new Rect(x, y, dotSize, dotSize), Texture2D.whiteTexture);
             }
 
-            // Chữ "H" nhỏ thanh lịch tinh gọn ngay tâm vòng tròn
-            var centerStyle = new GUIStyle
+            // Chữ "H" nhỏ thanh lịch tinh gọn ngay tâm vòng tròn (cache GUIStyle tránh GC mỗi frame)
+            if (m_HoldRingCenterStyle == null)
             {
-                fontSize = 13,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
-            };
-            centerStyle.normal.textColor = Color.white;
+                m_HoldRingCenterStyle = new GUIStyle
+                {
+                    fontSize = 13,
+                    fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.MiddleCenter
+                };
+                m_HoldRingCenterStyle.normal.textColor = Color.white;
+            }
             GUI.color = Color.white;
-            GUI.Label(new Rect(centerX - 15f, centerY - 12f, 30f, 24f), "H", centerStyle);
+            GUI.Label(new Rect(centerX - 15f, centerY - 12f, 30f, 24f), "H", m_HoldRingCenterStyle);
         }
 
         #endregion

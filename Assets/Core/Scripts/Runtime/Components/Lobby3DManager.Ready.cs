@@ -76,6 +76,10 @@ namespace Blocks.Gameplay.Core
             m_HasGuest = false;
             m_GuestName = null;
             m_LobbyStatus = StatusWaiting;
+            m_IsRoomPublic = true;
+            m_UserApprovedRejoin = false;
+            m_DismissedSavedRejoinPopup = false;
+            ResetRoleSwapState();
             m_NoticeFeed?.Clear();
         }
 
@@ -129,6 +133,12 @@ namespace Blocks.Gameplay.Core
             m_GuestReady = m_HasGuest && IsPlayerReady(lobby, guestId, m_ReadySignature);
             m_GuestName = m_HasGuest ? ResolveLobbyDisplayName(guestId) : null;
             m_LobbyStatus = string.IsNullOrEmpty(roles.status) ? StatusWaiting : roles.status;
+            // Nếu người chơi đang ở sẵn trong phòng lúc Waiting/Starting rồi Host bấm Bắt đầu -> vào thẳng trận, không hiện popup Rejoin
+            if (m_LobbyStatus == StatusWaiting || m_LobbyStatus == StatusStarting)
+            {
+                m_UserApprovedRejoin = true;
+                LobbySessionContext.IsRejoiningMatch = false;
+            }
 
             int level = CampaignProgress.Level(LobbyValue(lobby, "campaignScene"));
             if (level == 0) level = 1;
@@ -165,6 +175,7 @@ namespace Blocks.Gameplay.Core
                     ? "Người chơi kia đã hủy sẵn sàng — đã dừng đếm ngược."
                     : "Người chơi kia đã rời phòng — đã dừng đếm ngược.");
 
+            ObserveRoleSwapRequest(lobby);
             UpdateLobbyUI(roles);
         }
 
@@ -325,7 +336,7 @@ namespace Blocks.Gameplay.Core
             if (string.IsNullOrEmpty(m_ReadySignature))
             {
                 UISoundManager.PlayError();
-                ShowToast("Phòng chưa đủ thông tin vai — thử lại sau giây lát.");
+                ShowToast("Cả 2 người chơi cần bấm chọn vai Ba và Con trước khi Sẵn sàng!");
                 return;
             }
 
@@ -367,7 +378,19 @@ namespace Blocks.Gameplay.Core
         private void RefreshPlayButton()
         {
             if (m_SwapRoleButton != null)
-                m_SwapRoleButton.interactable = m_IsHost && !m_CountingDown && !m_StartingGame;
+            {
+                if (m_IsHost)
+                {
+                    m_SwapRoleButton.interactable = !m_CountingDown && !m_StartingGame;
+                    SetButtonText(m_SwapRoleButton, "ĐỔI VAI");
+                }
+                else
+                {
+                    bool waitingSwap = !string.IsNullOrEmpty(m_PendingClientSwapReqToken);
+                    m_SwapRoleButton.interactable = !waitingSwap && !m_CountingDown && !m_StartingGame;
+                    SetButtonText(m_SwapRoleButton, waitingSwap ? "ĐANG XIN ĐỔI..." : "ĐỔI VAI");
+                }
+            }
             if (m_PlayButton == null) return;
 
             bool roomOpen = m_LobbyStatus == StatusWaiting || m_LobbyStatus == StatusStarting;
@@ -384,16 +407,18 @@ namespace Blocks.Gameplay.Core
                     SetButtonTextColor(m_PlayButton, Color.white);
                     return;
                 }
-                bool canStart = !m_StartingGame && roomOpen && m_HasGuest && m_GuestReady && CampaignProgress.Available(SelectedLevel);
-                SetButtonText(m_PlayButton, !m_HasGuest ? "CHỜ NGƯỜI CHƠI" : !m_GuestReady ? "CHỜ SẴN SÀNG" : "BẮT ĐẦU");
+                bool rolesComplete = !string.IsNullOrEmpty(m_ReadySignature);
+                bool canStart = !m_StartingGame && roomOpen && m_HasGuest && rolesComplete && m_GuestReady && CampaignProgress.Available(SelectedLevel);
+                SetButtonText(m_PlayButton, !m_HasGuest ? "CHỜ NGƯỜI CHƠI" : !rolesComplete ? "CHỌN VAI TRƯỚC" : !m_GuestReady ? "CHỜ SẴN SÀNG" : "BẮT ĐẦU");
                 m_PlayButton.interactable = canStart;
                 SetButtonColor(m_PlayButton, canStart ? gold : new Color(1f, 1f, 1f, 0.1f));
                 SetButtonTextColor(m_PlayButton, canStart ? darkText : new Color(1f, 1f, 1f, 0.45f));
                 return;
             }
 
-            bool canToggle = !m_ReadyBusy && !m_StartingGame && roomOpen && !string.IsNullOrEmpty(m_ReadySignature);
-            SetButtonText(m_PlayButton, m_GuestReady ? "HỦY SẴN SÀNG" : "SẴN SÀNG");
+            bool rolesPicked = !string.IsNullOrEmpty(m_ReadySignature);
+            bool canToggle = !m_ReadyBusy && !m_StartingGame && roomOpen && rolesPicked;
+            SetButtonText(m_PlayButton, !rolesPicked ? "CHỌN VAI TRƯỚC" : m_GuestReady ? "HỦY SẴN SÀNG" : "SẴN SÀNG");
             m_PlayButton.interactable = canToggle;
             if (!canToggle)
             {

@@ -34,10 +34,13 @@ namespace Blocks.Gameplay.Core
         enum Phase { WaitingForPlayers, Story, Finished }
 
         Texture2D[] slides;
+        string storyFolder;
         Phase phase = Phase.WaitingForPlayers;
         int index;
         float slideShownAt;
         CorePlayerManager lockedPlayer;
+        AudioSource musicSource;
+        bool suppressedMusicDirector;
         GUIStyle titleStyle, textStyle, buttonStyle;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -54,6 +57,12 @@ namespace Blocks.Gameplay.Core
                 if (mode == LoadSceneMode.Single) BlocksGameplay = false;
                 return;
             }
+            // Vào lại trận đang dở (Rejoin): bỏ qua hoàn toàn màn đen chờ & cutscene mở màn để vào chơi ngay!
+            if (LobbySessionContext.IsRejoiningMatch)
+            {
+                BlocksGameplay = false;
+                return;
+            }
             var director = new GameObject("Campaign Story Cutscene");
             SceneManager.MoveGameObjectToScene(director, scene);
             director.AddComponent<CampaignStoryCutscene>().Load(folder);
@@ -62,6 +71,7 @@ namespace Blocks.Gameplay.Core
 
         void Load(string folder)
         {
+            storyFolder = folder;
             // Natural order by the number in the name: "hmh2" before "hmh10"; stray spaces in names are fine.
             slides = Resources.LoadAll<Texture2D>(folder)
                 .OrderBy(t => SlideNumber(t.name)).ThenBy(t => t.name, System.StringComparer.OrdinalIgnoreCase)
@@ -76,12 +86,16 @@ namespace Blocks.Gameplay.Core
         }
 
         static NetworkManager Net => NetworkManager.Singleton;
-        static bool Networked => Net != null && Net.IsListening;
+        static bool Networked => (Net != null && Net.IsListening) || FindAnyObjectByType<AutoSessionStarter>() != null;
 
         void Update()
         {
             HoldLocalPlayer(phase != Phase.Finished);
             if (phase == Phase.WaitingForPlayers && (!Networked || SpawnedPlayerCount() >= RequiredPlayers)) BeginStory();
+            if (phase == Phase.Story && musicSource != null && musicSource.isPlaying)
+            {
+                musicSource.volume = LobbyMusicPlayer.Muted ? 0f : LobbyMusicPlayer.UserVolume;
+            }
         }
 
         static int SpawnedPlayerCount() => FindObjectsByType<CorePlayerManager>()
@@ -93,6 +107,7 @@ namespace Blocks.Gameplay.Core
             phase = Phase.Story;
             index = 0;
             slideShownAt = Time.unscaledTime;
+            StartCutsceneMusic();
         }
 
         void Next()
@@ -108,12 +123,54 @@ namespace Blocks.Gameplay.Core
             if (phase == Phase.Finished) return;
             phase = Phase.Finished;
             BlocksGameplay = false;
+            StopCutsceneMusic();
             HoldLocalPlayer(false);
         }
 
         void OnDestroy()
         {
+            StopCutsceneMusic();
             if (phase != Phase.Finished) { BlocksGameplay = false; HoldLocalPlayer(false); }
+        }
+
+        void StartCutsceneMusic()
+        {
+            var config = CutsceneAudioConfig.Load();
+            var clip = config != null ? config.GetClipForFolder(storyFolder) : null;
+            if (clip == null) return;
+
+            if (MusicDirector.Instance != null)
+            {
+                MusicDirector.Instance.SetCutsceneSuppressed(true);
+                suppressedMusicDirector = true;
+            }
+
+            if (musicSource == null)
+            {
+                musicSource = gameObject.AddComponent<AudioSource>();
+                musicSource.playOnAwake = false;
+                musicSource.loop = true;
+                musicSource.spatialBlend = 0f;
+            }
+            musicSource.clip = clip;
+            musicSource.volume = LobbyMusicPlayer.Muted ? 0f : LobbyMusicPlayer.UserVolume;
+            musicSource.Play();
+        }
+
+        void StopCutsceneMusic()
+        {
+            if (musicSource != null && musicSource.isPlaying)
+            {
+                musicSource.Stop();
+            }
+            if (suppressedMusicDirector)
+            {
+                suppressedMusicDirector = false;
+                if (MusicDirector.Instance != null)
+                {
+                    MusicDirector.Instance.SetCutsceneSuppressed(false);
+                }
+            }
         }
 
         /// <summary>Freezes the local player and frees the cursor while the overlay is up; restores afterwards.</summary>
@@ -152,7 +209,8 @@ namespace Blocks.Gameplay.Core
         // ── Presentation ──────────────────────────────────────────
         void OnGUI()
         {
-            if (phase == Phase.Finished) return;
+            // Không vẽ màn hình đen "Đang chờ người chơi còn lại (0/2)..." — chỉ hiện khi đang chiếu slide truyện!
+            if (phase != Phase.Story) return;
             GUI.depth = -1000;
             EnsureStyles();
             var screen = new Rect(0, 0, Screen.width, Screen.height);
@@ -160,19 +218,7 @@ namespace Blocks.Gameplay.Core
             GUI.color = Color.black;
             GUI.DrawTexture(screen, Texture2D.whiteTexture);
             GUI.color = previous;
-
-            switch (phase)
-            {
-                case Phase.WaitingForPlayers:
-                    Centered(GameLocalization.Tr($"Đang chờ người chơi còn lại vào màn...\n({Mathf.Min(SpawnedPlayerCount(), RequiredPlayers)}/{RequiredPlayers}){Dots()}"));
-#if UNITY_EDITOR
-                    if (GUI.Button(new Rect(Screen.width - 230, Screen.height - 70, 200, 44), GameLocalization.Tr("Bỏ chờ (Editor)"), buttonStyle)) BeginStory();
-#endif
-                    break;
-                case Phase.Story:
-                    DrawSlide(screen);
-                    break;
-            }
+            DrawSlide(screen);
         }
 
         void DrawSlide(Rect screen)
