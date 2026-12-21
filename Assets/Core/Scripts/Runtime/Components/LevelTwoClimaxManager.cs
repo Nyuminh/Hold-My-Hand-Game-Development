@@ -202,6 +202,24 @@ namespace Blocks.Gameplay.Core
             }
             base.OnDestroy();
         }
+        private GUIStyle m_WinTitleStyle;
+        private GUIStyle m_WinSubStyle;
+        private GUIStyle m_WinBtnStyle;
+        private GUIStyle m_WinGoldBtnStyle;
+        private Texture2D m_WinBtnTex;
+        private Texture2D m_WinGoldTex;
+
+        private void EnsureVictoryStyles()
+        {
+            if (m_WinTitleStyle != null) return;
+            m_WinBtnTex = new Texture2D(1, 1); m_WinBtnTex.SetPixel(0, 0, new Color(0.12f, 0.16f, 0.25f, 0.96f)); m_WinBtnTex.Apply();
+            m_WinGoldTex = new Texture2D(1, 1); m_WinGoldTex.SetPixel(0, 0, new Color(0.90f, 0.68f, 0.16f, 0.98f)); m_WinGoldTex.Apply();
+            m_WinTitleStyle = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = true, normal = { textColor = new Color(1f, 0.86f, 0.34f) } };
+            m_WinSubStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, alignment = TextAnchor.MiddleCenter, wordWrap = true, normal = { textColor = new Color(0.85f, 0.90f, 0.96f) } };
+            m_WinBtnStyle = new GUIStyle(GUI.skin.button) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { background = m_WinBtnTex, textColor = Color.white } };
+            m_WinGoldBtnStyle = new GUIStyle(GUI.skin.button) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { background = m_WinGoldTex, textColor = new Color(0.08f, 0.06f, 0.02f) } };
+        }
+
         private void OnGUI()
         {
             if (!IsSpawned) return;
@@ -226,15 +244,30 @@ namespace Blocks.Gameplay.Core
                 }
                 return;
             }
+            EnsureVictoryStyles();
+            GUI.depth = -250;
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
-            var r = new Rect(Screen.width / 2f - 310, Screen.height / 2f - 120, 620, 240);
-            var style = new GUIStyle(GUI.skin.box) { fontSize = 22, alignment = TextAnchor.UpperCenter, wordWrap = true };
-            GUI.Box(r, GameLocalization.Tr("MÀN 2 HOÀN THÀNH\nNẮM TAY NHAU — BẾN BỜ BÌNH MINH"), style);
-            if (GUI.Button(new Rect(r.x + 35, r.y + 120, 250, 45), GameLocalization.Tr("Quay về Lobby"))) InGameEscapeMenuManager.EnsureInstanceInScene().ReturnToLobby();
+            var oldColor = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.62f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            var r = new Rect(Screen.width / 2f - 310, Screen.height / 2f - 125, 620, 250);
+            GUI.color = new Color(0.06f, 0.09f, 0.15f, 0.96f);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = new Color(0.95f, 0.78f, 0.25f, 0.94f);
+            GUI.DrawTexture(new Rect(r.x, r.y, r.width, 2.5f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(r.x, r.yMax - 2.5f, r.width, 2.5f), Texture2D.whiteTexture);
+            GUI.color = oldColor;
+
+            GUI.Label(new Rect(r.x + 24, r.y + 22, r.width - 48, 68),
+                GameLocalization.Tr("MÀN 2 HOÀN THÀNH\nNẮM TAY NHAU — BẾN BỜ BÌNH MINH"), m_WinTitleStyle);
+            if (GUI.Button(new Rect(r.x + 35, r.y + 122, 250, 44), GameLocalization.Tr("QUAY VỀ LOBBY"), m_WinBtnStyle))
+                InGameEscapeMenuManager.EnsureInstanceInScene().ReturnToLobby();
             GUI.enabled = IsServer && !transitioning;
-            if (GUI.Button(new Rect(r.x + 335, r.y + 120, 250, 45), GameLocalization.Tr("Tiếp tục chiến dịch"))) ContinueToNextLevel();
+            if (GUI.Button(new Rect(r.x + 335, r.y + 122, 250, 44), GameLocalization.Tr(transitioning ? "ĐANG CHUYỂN MÀN..." : "TIẾP TỤC MÀN 3"), m_WinGoldBtnStyle))
+                ContinueToNextLevel();
             GUI.enabled = true;
-            GUI.Label(new Rect(r.x + 35, r.y + 190, 550, 35), GameLocalization.Tr(transitionError ?? (IsServer ? "Tiến độ đã lưu." : "Chờ chủ phòng chuyển màn.")));
+            GUI.Label(new Rect(r.x + 35, r.y + 186, 550, 40),
+                GameLocalization.Tr(transitionError ?? (IsServer ? "Tiến độ đã được lưu tự động." : "Đang chờ chủ phòng chuyển sang Màn 3.")), m_WinSubStyle);
         }
     }
 }

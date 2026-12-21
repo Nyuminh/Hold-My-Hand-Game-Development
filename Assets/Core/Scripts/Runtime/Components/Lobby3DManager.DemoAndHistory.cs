@@ -18,6 +18,61 @@ namespace Blocks.Gameplay.Core
         private bool m_UserApprovedRejoin;
         private bool m_DeclineRejoinBusy;
         private bool m_DismissedSavedRejoinPopup;
+        private string m_CrossDeviceRejoinCode;
+        private string m_CrossDeviceRejoinSessionId;
+
+        [Serializable]
+        private class ActiveMatchHistoryItem
+        {
+            public string sessionId;
+            public string lobbyCode;
+            public string status;
+            public string startedAt;
+        }
+
+        [Serializable]
+        private class ActiveMatchHistoryPage
+        {
+            public ActiveMatchHistoryItem[] items;
+        }
+
+        /// <summary>
+        /// Khi đăng nhập trên thiết bị KHÁC (chưa có PlayerPrefs cục bộ), truy vấn API sẵn có
+        /// GET /api/game/me/matches?status=Active&limit=1 để phát hiện trận đang dở và hiện popup "TIẾP TỤC TRẬN ĐẤU?".
+        /// </summary>
+        private async Task CheckCrossDeviceActiveMatchAsync()
+        {
+            if (!ApiClient.IsLoggedIn || !string.IsNullOrEmpty(m_CurrentLobbyId) || m_DismissedSavedRejoinPopup) return;
+            try
+            {
+                string json = await ApiClient.GetAsync("/game/me/matches?status=Active&limit=1");
+                if (this == null || !string.IsNullOrEmpty(m_CurrentLobbyId) || m_DismissedSavedRejoinPopup) return;
+                if (string.IsNullOrEmpty(json)) return;
+
+                var page = JsonUtility.FromJson<ActiveMatchHistoryPage>(json);
+                if (page == null || page.items == null || page.items.Length == 0) return;
+
+                var active = page.items[0];
+                if (active == null || string.IsNullOrWhiteSpace(active.lobbyCode)) return;
+                if (!string.Equals(active.status, "Active", StringComparison.OrdinalIgnoreCase)) return;
+
+                // Bỏ qua trận treo quá cũ (> 2 giờ) để tránh hiện popup giả
+                if (!string.IsNullOrEmpty(active.startedAt) &&
+                    DateTime.TryParse(active.startedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out DateTime startedUtc))
+                {
+                    if ((DateTime.UtcNow - startedUtc.ToUniversalTime()).TotalHours > 2.0)
+                        return;
+                }
+
+                m_CrossDeviceRejoinCode = active.lobbyCode.Trim().ToUpperInvariant();
+                m_CrossDeviceRejoinSessionId = active.sessionId;
+                Debug.Log($"[Lobby3D] Phát hiện trận Active xuyên thiết bị: lobbyCode={m_CrossDeviceRejoinCode}, sessionId={m_CrossDeviceRejoinSessionId}");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Lobby3D] Không kiểm tra được trận Active xuyên thiết bị: {ex.Message}");
+            }
+        }
 
         private GUIStyle m_HudBoxStyle;
         private GUIStyle m_HudTitleStyle;
@@ -192,7 +247,14 @@ namespace Blocks.Gameplay.Core
 
             if (IsAnyLobbyOverlayOpen()) return;
 
-            // 2. Khi đang trong phòng: nút CÔNG KHAI/RIÊNG TƯ + KHÓA PHÒNG (Host) + 2 thẻ chọn vai + popup đổi vai
+            // 2. Popup thông báo rõ ràng khi Chủ phòng bị văng / thoát trận (ưu tiên hiển thị và KHÔNG hiện popup Rejoin!)
+            if (!string.IsNullOrEmpty(LobbySessionContext.HostDisconnectedPopupMessage))
+            {
+                DrawHostDisconnectedModal(LobbySessionContext.HostDisconnectedPopupMessage);
+                return;
+            }
+
+            // 3. Khi đang trong phòng: nút CÔNG KHAI/RIÊNG TƯ (Host) + 2 thẻ chọn vai + popup đổi vai
             if (!string.IsNullOrEmpty(m_CurrentLobbyId))
             {
                 if (m_IsHost)
@@ -203,16 +265,49 @@ namespace Blocks.Gameplay.Core
 
                 DrawPedestalChooseButtons();
 
-                // Nếu Client đang trong phòng mà trận đang InGame nhưng CHƯA bấm đồng ý Tiếp tục -> hiện popup hỏi xác nhận!
-                if (!m_IsHost && m_LobbyStatus == "InGame" && !m_UserApprovedRejoin)
+                // Chỉ hiện popup "TIẾP TỤC TRẬN ĐẤU?" khi Host vẫn sống (!AutoJoinSuppressed) và Client chưa bấm đồng ý
+                if (!m_IsHost && m_LobbyStatus == "InGame" && !m_UserApprovedRejoin && !LobbySessionContext.AutoJoinSuppressed)
                 {
                     DrawRejoinConfirmationModal(m_CurrentLobbyCode, isAlreadyInRoom: true);
                 }
             }
-            else if (!m_DismissedSavedRejoinPopup && LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
+            else if (!m_DismissedSavedRejoinPopup && !LobbySessionContext.AutoJoinSuppressed)
             {
-                // Nếu người chơi bị văng về màn chính lúc mất mạng -> hiện popup hỏi có muốn tiếp tục trận đấu cũ không!
-                DrawRejoinConfirmationModal(savedRejoinCode, isAlreadyInRoom: false);
+                string rejoinCode = null;
+                if (LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
+                    rejoinCode = savedRejoinCode;
+                else if (!string.IsNullOrEmpty(m_CrossDeviceRejoinCode))
+                    rejoinCode = m_CrossDeviceRejoinCode;
+
+                if (!string.IsNullOrEmpty(rejoinCode))
+                {
+                    // Nếu chính Client bị văng về màn chính (hoặc đăng nhập từ máy khác) -> hiện popup hỏi có muốn tiếp tục trận đấu cũ không!
+                    DrawRejoinConfirmationModal(rejoinCode, isAlreadyInRoom: false);
+                }
+            }
+        }
+
+        private void DrawHostDisconnectedModal(string message)
+        {
+            const float w = 500f;
+            const float h = 166f;
+            Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+
+            Color old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.60f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = old;
+
+            DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.97f), new Color(1f, 0.42f, 0.35f, 0.98f), 2f);
+            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), "CHỦ PHÒNG ĐÃ MẤT KẾT NỐI", m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 18, r.y + 44, r.width - 36, 56), message, m_HudBodyStyle);
+
+            const float btnW = 180f;
+            const float btnH = 34f;
+            if (GUI.Button(new Rect(r.x + (r.width - btnW) * 0.5f, r.y + 112f, btnW, btnH), "ĐÃ HIỂU", m_GoldBtnStyle))
+            {
+                LobbySessionContext.HostDisconnectedPopupMessage = null;
+                UISoundManager.PlayClick();
             }
         }
 
@@ -252,6 +347,8 @@ namespace Blocks.Gameplay.Core
                     LobbySessionContext.IsRejoiningMatch = true;
                     LobbySessionContext.AutoJoinSuppressed = false;
                     LobbySessionContext.AutoJoinFailures = 0;
+                    m_CrossDeviceRejoinCode = null;
+                    m_CrossDeviceRejoinSessionId = null;
                     if (isAlreadyInRoom)
                         ShowToast("Đang kết nối lại vào trận đang chơi...");
                     else
@@ -272,9 +369,18 @@ namespace Blocks.Gameplay.Core
             m_DeclineRejoinBusy = true;
             m_DismissedSavedRejoinPopup = true;
             m_UserApprovedRejoin = false;
+            string crossDeviceSessionId = m_CrossDeviceRejoinSessionId;
+            m_CrossDeviceRejoinCode = null;
+            m_CrossDeviceRejoinSessionId = null;
             LobbySessionContext.ForgetRejoin();
             LobbySessionContext.AutoJoinSuppressed = true;
             ShowToast("Đã chọn không tiếp tục — đang báo cho đồng đội biết...");
+
+            if (!string.IsNullOrEmpty(crossDeviceSessionId) && ApiClient.IsLoggedIn)
+            {
+                try { await ApiClient.PostAsync($"/game/sessions/{crossDeviceSessionId}/leave", "{}"); }
+                catch { }
+            }
 
             try
             {

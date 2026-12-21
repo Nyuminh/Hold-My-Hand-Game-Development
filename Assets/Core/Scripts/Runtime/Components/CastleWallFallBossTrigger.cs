@@ -35,6 +35,36 @@ namespace Blocks.Gameplay.Core
         private Quaternion originalBossRot;
 
         private bool HasAuthority => NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening || IsServer;
+        private float nextAmbushAllowedAt;
+
+        /// <summary>Danh sách người chơi còn sống (chạy được cả khi chơi offline, không chỉ khi đã có Netcode).</summary>
+        private static IEnumerable<CorePlayerManager> AlivePlayers()
+        {
+            var net = NetworkManager.Singleton;
+            if (net != null && net.IsListening)
+            {
+                foreach (var p in LevelTwoActors.All) yield return p;
+                yield break;
+            }
+            foreach (var p in Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None))
+                if (p != null && LevelOnePlayer.IsAlive(p)) yield return p;
+        }
+
+        private bool IsOutsideFortressWorld(Vector3 worldPos)
+        {
+            if (fortressTransform == null) return false;
+            Vector3 localPos = fortressTransform.InverseTransformPoint(worldPos);
+            bool outsideXZ = Mathf.Abs(localPos.x) > 3.32f || Mathf.Abs(localPos.z) > 3.02f;
+            return outsideXZ && localPos.y < 0.55f;
+        }
+
+        private bool IsCourtyardPhaseActive()
+        {
+            var q = quest != null ? quest : CastleCourtyardQuestManager.Instance;
+            if (q != null && q.CurrentStep >= CourtyardQuestStep.RearGateUnlocked) return false;
+            if (q != null && q.CurrentStep >= CourtyardQuestStep.TalkToFrontGuard) return true;
+            return boss != null && boss.State == ChaseState.Stopped;
+        }
 
         private void Awake()
         {
@@ -70,30 +100,17 @@ namespace Blocks.Gameplay.Core
             }
 
             // Fail-safe perimeter check for any alive player landing outside the castle walls during Phase 2
-            if (HasAuthority && !isAmbushing)
+            if (HasAuthority && !isAmbushing && Time.time >= nextAmbushAllowedAt)
             {
                 EnsureReferences();
-                var q = quest != null ? quest : CastleCourtyardQuestManager.Instance;
-                
-                // PHASE ISOLATION: Only active in Phase 2 during courtyard quest
-                if (q != null && q.CurrentStep >= CourtyardQuestStep.TalkToFrontGuard && q.CurrentStep < CourtyardQuestStep.RearGateUnlocked)
+                if (IsCourtyardPhaseActive() && fortressTransform != null)
                 {
-                    if (fortressTransform != null)
+                    foreach (var p in AlivePlayers())
                     {
-                        foreach (var p in LevelTwoActors.All)
+                        if (p != null && LevelOnePlayer.IsAlive(p) && IsOutsideFortressWorld(p.transform.position))
                         {
-                            if (p != null && LevelOnePlayer.IsAlive(p))
-                            {
-                                Vector3 localPos = fortressTransform.InverseTransformPoint(p.transform.position);
-                                // Sân thành: local X: [-3.32, 3.32], local Z: [-3.02, 3.02].
-                                // Sàn đi bộ trên tường: local Y >= 0.40f. Mặt đất bên ngoài: local Y < 0.35f.
-                                bool isOutsideFortress = (Mathf.Abs(localPos.x) > 3.32f || Mathf.Abs(localPos.z) > 3.02f);
-                                if (isOutsideFortress && localPos.y < 0.35f)
-                                {
-                                    TriggerAmbush(p);
-                                    break;
-                                }
-                            }
+                            TriggerAmbush(p);
+                            break;
                         }
                     }
                 }
@@ -102,13 +119,10 @@ namespace Blocks.Gameplay.Core
 
         private void OnTriggerEnter(Collider other)
         {
-            if (!HasAuthority || isAmbushing) return;
+            if (!HasAuthority || isAmbushing || Time.time < nextAmbushAllowedAt) return;
 
             EnsureReferences();
-            var q = quest != null ? quest : CastleCourtyardQuestManager.Instance;
-
-            // PHASE ISOLATION: In Phase 1 (forest chase, CurrentStep == NotStarted), ignore completely!
-            if (q == null || q.CurrentStep < CourtyardQuestStep.TalkToFrontGuard || q.CurrentStep >= CourtyardQuestStep.RearGateUnlocked)
+            if (!IsCourtyardPhaseActive())
                 return;
 
             var player = other.GetComponentInParent<CorePlayerManager>();
@@ -292,12 +306,16 @@ namespace Blocks.Gameplay.Core
             ShowDeathNoticeLocal("QUÁI VẬT ĐÃ PHÁT HIỆN KẺ RƠI RA NGOÀI THÀNH!", 3.5f);
 
             int currentWpIndex = 0;
-            float timeout = 14f;
+            float timeout = 22f;
             bool caught = false;
 
             while (timeout > 0f)
             {
                 timeout -= Time.deltaTime;
+
+                // Nếu nạn nhân đã trèo lại vào trong thành thì dừng rượt (sau 1.5s để tránh nhiễu lúc vừa rơi)
+                if (timeout < 20.5f && victim != null && LevelOnePlayer.IsAlive(victim) && !IsOutsideFortressWorld(victim.transform.position))
+                    break;
 
                 // Determine target position: waypoints first, then directly to victim
                 Vector3 targetPos;
@@ -327,7 +345,8 @@ namespace Blocks.Gameplay.Core
                     visual.rotation = Quaternion.Slerp(visual.rotation, Quaternion.LookRotation(dir.normalized), Time.deltaTime * 14f);
                 }
 
-                visual.position = Vector3.MoveTowards(visual.position, targetPos, LevelTuning.Get("castleBossChargeSpeed", bossChargeSpeed) * Time.deltaTime);
+                float speed = Mathf.Max(22f, LevelTuning.Get("castleBossChargeSpeed", bossChargeSpeed));
+                visual.position = Vector3.MoveTowards(visual.position, targetPos, speed * Time.deltaTime);
 
                 // Elimination check (Server authoritatively verifies distance to victim)
                 Vector3 victimPos = victim != null ? victim.transform.position : targetPos;
@@ -343,13 +362,16 @@ namespace Blocks.Gameplay.Core
                 yield return null;
             }
 
-            if (HasAuthority && caught)
+            nextAmbushAllowedAt = Time.time + 3f;
+            if (HasAuthority)
             {
-                ShowDeathNoticeRpc("BẠN ĐÃ RƠI RA NGOÀI THÀNH VÀ BỊ QUÁI VẬT TIÊU DIỆT!\nĐang hồi sinh tại Sân Thành...", 3.5f);
-                boss.EliminateAndRespawnTeam(4);
-
-                yield return new WaitForSeconds(3.0f);
-
+                if (caught)
+                {
+                    ShowDeathNoticeRpc("BẠN ĐÃ RƠI RA NGOÀI THÀNH VÀ BỊ QUÁI VẬT TIÊU DIỆT!\nĐang hồi sinh tại Sân Thành...", 3.5f);
+                    boss.EliminateAndRespawnTeam(4);
+                    yield return new WaitForSeconds(3.0f);
+                }
+                // LUÔN kết thúc rượt (kể cả khi hết giờ chưa bắt được) để lần rơi sau Boss vẫn rượt tiếp!
                 EndAmbush();
             }
         }
