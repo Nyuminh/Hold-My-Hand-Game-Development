@@ -77,6 +77,8 @@ namespace Blocks.Gameplay.Core
             m_GuestName = null;
             m_LobbyStatus = StatusWaiting;
             m_IsRoomPublic = true;
+            m_UserApprovedRejoin = false;
+            m_DismissedSavedRejoinPopup = false;
             ResetRoleSwapState();
             m_NoticeFeed?.Clear();
         }
@@ -131,6 +133,12 @@ namespace Blocks.Gameplay.Core
             m_GuestReady = m_HasGuest && IsPlayerReady(lobby, guestId, m_ReadySignature);
             m_GuestName = m_HasGuest ? ResolveLobbyDisplayName(guestId) : null;
             m_LobbyStatus = string.IsNullOrEmpty(roles.status) ? StatusWaiting : roles.status;
+            // Nếu người chơi đang ở sẵn trong phòng lúc Waiting/Starting rồi Host bấm Bắt đầu -> vào thẳng trận, không hiện popup Rejoin
+            if (m_LobbyStatus == StatusWaiting || m_LobbyStatus == StatusStarting)
+            {
+                m_UserApprovedRejoin = true;
+                LobbySessionContext.IsRejoiningMatch = false;
+            }
 
             int level = CampaignProgress.Level(LobbyValue(lobby, "campaignScene"));
             if (level == 0) level = 1;

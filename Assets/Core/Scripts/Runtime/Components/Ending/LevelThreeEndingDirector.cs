@@ -28,6 +28,8 @@ namespace Blocks.Gameplay.Core
         bool previousFog;
         Light directional;
         bool directionalWasEnabled;
+        AudioSource endingMusicSource;
+        bool suppressedMusicDirector;
 
         public bool HasStarted => started.Value;
 
@@ -79,6 +81,7 @@ namespace Blocks.Gameplay.Core
                 while (NetworkManager.Singleton.ServerTime.Time < serverStartTime) yield return null;
 
             LockLocalInput();
+            StartEndingMusic();
             if (overlay == null) overlay = EndingTransitionOverlay.Create(transform);
             overlay.Bind(ReturnToLobby, Replay);
             if (stage == null) stage = MemoryVoidStage.Create();
@@ -138,6 +141,7 @@ namespace Blocks.Gameplay.Core
         void ShowCredits()
         {
             showingCredits = true; replaying = false; skipRequested = false;
+            StopEndingMusic();
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
             overlay.SetSubtitle(string.Empty, 0); overlay.SetSkipVisible(false);
             StartCoroutine(FadeCredits());
@@ -158,6 +162,7 @@ namespace Blocks.Gameplay.Core
         {
             if (replaying || stage == null) return;
             replaying = true; showingCredits = false; skipRequested = false;
+            StartEndingMusic();
             overlay.ShowCredits(false); overlay.SetSkipVisible(true); stage.ResetPresentation();
             if (sequence != null) StopCoroutine(sequence);
             sequence = StartCoroutine(ReplaySequence());
@@ -170,6 +175,10 @@ namespace Blocks.Gameplay.Core
 
         void Update()
         {
+            if (endingMusicSource != null && endingMusicSource.isPlaying)
+            {
+                endingMusicSource.volume = LobbyMusicPlayer.Muted ? 0f : LobbyMusicPlayer.UserVolume;
+            }
             if (sequence == null || showingCredits) return;
             bool pressed = false;
             try { pressed = Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Escape); }
@@ -203,14 +212,56 @@ namespace Blocks.Gameplay.Core
 
         void ReturnToLobby()
         {
+            StopEndingMusic();
             var menu = InGameEscapeMenuManager.EnsureInstanceInScene();
             if (menu != null) { menu.ReturnToLobby(); return; }
             if (NetworkManager.Singleton != null) NetworkManager.Singleton.Shutdown();
             if (Application.CanStreamedLevelBeLoaded("Lobby")) SceneManager.LoadScene("Lobby");
         }
 
+        void StartEndingMusic()
+        {
+            var config = CutsceneAudioConfig.Load();
+            var clip = config != null ? config.endingMusic : null;
+            if (clip == null) return;
+
+            if (MusicDirector.Instance != null)
+            {
+                MusicDirector.Instance.SetCutsceneSuppressed(true);
+                suppressedMusicDirector = true;
+            }
+
+            if (endingMusicSource == null)
+            {
+                endingMusicSource = gameObject.AddComponent<AudioSource>();
+                endingMusicSource.playOnAwake = false;
+                endingMusicSource.loop = true;
+                endingMusicSource.spatialBlend = 0f;
+            }
+            endingMusicSource.clip = clip;
+            endingMusicSource.volume = LobbyMusicPlayer.Muted ? 0f : LobbyMusicPlayer.UserVolume;
+            endingMusicSource.Play();
+        }
+
+        void StopEndingMusic()
+        {
+            if (endingMusicSource != null && endingMusicSource.isPlaying)
+            {
+                endingMusicSource.Stop();
+            }
+            if (suppressedMusicDirector)
+            {
+                suppressedMusicDirector = false;
+                if (MusicDirector.Instance != null)
+                {
+                    MusicDirector.Instance.SetCutsceneSuppressed(false);
+                }
+            }
+        }
+
         public override void OnDestroy()
         {
+            StopEndingMusic();
             IsEndingActive = false;
             if (savedFog) RenderSettings.fog = previousFog;
             if (directional != null) directional.enabled = directionalWasEnabled;

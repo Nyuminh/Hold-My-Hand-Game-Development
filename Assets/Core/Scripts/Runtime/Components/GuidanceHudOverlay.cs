@@ -27,9 +27,12 @@ namespace Blocks.Gameplay.Core
         string lastObjective;
         float objectiveChangedAt = -10f;
 
+        public static float ObjectiveBannerBottomScreenPx { get; private set; }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Install()
         {
+            ObjectiveBannerBottomScreenPx = 0f;
             var overlay = new GameObject("Guidance HUD").AddComponent<GuidanceHudOverlay>();
             DontDestroyOnLoad(overlay.gameObject);
         }
@@ -45,11 +48,16 @@ namespace Blocks.Gameplay.Core
         void OnGUI()
         {
             if (Event.current.type != EventType.Repaint) return;
-            if (!CanDraw(out var hud)) return;
+            if (!CanDraw(out var hud))
+            {
+                ObjectiveBannerBottomScreenPx = 0f;
+                return;
+            }
             GUI.depth = -900;
             EnsureStyles();
 
             if (hud.IsUnifiedQuestCardEnabled) DrawObjective();
+            else ObjectiveBannerBottomScreenPx = 0f;
             DrawWorldPrompts();
         }
 
@@ -87,7 +95,12 @@ namespace Blocks.Gameplay.Core
         void DrawObjective()
         {
             string objective = GameplayHudRouter.GetObjective();
-            if (string.IsNullOrEmpty(objective)) { lastObjective = null; return; }
+            if (string.IsNullOrEmpty(objective))
+            {
+                lastObjective = null;
+                ObjectiveBannerBottomScreenPx = 0f;
+                return;
+            }
             if (objective != lastObjective)
             {
                 lastObjective = objective;
@@ -95,8 +108,8 @@ namespace Blocks.Gameplay.Core
             }
 
             float s = Scale;
-            // The red alert banner owns the top-centre slot; sit just below it while it is visible.
-            float top = (string.IsNullOrEmpty(GameplayHudRouter.GetRedAlert()) ? 16f : 92f) * s;
+            // Objective banner stays anchored at top-center; CoreHUD places any red alert banner directly below it.
+            float top = 16f * s;
             float maxWidth = Mathf.Min(720f * s, Screen.width - 2f * 350f * s); // keep clear of the top-right quest card
             maxWidth = Mathf.Max(maxWidth, 320f * s);
 
@@ -113,6 +126,7 @@ namespace Blocks.Gameplay.Core
             float flash = age < ObjectiveFlashSeconds ? 1f - age / ObjectiveFlashSeconds : 0f;
 
             var rect = new Rect((Screen.width - width) * 0.5f, top - (1f - appear) * 12f * s, width, height);
+            ObjectiveBannerBottomScreenPx = top + height;
             var old = GUI.color;
             GUI.color = new Color(1f, 1f, 1f, appear);
             Fill(rect, PanelColor);
