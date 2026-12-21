@@ -52,6 +52,12 @@ namespace Blocks.Gameplay.Core
         private float m_SilenceUntil;
         private float m_SilenceGain = 1f;
         private float m_SilenceRecover = 1f;
+        private bool m_CutsceneSuppressed;
+
+        public void SetCutsceneSuppressed(bool suppressed)
+        {
+            m_CutsceneSuppressed = suppressed;
+        }
 
         /// <summary>Cue đang phát (null nếu im lặng).</summary>
         public MusicCue CurrentCue => m_Decks[m_Active].Cue;
@@ -160,7 +166,7 @@ namespace Blocks.Gameplay.Core
                 m_SilenceGain = Mathf.MoveTowards(m_SilenceGain, 1f, dt / m_SilenceRecover);
 
             float user = LobbyMusicPlayer.Muted ? 0f : LobbyMusicPlayer.UserVolume;
-            float global = user * m_DuckGain * m_SilenceGain;
+            float global = user * m_DuckGain * m_SilenceGain * (m_CutsceneSuppressed ? 0f : 1f);
 
             foreach (var deck in m_Decks)
             {

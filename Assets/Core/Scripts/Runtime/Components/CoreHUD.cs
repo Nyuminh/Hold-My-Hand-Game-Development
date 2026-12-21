@@ -711,7 +711,7 @@ namespace Blocks.Gameplay.Core
                 m_NotificationContainer.style.display = IsUnifiedQuestCardEnabled ? DisplayStyle.None : DisplayStyle.Flex;
             }
 
-            // 1. Top-Center Critical Red Alert Banner
+            // 1. Top-Center Critical Red Alert Banner (positioned right below GuidanceHudOverlay objective banner if visible)
             if (m_CriticalAlertBanner != null && m_CriticalAlertLabel != null)
             {
                 string alert = showRedBanner ? GameplayHudRouter.GetRedAlert() : null;
@@ -721,6 +721,24 @@ namespace Blocks.Gameplay.Core
                 }
                 else
                 {
+                    float objBottomPx = GuidanceHudOverlay.ObjectiveBannerBottomScreenPx;
+                    if (objBottomPx > 0f)
+                    {
+                        float gapPx = 10f * Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+                        float targetScreenY = objBottomPx + gapPx;
+                        float panelHeight = m_UIDocument != null && m_UIDocument.rootVisualElement != null
+                            ? m_UIDocument.rootVisualElement.layout.height
+                            : 0f;
+                        float topInPanel = (panelHeight > 1f && Screen.height > 0)
+                            ? (targetScreenY * panelHeight / Screen.height)
+                            : targetScreenY;
+                        m_CriticalAlertBanner.style.top = topInPanel;
+                    }
+                    else
+                    {
+                        m_CriticalAlertBanner.style.top = 16f;
+                    }
+
                     m_CriticalAlertLabel.text = alert;
                     m_CriticalAlertBanner.style.display = DisplayStyle.Flex;
                 }
