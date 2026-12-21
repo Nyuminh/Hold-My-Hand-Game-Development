@@ -66,11 +66,17 @@ namespace Blocks.Gameplay.Core
         private string m_Banner;
         private float m_BannerUntil;
 
+        // Form "Báo lỗi cho Mod": người chơi tự mô tả sự cố trước khi gửi.
+        private const int MaxModReportLength = 500;
+        private const string ModReportControlName = "CoopModReportText";
+        private bool m_ReportFormOpen, m_ReportFocusPending, m_ReportEmptyHint;
+        private string m_ReportText = string.Empty;
+
         private NetworkManager m_Net;
         private CustomMessagingManager m_Messaging;
         private NetworkSceneManager m_SceneManager;
 
-        private GUIStyle m_TitleStyle, m_BodyStyle, m_ButtonStyle, m_BannerStyle;
+        private GUIStyle m_TitleStyle, m_BodyStyle, m_ButtonStyle, m_BannerStyle, m_TextAreaStyle, m_HintStyle;
 
         /// <summary>Đã từng chơi cùng người kia trong lần kết nối này (đã qua phòng chờ).</summary>
         public bool HadPartner => m_State != LinkState.Connecting;
@@ -279,8 +285,19 @@ namespace Blocks.Gameplay.Core
 
         private void Enter(LinkState state)
         {
+            // Popup sắp đóng (nối lại được / đổi trạng thái) mà form đang có mô tả: gửi luôn, không làm mất nội dung đã gõ.
+            if (m_ReportFormOpen) SubmitModReport();
+
             m_State = state;
             m_StateSince = Time.realtimeSinceStartup;
+
+            // Mỗi lần popup mất kết nối mở ra là một sự cố mới: đóng form và cho phép báo lỗi lại.
+            m_ReportFormOpen = false;
+            m_ReportFocusPending = false;
+            m_ReportEmptyHint = false;
+            m_ReportText = string.Empty;
+            if (state == LinkState.HostLost || state == LinkState.PartnerLost)
+                m_ModReportSent = false;
         }
 
         private void UpdateHost(NetworkManager net, float now)
@@ -335,7 +352,6 @@ namespace Blocks.Gameplay.Core
         private void EnterPartnerLost()
         {
             Enter(LinkState.PartnerLost);
-            m_ModReportSent = false;
             m_PartnerDeclinedRejoin = false;
             m_NextDeclinePollAt = Time.realtimeSinceStartup + 3f;
             SetPaused(true);
@@ -440,6 +456,9 @@ namespace Blocks.Gameplay.Core
         private void LeaveForLobby(string status, string lobbyNotice)
         {
             if (m_Leaving) return;
+            // Hết giờ chờ / về sảnh khi form báo lỗi còn mở: gửi phần mô tả đã gõ trước khi rời trận.
+            if (m_ReportFormOpen) SubmitModReport();
+            m_ReportFormOpen = false;
             m_Leaving = true;
             SetPaused(false);
             var menu = InGameEscapeMenuManager.EnsureInstanceInScene();
@@ -731,6 +750,12 @@ namespace Blocks.Gameplay.Core
                 fontSize = 20, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = true,
                 normal = { textColor = Color.white }
             };
+            m_TextAreaStyle = new GUIStyle(GUI.skin.textArea) { fontSize = 17, wordWrap = true, padding = new RectOffset(10, 10, 8, 8) };
+            m_HintStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 15, alignment = TextAnchor.MiddleLeft, wordWrap = true,
+                normal = { textColor = new Color(0.8f, 0.84f, 0.9f) }
+            };
         }
 
         private void OnGUI()
@@ -800,9 +825,16 @@ namespace Blocks.Gameplay.Core
             }
 
             GUI.Label(new Rect(panel.x + 20, panel.y + 18, panel.width - 40, 44), title, m_TitleStyle);
-            GUI.Label(new Rect(panel.x + 28, panel.y + 72, panel.width - 56, 195), body, m_BodyStyle);
 
             float btnY = panel.y + panel.height - 68;
+            if (m_ReportFormOpen)
+            {
+                DrawModReportForm(panel, btnY, roomCode);
+                return;
+            }
+
+            GUI.Label(new Rect(panel.x + 28, panel.y + 72, panel.width - 56, 195), body, m_BodyStyle);
+
             if (GUI.Button(new Rect(panel.x + 110, btnY, 220, 46), button, m_ButtonStyle))
             {
                 if (m_State == LinkState.PartnerLost)
@@ -819,11 +851,73 @@ namespace Blocks.Gameplay.Core
             GUI.enabled = !m_ModReportSent;
             if (GUI.Button(new Rect(panel.x + 360, btnY, 230, 46), reportLabel, m_ButtonStyle))
             {
-                m_ModReportSent = true;
-                Debug.LogError($"[MOD_SUPPORT_REPORT] user={ApiClient.Username} ({ApiClient.UserId}) | room={roomCode} | session={sessionId} | scene={SceneManager.GetActiveScene().name} | state={m_State} | ownNetDown={OwnNetworkDown}");
-                ShowBanner("Đã gửi báo cáo sự cố kèm mã phiên lên hệ thống Moderator!");
+                m_ReportFormOpen = true;
+                m_ReportFocusPending = true;
+                m_ReportEmptyHint = false;
             }
             GUI.enabled = true;
+        }
+
+        /// <summary>
+        /// Form mô tả sự cố thay cho phần nội dung popup. Bấm "Gửi báo cáo" sẽ ghi một dòng
+        /// [MOD_SUPPORT_REPORT] mức Error; ClientLogUploader đẩy dòng đó lên POST /api/game/logs.
+        /// </summary>
+        private void DrawModReportForm(Rect panel, float btnY, string roomCode)
+        {
+            float x = panel.x + 28, w = panel.width - 56;
+            GUI.Label(new Rect(x, panel.y + 66, w, 24),
+                $"Mô tả lỗi bạn gặp phải (phòng {roomCode} và mã phiên sẽ được đính kèm tự động):",
+                m_HintStyle);
+
+            GUI.SetNextControlName(ModReportControlName);
+            string typed = GUI.TextArea(new Rect(x, panel.y + 96, w, 150), m_ReportText ?? string.Empty, MaxModReportLength, m_TextAreaStyle);
+            if (typed != m_ReportText)
+            {
+                m_ReportText = typed;
+                m_ReportEmptyHint = false;
+            }
+            if (m_ReportFocusPending)
+            {
+                GUI.FocusControl(ModReportControlName);
+                m_ReportFocusPending = false;
+            }
+
+            string hint = m_ReportEmptyHint
+                ? "Vui lòng nhập mô tả sự cố trước khi gửi."
+                : $"{m_ReportText.Length}/{MaxModReportLength}";
+            GUI.Label(new Rect(x, panel.y + 250, w, 24), hint, m_HintStyle);
+
+            if (GUI.Button(new Rect(panel.x + 110, btnY, 220, 46), "Gửi báo cáo", m_ButtonStyle))
+            {
+                if (SubmitModReport()) GUI.FocusControl(null);
+                else m_ReportEmptyHint = true;
+            }
+
+            if (GUI.Button(new Rect(panel.x + 360, btnY, 230, 46), "Hủy", m_ButtonStyle))
+            {
+                m_ReportFormOpen = false;
+                m_ReportEmptyHint = false;
+                GUI.FocusControl(null);
+            }
+        }
+
+        /// <summary>Gửi báo cáo nếu đã có mô tả. Trả về false khi mô tả trống.</summary>
+        private bool SubmitModReport()
+        {
+            // Gộp về một dòng: Web Portal tách message theo " | " và "key=value".
+            string description = (m_ReportText ?? string.Empty)
+                .Replace("\r", " ").Replace("\n", " ").Replace("|", "/").Trim();
+            if (description.Length == 0) return false;
+
+            string roomCode = string.IsNullOrEmpty(LobbySessionContext.CurrentLobbyCode) ? "N/A" : LobbySessionContext.CurrentLobbyCode;
+            string sessionId = string.IsNullOrEmpty(MatchTracker.CurrentSessionId) ? "local" : MatchTracker.CurrentSessionId;
+
+            m_ModReportSent = true;
+            m_ReportFormOpen = false;
+            m_ReportText = string.Empty;
+            Debug.LogError($"[MOD_SUPPORT_REPORT] user={ApiClient.Username} ({ApiClient.UserId}) | room={roomCode} | session={sessionId} | scene={SceneManager.GetActiveScene().name} | state={m_State} | ownNetDown={OwnNetworkDown} | description={description}");
+            ShowBanner("Đã gửi báo cáo sự cố kèm mã phiên lên hệ thống Moderator!");
+            return true;
         }
 
         #endregion

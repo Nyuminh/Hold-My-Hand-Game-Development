@@ -297,7 +297,8 @@ namespace Blocks.Gameplay.Core
                 // Reset physics and play respawn effects when returning to life
                 if (newState == PlayerLifeState.Respawned || newState == PlayerLifeState.InitialSpawn)
                 {
-                    if (respawnSFX != null)
+                    // Only play the respawn sound on actual respawns, not on the initial spawn
+                    if (respawnSFX != null && newState == PlayerLifeState.Respawned)
                     {
                         CoreDirector.RequestAudio(respawnSFX)
                              .WithPosition(transform.position)
