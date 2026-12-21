@@ -217,6 +217,18 @@ namespace Blocks.Gameplay.Core
 
                 Debug.Log($"[Lobby3D] Signed in to Unity Services: {AuthenticationService.Instance.PlayerId}");
 
+                // Nếu quay về Lobby vì Chủ phòng đã bị văng -> rời khỏi phòng cũ đã chết ngay lập tức (không giữ Client kẹt trong phòng zombie!)
+                if (LobbySessionContext.LeaveLobbyOnReturn)
+                {
+                    LobbySessionContext.LeaveLobbyOnReturn = false;
+                    string deadLobbyId = LobbySessionContext.CurrentLobbyId;
+                    LobbySessionContext.Clear();
+                    if (!string.IsNullOrEmpty(deadLobbyId))
+                    {
+                        try { await LobbyService.Instance.RemovePlayerAsync(deadLobbyId, AuthenticationService.Instance.PlayerId); } catch { }
+                    }
+                }
+
                 // Tự động khôi phục phòng chờ nếu vừa từ trận đấu trở về sảnh
                 if (!string.IsNullOrEmpty(LobbySessionContext.CurrentLobbyId))
                 {

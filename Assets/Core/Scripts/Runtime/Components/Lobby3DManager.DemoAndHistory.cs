@@ -192,7 +192,14 @@ namespace Blocks.Gameplay.Core
 
             if (IsAnyLobbyOverlayOpen()) return;
 
-            // 2. Khi đang trong phòng: nút CÔNG KHAI/RIÊNG TƯ + KHÓA PHÒNG (Host) + 2 thẻ chọn vai + popup đổi vai
+            // 2. Popup thông báo rõ ràng khi Chủ phòng bị văng / thoát trận (ưu tiên hiển thị và KHÔNG hiện popup Rejoin!)
+            if (!string.IsNullOrEmpty(LobbySessionContext.HostDisconnectedPopupMessage))
+            {
+                DrawHostDisconnectedModal(LobbySessionContext.HostDisconnectedPopupMessage);
+                return;
+            }
+
+            // 3. Khi đang trong phòng: nút CÔNG KHAI/RIÊNG TƯ (Host) + 2 thẻ chọn vai + popup đổi vai
             if (!string.IsNullOrEmpty(m_CurrentLobbyId))
             {
                 if (m_IsHost)
@@ -203,16 +210,40 @@ namespace Blocks.Gameplay.Core
 
                 DrawPedestalChooseButtons();
 
-                // Nếu Client đang trong phòng mà trận đang InGame nhưng CHƯA bấm đồng ý Tiếp tục -> hiện popup hỏi xác nhận!
-                if (!m_IsHost && m_LobbyStatus == "InGame" && !m_UserApprovedRejoin)
+                // Chỉ hiện popup "TIẾP TỤC TRẬN ĐẤU?" khi Host vẫn sống (!AutoJoinSuppressed) và Client chưa bấm đồng ý
+                if (!m_IsHost && m_LobbyStatus == "InGame" && !m_UserApprovedRejoin && !LobbySessionContext.AutoJoinSuppressed)
                 {
                     DrawRejoinConfirmationModal(m_CurrentLobbyCode, isAlreadyInRoom: true);
                 }
             }
-            else if (!m_DismissedSavedRejoinPopup && LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
+            else if (!m_DismissedSavedRejoinPopup && !LobbySessionContext.AutoJoinSuppressed && LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
             {
-                // Nếu người chơi bị văng về màn chính lúc mất mạng -> hiện popup hỏi có muốn tiếp tục trận đấu cũ không!
+                // Nếu chính Client bị văng về màn chính lúc mất mạng -> hiện popup hỏi có muốn tiếp tục trận đấu cũ không!
                 DrawRejoinConfirmationModal(savedRejoinCode, isAlreadyInRoom: false);
+            }
+        }
+
+        private void DrawHostDisconnectedModal(string message)
+        {
+            const float w = 500f;
+            const float h = 166f;
+            Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+
+            Color old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.60f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = old;
+
+            DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.97f), new Color(1f, 0.42f, 0.35f, 0.98f), 2f);
+            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), "CHỦ PHÒNG ĐÃ MẤT KẾT NỐI", m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 18, r.y + 44, r.width - 36, 56), message, m_HudBodyStyle);
+
+            const float btnW = 180f;
+            const float btnH = 34f;
+            if (GUI.Button(new Rect(r.x + (r.width - btnW) * 0.5f, r.y + 112f, btnW, btnH), "ĐÃ HIỂU", m_GoldBtnStyle))
+            {
+                LobbySessionContext.HostDisconnectedPopupMessage = null;
+                UISoundManager.PlayClick();
             }
         }
 
