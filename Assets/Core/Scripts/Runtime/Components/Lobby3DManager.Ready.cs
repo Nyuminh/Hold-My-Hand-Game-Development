@@ -408,7 +408,7 @@ namespace Blocks.Gameplay.Core
                     return;
                 }
                 bool rolesComplete = !string.IsNullOrEmpty(m_ReadySignature);
-                bool canStart = !m_StartingGame && roomOpen && m_HasGuest && rolesComplete && m_GuestReady && CampaignProgress.Available(SelectedLevel);
+                bool canStart = !m_StartingGame && roomOpen && m_HasGuest && rolesComplete && m_GuestReady && CampaignProgress.PlayableFrom(SelectedLevel) > 0;
                 SetButtonText(m_PlayButton, !m_HasGuest ? "CHỜ NGƯỜI CHƠI" : !rolesComplete ? "CHỌN VAI TRƯỚC" : !m_GuestReady ? "CHỜ SẴN SÀNG" : "BẮT ĐẦU");
                 m_PlayButton.interactable = canStart;
                 SetButtonColor(m_PlayButton, canStart ? gold : new Color(1f, 1f, 1f, 0.1f));

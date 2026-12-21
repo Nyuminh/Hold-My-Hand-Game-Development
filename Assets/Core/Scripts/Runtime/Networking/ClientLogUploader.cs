@@ -9,9 +9,12 @@ using UnityEngine.SceneManagement;
 namespace Blocks.Gameplay.Core
 {
     /// <summary>
-    /// Tự động gom Unity Console logs (Log / Warning / Error / Exception / Assert) theo lô
-    /// và đẩy lên POST /api/game/logs để Moderator/Admin xem trên Web Portal
-    /// (/api/mod/logs và /api/mod/sessions/:sessionId/logs).
+    /// Gom theo lô và đẩy lên POST /api/game/logs để Moderator/Admin xem trên Web Portal
+    /// (/api/mod/logs và /api/mod/sessions/:sessionId/logs). Chỉ gửi 3 nhóm (trường category):
+    ///   Session    – sự kiện phòng / trận do ClientEventLog.Session ghi.
+    ///   Error      – Error / Exception / Assert của Console (bỏ nhiễu đã biết, gộp lỗi lặp lại 30 giây).
+    ///   Moderation – tín hiệu hành vi do ClientEventLog.Moderation ghi.
+    /// Debug.Log và Debug.LogWarning thông thường KHÔNG được gửi.
     ///
     /// Thiết kế an toàn:
     /// - Không gọi Debug.LogError khi upload lỗi để tránh vòng lặp vô hạn hoặc Error Pause.
@@ -30,6 +33,14 @@ namespace Blocks.Gameplay.Core
         private const int MaxMessageLength = 4000;
         private const int MaxStackLength = 8000;
         private const int MaxShortFieldLength = 64;
+        private const double DuplicateErrorWindowSec = 30;
+        private const int MaxDedupeKeys = 200;
+
+        /// <summary>Lỗi vô hại / nhiễu từ SDK bên thứ ba: không gửi cho Moderator.</summary>
+        private static readonly string[] s_NoisePatterns =
+        {
+            "[ClientLogUploader]", "/game/logs", "LogEOSRTC", "TickTracker", "LobbyMusicPlayer",
+        };
 
         private const string BrowserUserAgent =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -37,6 +48,8 @@ namespace Blocks.Gameplay.Core
         [Serializable]
         private class LogEntryDto
         {
+            public string category;
+            public string @event;
             public string level;
             public string message;
             public string stackTrace;
@@ -67,6 +80,7 @@ namespace Blocks.Gameplay.Core
         private static string s_AppVersion = string.Empty;
         private static bool s_Subscribed;
         private static bool s_UrgentFlush;
+        private static readonly Dictionary<string, DateTime> s_RecentErrors = new Dictionary<string, DateTime>();
 
         private bool m_IsUploading;
         private float m_NextAllowedUploadTime;
@@ -84,6 +98,7 @@ namespace Blocks.Gameplay.Core
             lock (s_Lock)
             {
                 s_Queue.Clear();
+                s_RecentErrors.Clear();
             }
 
             s_Instance = null;
@@ -121,20 +136,43 @@ namespace Blocks.Gameplay.Core
 
         private static void OnLogReceived(string condition, string stackTrace, LogType type)
         {
+            // Nhóm B: chỉ Error / Exception / Assert. Log & Warning thường không gửi.
+            if (type == LogType.Log || type == LogType.Warning) return;
             if (string.IsNullOrEmpty(condition)) return;
-            // Tránh vòng lặp log nếu bản thân uploader hoặc endpoint /game/logs phát sinh log.
-            if (condition.Contains("[ClientLogUploader]") || condition.Contains("/game/logs")) return;
+            for (int i = 0; i < s_NoisePatterns.Length; i++)
+                if (condition.Contains(s_NoisePatterns[i])) return;
+            if (IsDuplicateError(condition)) return;
 
-            bool includeStack = type != LogType.Log && !string.IsNullOrEmpty(stackTrace);
-            var entry = new LogEntryDto
+            bool includeStack = !string.IsNullOrEmpty(stackTrace);
+            Enqueue(new LogEntryDto
             {
+                category = ClientEventLog.CategoryError,
+                @event = ErrorEventName(condition, type),
                 level = MapLevel(type),
                 message = Truncate(condition, MaxMessageLength),
                 stackTrace = includeStack ? Truncate(stackTrace, MaxStackLength) : string.Empty,
                 scene = s_CurrentScene,
                 timestamp = DateTime.UtcNow.ToString("O"),
-            };
+            }, urgent: true);
+        }
 
+        /// <summary>Sự kiện nghiệp vụ từ ClientEventLog (Session / Error / Moderation).</summary>
+        internal static void EnqueueEvent(string category, string eventName, string level, string message)
+        {
+            Enqueue(new LogEntryDto
+            {
+                category = category,
+                @event = TrimShort(eventName),
+                level = level,
+                message = Truncate(message, MaxMessageLength),
+                stackTrace = string.Empty,
+                scene = s_CurrentScene,
+                timestamp = DateTime.UtcNow.ToString("O"),
+            }, urgent: category != ClientEventLog.CategorySession);
+        }
+
+        private static void Enqueue(LogEntryDto entry, bool urgent)
+        {
             string activeSessionId = MatchTracker.CurrentSessionId;
 
             lock (s_Lock)
@@ -148,12 +186,33 @@ namespace Blocks.Gameplay.Core
                     Entry = entry,
                 });
 
-                if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert ||
-                    s_Queue.Count >= ImmediateFlushThreshold)
-                {
+                if (urgent || s_Queue.Count >= ImmediateFlushThreshold)
                     s_UrgentFlush = true;
-                }
             }
+        }
+
+        /// <summary>Cùng một lỗi (vd. lỗi trong Update) chỉ gửi 1 lần mỗi 30 giây.</summary>
+        private static bool IsDuplicateError(string condition)
+        {
+            string key = condition.Length > 200 ? condition.Substring(0, 200) : condition;
+            DateTime now = DateTime.UtcNow;
+            lock (s_Lock)
+            {
+                if (s_RecentErrors.TryGetValue(key, out DateTime last) && (now - last).TotalSeconds < DuplicateErrorWindowSec)
+                    return true;
+                if (s_RecentErrors.Count >= MaxDedupeKeys) s_RecentErrors.Clear();
+                s_RecentErrors[key] = now;
+                return false;
+            }
+        }
+
+        private static string ErrorEventName(string condition, LogType type)
+        {
+            if (condition.StartsWith("[MOD_SUPPORT_REPORT]", StringComparison.Ordinal)) return "ModSupportReport";
+            if (condition.Contains("API Error [")) return "ApiError";
+            if (type == LogType.Exception) return "Exception";
+            if (type == LogType.Assert) return "AssertFailed";
+            return "Error";
         }
 
         private IEnumerator Start()

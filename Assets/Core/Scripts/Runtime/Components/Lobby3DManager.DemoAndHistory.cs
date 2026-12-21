@@ -18,6 +18,61 @@ namespace Blocks.Gameplay.Core
         private bool m_UserApprovedRejoin;
         private bool m_DeclineRejoinBusy;
         private bool m_DismissedSavedRejoinPopup;
+        private string m_CrossDeviceRejoinCode;
+        private string m_CrossDeviceRejoinSessionId;
+
+        [Serializable]
+        private class ActiveMatchHistoryItem
+        {
+            public string sessionId;
+            public string lobbyCode;
+            public string status;
+            public string startedAt;
+        }
+
+        [Serializable]
+        private class ActiveMatchHistoryPage
+        {
+            public ActiveMatchHistoryItem[] items;
+        }
+
+        /// <summary>
+        /// Khi đăng nhập trên thiết bị KHÁC (chưa có PlayerPrefs cục bộ), truy vấn API sẵn có
+        /// GET /api/game/me/matches?status=Active&limit=1 để phát hiện trận đang dở và hiện popup "TIẾP TỤC TRẬN ĐẤU?".
+        /// </summary>
+        private async Task CheckCrossDeviceActiveMatchAsync()
+        {
+            if (!ApiClient.IsLoggedIn || !string.IsNullOrEmpty(m_CurrentLobbyId) || m_DismissedSavedRejoinPopup) return;
+            try
+            {
+                string json = await ApiClient.GetAsync("/game/me/matches?status=Active&limit=1");
+                if (this == null || !string.IsNullOrEmpty(m_CurrentLobbyId) || m_DismissedSavedRejoinPopup) return;
+                if (string.IsNullOrEmpty(json)) return;
+
+                var page = JsonUtility.FromJson<ActiveMatchHistoryPage>(json);
+                if (page == null || page.items == null || page.items.Length == 0) return;
+
+                var active = page.items[0];
+                if (active == null || string.IsNullOrWhiteSpace(active.lobbyCode)) return;
+                if (!string.Equals(active.status, "Active", StringComparison.OrdinalIgnoreCase)) return;
+
+                // Bỏ qua trận treo quá cũ (> 2 giờ) để tránh hiện popup giả
+                if (!string.IsNullOrEmpty(active.startedAt) &&
+                    DateTime.TryParse(active.startedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out DateTime startedUtc))
+                {
+                    if ((DateTime.UtcNow - startedUtc.ToUniversalTime()).TotalHours > 2.0)
+                        return;
+                }
+
+                m_CrossDeviceRejoinCode = active.lobbyCode.Trim().ToUpperInvariant();
+                m_CrossDeviceRejoinSessionId = active.sessionId;
+                Debug.Log($"[Lobby3D] Phát hiện trận Active xuyên thiết bị: lobbyCode={m_CrossDeviceRejoinCode}, sessionId={m_CrossDeviceRejoinSessionId}");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Lobby3D] Không kiểm tra được trận Active xuyên thiết bị: {ex.Message}");
+            }
+        }
 
         private GUIStyle m_HudBoxStyle;
         private GUIStyle m_HudTitleStyle;
@@ -187,12 +242,19 @@ namespace Blocks.Gameplay.Core
             if (Application.internetReachability == NetworkReachability.NotReachable)
             {
                 GUI.Box(new Rect((Screen.width - 540f) * 0.5f, 88f, 540f, 34f),
-                    "MÁY ĐANG MẤT KẾT NỐI MẠNG! Vui lòng kiểm tra Wi-Fi / LAN.", m_OfflineBannerStyle);
+                    GameLocalization.Tr("MÁY ĐANG MẤT KẾT NỐI MẠNG! Vui lòng kiểm tra Wi-Fi / LAN."), m_OfflineBannerStyle);
             }
 
             if (IsAnyLobbyOverlayOpen()) return;
 
-            // 2. Khi đang trong phòng: nút CÔNG KHAI/RIÊNG TƯ + KHÓA PHÒNG (Host) + 2 thẻ chọn vai + popup đổi vai
+            // 2. Popup thông báo rõ ràng khi Chủ phòng bị văng / thoát trận (ưu tiên hiển thị và KHÔNG hiện popup Rejoin!)
+            if (!string.IsNullOrEmpty(LobbySessionContext.HostDisconnectedPopupMessage))
+            {
+                DrawHostDisconnectedModal(LobbySessionContext.HostDisconnectedPopupMessage);
+                return;
+            }
+
+            // 3. Khi đang trong phòng: nút CÔNG KHAI/RIÊNG TƯ (Host) + 2 thẻ chọn vai + popup đổi vai
             if (!string.IsNullOrEmpty(m_CurrentLobbyId))
             {
                 if (m_IsHost)
@@ -203,16 +265,49 @@ namespace Blocks.Gameplay.Core
 
                 DrawPedestalChooseButtons();
 
-                // Nếu Client đang trong phòng mà trận đang InGame nhưng CHƯA bấm đồng ý Tiếp tục -> hiện popup hỏi xác nhận!
-                if (!m_IsHost && m_LobbyStatus == "InGame" && !m_UserApprovedRejoin)
+                // Chỉ hiện popup "TIẾP TỤC TRẬN ĐẤU?" khi Host vẫn sống (!AutoJoinSuppressed) và Client chưa bấm đồng ý
+                if (!m_IsHost && m_LobbyStatus == "InGame" && !m_UserApprovedRejoin && !LobbySessionContext.AutoJoinSuppressed)
                 {
                     DrawRejoinConfirmationModal(m_CurrentLobbyCode, isAlreadyInRoom: true);
                 }
             }
-            else if (!m_DismissedSavedRejoinPopup && LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
+            else if (!m_DismissedSavedRejoinPopup && !LobbySessionContext.AutoJoinSuppressed)
             {
-                // Nếu người chơi bị văng về màn chính lúc mất mạng -> hiện popup hỏi có muốn tiếp tục trận đấu cũ không!
-                DrawRejoinConfirmationModal(savedRejoinCode, isAlreadyInRoom: false);
+                string rejoinCode = null;
+                if (LobbySessionContext.TryGetRejoin(out _, out string savedRejoinCode))
+                    rejoinCode = savedRejoinCode;
+                else if (!string.IsNullOrEmpty(m_CrossDeviceRejoinCode))
+                    rejoinCode = m_CrossDeviceRejoinCode;
+
+                if (!string.IsNullOrEmpty(rejoinCode))
+                {
+                    // Nếu chính Client bị văng về màn chính (hoặc đăng nhập từ máy khác) -> hiện popup hỏi có muốn tiếp tục trận đấu cũ không!
+                    DrawRejoinConfirmationModal(rejoinCode, isAlreadyInRoom: false);
+                }
+            }
+        }
+
+        private void DrawHostDisconnectedModal(string message)
+        {
+            const float w = 500f;
+            const float h = 166f;
+            Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+
+            Color old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.60f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = old;
+
+            DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.97f), new Color(1f, 0.42f, 0.35f, 0.98f), 2f);
+            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), GameLocalization.Tr("CHỦ PHÒNG ĐÃ MẤT KẾT NỐI"), m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 18, r.y + 44, r.width - 36, 56), GameLocalization.Tr(message), m_HudBodyStyle);
+
+            const float btnW = 180f;
+            const float btnH = 34f;
+            if (GUI.Button(new Rect(r.x + (r.width - btnW) * 0.5f, r.y + 112f, btnW, btnH), GameLocalization.Tr("ĐÃ HIỂU"), m_GoldBtnStyle))
+            {
+                LobbySessionContext.HostDisconnectedPopupMessage = null;
+                UISoundManager.PlayClick();
             }
         }
 
@@ -229,9 +324,9 @@ namespace Blocks.Gameplay.Core
             GUI.color = old;
 
             DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.97f), new Color(1f, 0.82f, 0.26f, 0.98f), 2f);
-            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), "TIẾP TỤC TRẬN ĐẤU?", m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), GameLocalization.Tr("TIẾP TỤC TRẬN ĐẤU?"), m_HudTitleStyle);
             GUI.Label(new Rect(r.x + 18, r.y + 42, r.width - 36, 46),
-                $"Phòng <b>{roomCode}</b> đang có trận đấu dở dang.\nBạn có muốn tiếp tục trận đấu này không?", m_HudBodyStyle);
+                GameLocalization.Tr($"Phòng <b>{roomCode}</b> đang có trận đấu dở dang.\nBạn có muốn tiếp tục trận đấu này không?"), m_HudBodyStyle);
 
             const float btnW = 192f;
             const float btnH = 34f;
@@ -240,7 +335,7 @@ namespace Blocks.Gameplay.Core
             float btnY = r.y + 100f;
 
             GUI.enabled = !m_RoomConnecting && !m_StartingGame && !m_DeclineRejoinBusy;
-            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), "TIẾP TỤC TRẬN ĐẤU", m_GoldBtnStyle))
+            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), GameLocalization.Tr("TIẾP TỤC TRẬN ĐẤU"), m_GoldBtnStyle))
             {
                 if (Application.internetReachability == NetworkReachability.NotReachable)
                 {
@@ -252,13 +347,15 @@ namespace Blocks.Gameplay.Core
                     LobbySessionContext.IsRejoiningMatch = true;
                     LobbySessionContext.AutoJoinSuppressed = false;
                     LobbySessionContext.AutoJoinFailures = 0;
+                    m_CrossDeviceRejoinCode = null;
+                    m_CrossDeviceRejoinSessionId = null;
                     if (isAlreadyInRoom)
                         ShowToast("Đang kết nối lại vào trận đang chơi...");
                     else
                         _ = JoinRoomByCodeAsync(roomCode);
                 }
             }
-            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), "KHÔNG TIẾP TỤC", m_LockBtnStyle))
+            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), GameLocalization.Tr("KHÔNG TIẾP TỤC"), m_LockBtnStyle))
             {
                 _ = DeclineRejoinAndNotifyHostAsync(roomCode, isAlreadyInRoom);
             }
@@ -272,9 +369,18 @@ namespace Blocks.Gameplay.Core
             m_DeclineRejoinBusy = true;
             m_DismissedSavedRejoinPopup = true;
             m_UserApprovedRejoin = false;
+            string crossDeviceSessionId = m_CrossDeviceRejoinSessionId;
+            m_CrossDeviceRejoinCode = null;
+            m_CrossDeviceRejoinSessionId = null;
             LobbySessionContext.ForgetRejoin();
             LobbySessionContext.AutoJoinSuppressed = true;
             ShowToast("Đã chọn không tiếp tục — đang báo cho đồng đội biết...");
+
+            if (!string.IsNullOrEmpty(crossDeviceSessionId) && ApiClient.IsLoggedIn)
+            {
+                try { await ApiClient.PostAsync($"/game/sessions/{crossDeviceSessionId}/leave", "{}"); }
+                catch { }
+            }
 
             try
             {
@@ -325,7 +431,7 @@ namespace Blocks.Gameplay.Core
             Rect r = new Rect((Screen.width - w) * 0.5f, y, w, h);
             DrawBorderedBox(r, new Color(0.08f, 0.11f, 0.18f, 0.96f), new Color(1f, 0.82f, 0.24f, 1f), 2f);
             GUI.enabled = !m_RoomConnecting && !m_StartingGame;
-            if (GUI.Button(new Rect(r.x + 4, r.y + 4, r.width - 8, r.height - 8), label, m_GoldBtnStyle))
+            if (GUI.Button(new Rect(r.x + 4, r.y + 4, r.width - 8, r.height - 8), GameLocalization.Tr(label), m_GoldBtnStyle))
             {
                 onClick?.Invoke();
             }
@@ -382,7 +488,7 @@ namespace Blocks.Gameplay.Core
             string pubLabel = m_IsRoomPublic ? "PHÒNG CÔNG KHAI (HIỆN TÌM PHÒNG)" : "PHÒNG RIÊNG TƯ (CHỈ VÀO BẰNG MÃ)";
             if (barW < 230f)
                 pubLabel = m_IsRoomPublic ? "CÔNG KHAI • TÌM PHÒNG" : "RIÊNG TƯ • CHỈ MÃ PHÒNG";
-            if (GUI.Button(pubRect, pubLabel, m_IsRoomPublic ? m_PublicBtnStyle : m_PrivateBtnStyle))
+            if (GUI.Button(pubRect, GameLocalization.Tr(pubLabel), m_IsRoomPublic ? m_PublicBtnStyle : m_PrivateBtnStyle))
             {
                 ToggleRoomPublicVisibility();
             }
@@ -400,11 +506,11 @@ namespace Blocks.Gameplay.Core
             Rect r = new Rect((Screen.width - w) * 0.5f, y, w, h);
 
             DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.96f), new Color(1f, 0.82f, 0.26f, 0.98f), 2f);
-            GUI.Label(new Rect(r.x + 12, r.y + 8, r.width - 24, 22), "YÊU CẦU ĐỔI VAI", m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 12, r.y + 8, r.width - 24, 22), GameLocalization.Tr("YÊU CẦU ĐỔI VAI"), m_HudTitleStyle);
 
             string who = string.IsNullOrEmpty(m_IncomingSwapReqName) ? "Đồng đội" : m_IncomingSwapReqName;
             GUI.Label(new Rect(r.x + 14, r.y + 32, r.width - 28, 24),
-                $"<b>{who}</b> muốn đổi vai (Ba ↔ Con) với bạn", m_HudBodyStyle);
+                GameLocalization.Tr($"<b>{who}</b> muốn đổi vai (Ba ↔ Con) với bạn"), m_HudBodyStyle);
 
             const float btnW = 148f;
             const float btnH = 28f;
@@ -413,11 +519,11 @@ namespace Blocks.Gameplay.Core
             float btnY = r.y + 64f;
 
             GUI.enabled = !m_SwapDecisionBusy && !m_StartingGame && !m_CountingDown;
-            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), "ĐỒNG Ý ĐỔI", m_GoldBtnStyle))
+            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), GameLocalization.Tr("ĐỒNG Ý ĐỔI"), m_GoldBtnStyle))
             {
                 _ = RespondToRoleSwapRequestAsync(true);
             }
-            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), "TỪ CHỐI", m_LockBtnStyle))
+            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), GameLocalization.Tr("TỪ CHỐI"), m_LockBtnStyle))
             {
                 _ = RespondToRoleSwapRequestAsync(false);
             }

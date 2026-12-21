@@ -147,7 +147,7 @@ namespace Blocks.Gameplay.Core
             var local = LocalPlayer();
             if (local == null) return;
             var style = new GUIStyle(GUI.skin.box) { fontSize = 18, alignment = TextAnchor.MiddleCenter, wordWrap = true };
-            GUI.Box(new Rect(Screen.width / 2f - 330, Screen.height - 125, 660, 70), Hint(local), style);
+            GUI.Box(new Rect(Screen.width / 2f - 330, Screen.height - 125, 660, 70), GameLocalization.Tr(Hint(local)), style);
         }
     }
 }

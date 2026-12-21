@@ -44,7 +44,12 @@ namespace Blocks.Gameplay.Core
         /// <summary>Đăng nhập bằng username/password, lưu JWT token.</summary>
         public static async Task<LoginResponseData> LoginAsync(string username, string password)
         {
-            var body = JsonUtility.ToJson(new LoginRequestData { username = username, password = password });
+            var body = JsonUtility.ToJson(new LoginRequestData
+            {
+                username = username,
+                password = password,
+                deviceId = SystemInfo.deviceUniqueIdentifier
+            });
             var json = await PostAsync("/auth/login", body, authenticated: false);
             var response = JsonUtility.FromJson<LoginResponseData>(json);
 
@@ -383,6 +388,8 @@ namespace Blocks.Gameplay.Core
             // Giả lập trình duyệt để vượt qua hệ thống chống Bot/DDoS (WAF) của Vercel
             request.SetRequestHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
 
+            ClientEventLog.NoteApiRequest(request.method, request.url);
+
             var tcs = new TaskCompletionSource<bool>();
             var operation = request.SendWebRequest();
             operation.completed += _ =>
@@ -419,6 +426,7 @@ namespace Blocks.Gameplay.Core
         {
             public string username;
             public string password;
+            public string deviceId;
         }
 
         [Serializable]

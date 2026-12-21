@@ -444,14 +444,14 @@ namespace Blocks.Gameplay.Core
             if (state.Value == ChaseState.Caught)
             {
                 GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.3f, 460, 65),
-                    "BOSS ĐÃ BẮT ĐƯỢC!\nBa và Con đang trở về checkpoint...");
+                    GameLocalization.Tr("BOSS ĐÃ BẮT ĐƯỢC!\nBa và Con đang trở về checkpoint..."));
                 return;
             }
             if (localOffRouteSince < 0f) return;
             float left = offRouteGrace - (Time.time - localOffRouteSince);
-            GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.22f, 460, 65), left > 0f
+            GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height * 0.22f, 460, 65), GameLocalization.Tr(left > 0f
                 ? $"BẠN ĐANG RA KHỎI ĐƯỜNG CHẠY!\nQuay lại ngay ({left:0.0}s)"
-                : "BẠN ĐANG MẤT MÁU!\nQuay lại đường chạy trước khi kiệt sức!");
+                : "BẠN ĐANG MẤT MÁU!\nQuay lại đường chạy trước khi kiệt sức!"));
         }
 
         private void OnDrawGizmosSelected()

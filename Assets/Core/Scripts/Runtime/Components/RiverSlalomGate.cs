@@ -58,7 +58,7 @@ namespace Blocks.Gameplay.Core
                     "Ba: nhấn Space để chèo. Con: A/D bẻ cần lái ngược hướng rẽ.");
                 return;
             }
-            GUI.Box(new Rect(20, 20, 590, 58), "Cổng phao " + gateNumber + "/3\nBa: nhấn Space để chèo. Con: A/D bẻ cần lái ngược hướng rẽ.");
+            GUI.Box(new Rect(20, 20, 590, 58), GameLocalization.Tr("Cổng phao " + gateNumber + "/3\nBa: nhấn Space để chèo. Con: A/D bẻ cần lái ngược hướng rẽ."));
         }
     }
 }

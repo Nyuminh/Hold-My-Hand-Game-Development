@@ -21,6 +21,7 @@ namespace Blocks.Gameplay.Core.QuestTools
             public string name;
             public Transform target;
             public Transform approach;
+            public Component quest;
             public int order;
         }
 
@@ -73,7 +74,7 @@ namespace Blocks.Gameplay.Core.QuestTools
                 {
                     var behaviour = component as Component;
                     if (behaviour == null || !behaviour.gameObject.scene.IsValid()) continue;
-                    Add(behaviour.transform, Kinds[k].label, behaviour.name, k * 100, Approach(behaviour));
+                    Add(behaviour.transform, Kinds[k].label, behaviour.name, k * 100, Approach(behaviour), behaviour);
                 }
             }
 
@@ -114,11 +115,27 @@ namespace Blocks.Gameplay.Core.QuestTools
                 case CastleGateClimaxManager gate: return gate.dadGrip;
                 case LevelThreeDrawbridgePulley pulley: return pulley.launch;
                 case DualAltarPortal altar: return altar.dadPad;
+                // Level 3 quest roots sit at their parent's origin (near the watchtower); the real geometry is in children.
+                case LevelThreeCryptCrawlGate crypt: return crypt.gate;
+                case CollapsingPlatform pillar: return pillar.stone;
                 default: return null;
             }
         }
 
-        private void Add(Transform target, string kind, string name, int order, Transform approach = null)
+        /// <summary>World position to land at, resolved at teleport time because some markers move (gates, pillars).</summary>
+        private static Vector3 ApproachPosition(QuestEntry entry, Transform point)
+        {
+            if (entry.quest is LevelThreeCryptCrawlGate crypt && crypt.gate != null)
+            {
+                // Stand in front of the gate on Dad's side (the approach side, opposite the lever), at floor level.
+                var p = crypt.gate.position - crypt.gate.forward * 2.5f;
+                if (crypt.lever != null) p.y = crypt.lever.position.y;
+                return p;
+            }
+            return point.position;
+        }
+
+        private void Add(Transform target, string kind, string name, int order, Transform approach = null, Component quest = null)
         {
             if (target == null) return;
             Entries.Add(new QuestEntry
@@ -128,6 +145,7 @@ namespace Blocks.Gameplay.Core.QuestTools
                 name = name,
                 target = target,
                 approach = approach != null ? approach : target,
+                quest = quest,
                 order = order
             });
         }
@@ -143,8 +161,9 @@ namespace Blocks.Gameplay.Core.QuestTools
                 return "Chưa có player local (đợi spawn xong rồi thử lại).";
             }
 
-            var point = entry.approach != null ? entry.approach : entry.target;
-            Vector3 landing = FindLanding(point.position);
+            var point = entry.approach != null && entry.approach.gameObject.activeInHierarchy ? entry.approach : entry.target;
+            Vector3 origin = ApproachPosition(entry, point);
+            Vector3 landing = FindLanding(origin);
             var movers = bringPartner ? LevelTwoActors.AllPlayers.Where(p => p != null && p.CoreMovement != null).ToList()
                                         : new List<CorePlayerManager> { local };
             if (!movers.Contains(local)) movers.Add(local);
@@ -152,7 +171,7 @@ namespace Blocks.Gameplay.Core.QuestTools
             foreach (var player in movers)
             {
                 float side = player == local ? 0f : (LevelOnePlayer.IsDad(player) ? -1.2f : 1.2f);
-                player.CoreMovement.RequestTeleport(FindLanding(point.position + point.right * side, landing.y));
+                player.CoreMovement.RequestTeleport(FindLanding(origin + point.right * side, landing.y));
             }
             return "Đã teleport " + movers.Count + " player tới: " + entry.name;
         }

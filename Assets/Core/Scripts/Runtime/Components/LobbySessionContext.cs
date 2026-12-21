@@ -20,6 +20,22 @@ namespace Blocks.Gameplay.Core
 
         private static CancellationTokenSource s_HeartbeatCts;
 
+        /// <summary>
+        /// Project tắt Domain Reload (Enter Play Mode Options) nên static + Task nền sống qua lần bấm Stop:
+        /// không dừng ở đây thì Editor cứ ping giữ phòng UGS mãi → "phòng ma" vẫn InGame dù trận đã hết.
+        /// Application.quitting chạy cả khi thoát Play Mode lẫn khi tắt bản build.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetOnPlayModeStart()
+        {
+            StopHeartbeat();
+            CurrentLobbyId = null;
+            CurrentLobbyCode = null;
+            IsHost = false;
+            Application.quitting -= StopHeartbeat;
+            Application.quitting += StopHeartbeat;
+        }
+
         // UGS Lobby allows ~1 GetLobby per second per player. Poll, keep-alive, Swap and Play used to
         // call it independently and collided -> 429 request_rate_limited. All reads go through here.
         private const double MinGetLobbySpacingSec = 1.1;
@@ -94,7 +110,7 @@ namespace Blocks.Gameplay.Core
         private static async Task HeartbeatRoutine(string lobbyId, CancellationToken ct)
         {
             Debug.Log($"[LobbySessionContext] Bắt đầu Host Heartbeat cho Lobby: {lobbyId}");
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && Application.isPlaying)
             {
                 int nextDelayMs = 15000;
                 try
@@ -130,7 +146,7 @@ namespace Blocks.Gameplay.Core
         private static async Task ClientKeepAliveRoutine(string lobbyId, CancellationToken ct)
         {
             Debug.Log($"[LobbySessionContext] Bắt đầu Client Keep-Alive cho Lobby: {lobbyId}");
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && Application.isPlaying)
             {
                 try
                 {
@@ -141,7 +157,7 @@ namespace Blocks.Gameplay.Core
                     break;
                 }
 
-                if (ct.IsCancellationRequested) break;
+                if (ct.IsCancellationRequested || !Application.isPlaying) break;
 
                 try
                 {
@@ -160,6 +176,7 @@ namespace Blocks.Gameplay.Core
 
         public static void Clear()
         {
+            if (!string.IsNullOrEmpty(CurrentLobbyCode)) ClientEventLog.Session("RoomLeft");
             StopHeartbeat();
             CurrentLobbyId = null;
             CurrentLobbyCode = null;
@@ -179,6 +196,12 @@ namespace Blocks.Gameplay.Core
 
         /// <summary>True khi người chơi vừa bấm "TIẾP TỤC TRẬN ĐẤU" để vào lại trận đang dở (bỏ qua cutscene mở màn).</summary>
         public static bool IsRejoiningMatch { get; set; }
+
+        /// <summary>Thông báo nổi bật hiện ở Lobby khi Chủ phòng bị văng/thoát trận (để Client biết rõ, không hiện popup Rejoin).</summary>
+        public static string HostDisconnectedPopupMessage { get; set; }
+
+        /// <summary>True khi Client cần rời khỏi phòng cũ đã chết ngay khi quay về Lobby (do Chủ phòng bị văng).</summary>
+        public static bool LeaveLobbyOnReturn { get; set; }
 
         /// <summary>Số lần tự vào lại liên tiếp thất bại (chưa từng gặp được chủ phòng).</summary>
         public static int AutoJoinFailures { get; set; }

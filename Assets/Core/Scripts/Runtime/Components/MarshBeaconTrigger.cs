@@ -186,7 +186,7 @@ namespace Blocks.Gameplay.Core
             size.x = Mathf.Min(size.x + 28f, Screen.width - 20f);
             size.y = Mathf.Max(size.y + 12f, 38f);
             GUI.Box(new Rect(Mathf.Clamp(screen.x - size.x * 0.5f, 10f, Screen.width - size.x - 10f),
-                Screen.height - screen.y - size.y * 0.5f, size.x, size.y), message, hintStyle);
+                Screen.height - screen.y - size.y * 0.5f, size.x, size.y), GameLocalization.Tr(message), hintStyle);
         }
 
         public static void DrawObjective(string message)
@@ -209,7 +209,7 @@ namespace Blocks.Gameplay.Core
             };
             objectiveStyle.normal.textColor = Color.white;
             float width = Mathf.Min(1000f, Screen.width - 40f);
-            GUI.Box(new Rect((Screen.width - width) * 0.5f, 18f, width, 66f), message, objectiveStyle);
+            GUI.Box(new Rect((Screen.width - width) * 0.5f, 18f, width, 66f), GameLocalization.Tr(message), objectiveStyle);
         }
     }
 }

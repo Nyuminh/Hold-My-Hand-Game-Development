@@ -217,6 +217,18 @@ namespace Blocks.Gameplay.Core
 
                 Debug.Log($"[Lobby3D] Signed in to Unity Services: {AuthenticationService.Instance.PlayerId}");
 
+                // Nếu quay về Lobby vì Chủ phòng đã bị văng -> rời khỏi phòng cũ đã chết ngay lập tức (không giữ Client kẹt trong phòng zombie!)
+                if (LobbySessionContext.LeaveLobbyOnReturn)
+                {
+                    LobbySessionContext.LeaveLobbyOnReturn = false;
+                    string deadLobbyId = LobbySessionContext.CurrentLobbyId;
+                    LobbySessionContext.Clear();
+                    if (!string.IsNullOrEmpty(deadLobbyId))
+                    {
+                        try { await LobbyService.Instance.RemovePlayerAsync(deadLobbyId, AuthenticationService.Instance.PlayerId); } catch { }
+                    }
+                }
+
                 // Tự động khôi phục phòng chờ nếu vừa từ trận đấu trở về sảnh
                 if (!string.IsNullOrEmpty(LobbySessionContext.CurrentLobbyId))
                 {
@@ -234,6 +246,10 @@ namespace Blocks.Gameplay.Core
                 else
                 {
                     ShowPendingConnectionNotice(null);
+                    if (ApiClient.IsLoggedIn && !LobbySessionContext.AutoJoinSuppressed && string.IsNullOrEmpty(LobbySessionContext.HostDisconnectedPopupMessage))
+                    {
+                        _ = CheckCrossDeviceActiveMatchAsync();
+                    }
                 }
 
                 // Tải trước chỉ số nhân vật từ backend để sẵn sàng trước khi vào scene
@@ -574,6 +590,7 @@ namespace Blocks.Gameplay.Core
 
             ShowMainButtons();
             SetupSocial();
+            SetupGiftInbox();
             SetupNotifications();
             UISoundManager.BindUGuiButtons(lobbyCanvas.transform);
         }
@@ -997,6 +1014,7 @@ namespace Blocks.Gameplay.Core
                 m_IsHost = true;
                 AmIDad = true; // Host tạo phòng mặc định đóng vai Ba
                 LobbySessionContext.SetCurrentLobby(lobby.Id, lobby.LobbyCode, true);
+                ClientEventLog.Session("RoomCreated");
 
                 Debug.Log($"[Lobby3D] Created Unity lobby: {lobby.LobbyCode}");
                 ApplyLobbyState(lobby);
@@ -1085,6 +1103,7 @@ namespace Blocks.Gameplay.Core
                 Debug.Log($"[ROOM_JOIN_AUDIT] SUCCESS | user={ApiClient.Username} ({ApiClient.UserId}) | code={lobby.LobbyCode} | players={lobby.Players?.Count ?? 0}/{lobby.MaxPlayers} | timeUtc={DateTime.UtcNow:O}");
                 HideJoinCodePanel();
                 ApplyLobbyState(lobby);
+                ClientEventLog.Session("RoomJoined", "players", $"{lobby.Players?.Count ?? 0}/{lobby.MaxPlayers}");
                 ShowLobbyButtons();
                 ReadCampaignSelection(lobby);
                 ReceiveChatMessages(lobby);
@@ -1181,6 +1200,7 @@ namespace Blocks.Gameplay.Core
                 var options = new UpdateLobbyOptions { Data = data };
                 lobby = await LobbyService.Instance.UpdateLobbyAsync(m_CurrentLobbyId, options);
                 AmIDad = (me == nextDad);
+                ClientEventLog.Session("RoleSwapped");
 
                 ApplyLobbyState(lobby);
                 UISoundManager.PlaySwapRole();
@@ -1414,7 +1434,7 @@ namespace Blocks.Gameplay.Core
             OpenSaveDialog(true, 230f);
             if (m_SaveNameInput != null)
             {
-                m_SaveNameInput.text = "Hành trình " + DateTime.Now.ToString("dd/MM HH:mm");
+                m_SaveNameInput.text = (GameLocalization.IsEnglish ? "Journey " : "Hành trình ") + DateTime.Now.ToString("dd/MM HH:mm");
                 m_SaveNameInput.ActivateInputField();
                 m_SaveNameInput.selectionAnchorPosition = 0;
                 m_SaveNameInput.selectionFocusPosition = m_SaveNameInput.text.Length;
@@ -1601,6 +1621,11 @@ namespace Blocks.Gameplay.Core
         private Dictionary<string, DataObject> CampaignLobbyData()
         {
             ResolveSelection(out int level, out int checkpoint);
+            return CampaignLobbyData(level, checkpoint);
+        }
+
+        private Dictionary<string, DataObject> CampaignLobbyData(int level, int checkpoint)
+        {
             return new Dictionary<string, DataObject>
             {
                 { "campaignScene", new DataObject(DataObject.VisibilityOptions.Member, CampaignProgress.Scene(level)) },
@@ -1615,8 +1640,9 @@ namespace Blocks.Gameplay.Core
             ResolveSelection(out int level, out int checkpoint);
             string name = SelectedSaveName;
             string head = string.IsNullOrEmpty(name) ? "" : "Phiên lưu: <b>" + name + "</b>\n";
+            int playable = CampaignProgress.PlayableFrom(level);
             m_LevelSelectionLabel.text = !CampaignProgress.Available(level) && CampaignProgress.Available(1)
-                ? head + "Màn " + level + " đang tạm tắt."
+                ? head + "Màn " + level + " đang tạm tắt." + (playable > 0 ? " Sẽ chơi Màn " + playable + "." : "")
                 : head + (m_IsHost ? "" : "Chủ phòng chơi: ") + CampaignProgress.Description(level, checkpoint);
         }
 
@@ -1658,8 +1684,15 @@ namespace Blocks.Gameplay.Core
                 await CampaignProgress.RefreshCatalog();
                 ResolveSelection(out int level, out int checkpoint);
                 if (!CampaignProgress.Available(level))
-                    throw new InvalidOperationException("Màn " + level + " đang tạm tắt.");
-                var data = CampaignLobbyData();
+                {
+                    // Mod đã tắt màn đang lưu: chuyển sang màn đang bật kế tiếp, chơi từ đầu màn.
+                    int next = CampaignProgress.PlayableFrom(level);
+                    if (next == 0) throw new InvalidOperationException("Màn " + level + " đang tạm tắt.");
+                    ShowToast("Màn " + level + " đang tạm tắt — chuyển sang Màn " + next + ".");
+                    level = next;
+                    checkpoint = 0;
+                }
+                var data = CampaignLobbyData(level, checkpoint);
                 data["status"] = new DataObject(DataObject.VisibilityOptions.Public, "InGame");
                 string lanIp = GetSelectedLanIp();
                 int activeMode = m_NetMode;
@@ -1813,6 +1846,7 @@ namespace Blocks.Gameplay.Core
             var message = new ChatMessage { id = Guid.NewGuid().ToString("N"), sender = sender ?? "Player", content = content };
             m_OwnChatMessages.Add(message);
             while (m_OwnChatMessages.Count > 5) m_OwnChatMessages.RemoveAt(0);
+            ClientEventLog.NoteChatSent();
             m_ChatSending = true;
             if (m_ChatSendButton != null) m_ChatSendButton.interactable = false;
             try

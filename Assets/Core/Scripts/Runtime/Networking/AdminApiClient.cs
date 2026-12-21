@@ -85,6 +85,138 @@ namespace Blocks.Gameplay.Core
             await ApiClient.DeleteAsync($"/admin/lobbies/{lobbyCode}");
         }
 
+        // ─── Unity Gaming Services Lobbies (qua Backend) ────────────
+
+        /// <summary>
+        /// Danh sách phòng UGS (public + private đã đăng ký) do Backend đọc bằng Service Account,
+        /// kèm trạng thái kết nối từng người chơi (Connected / Unstable / Disconnected / InLobby / Unknown).
+        /// </summary>
+        public static async Task<UgsLobbyList> GetUgsLobbiesAsync()
+        {
+            var json = await ApiClient.GetAsync("/admin/ugs/lobbies");
+            return JsonUtility.FromJson<UgsLobbyList>(json);
+        }
+
+        /// <summary>Chi tiết 1 phòng UGS kèm trạng thái kết nối.</summary>
+        public static async Task<UgsLobbyDto> GetUgsLobbyAsync(string lobbyId)
+        {
+            var json = await ApiClient.GetAsync("/admin/ugs/lobbies/" + Uri.EscapeDataString(lobbyId));
+            return JsonUtility.FromJson<UgsLobbyDto>(json);
+        }
+
+        /// <summary>Force đóng phòng UGS (Backend xoá bằng quyền host + ghi audit log).</summary>
+        public static async Task ForceCloseUgsLobbyAsync(string lobbyId)
+        {
+            await ApiClient.DeleteAsync("/admin/ugs/lobbies/" + Uri.EscapeDataString(lobbyId));
+        }
+
+        [Serializable]
+        public class UgsLobbyList
+        {
+            public string generatedAt;
+            public UgsLobbySummary summary;
+            public UgsThresholds thresholds;
+            public UgsLobbyDto[] lobbies = Array.Empty<UgsLobbyDto>();
+        }
+
+        [Serializable]
+        public class UgsLobbySummary
+        {
+            public int totalLobbies;
+            public int playersInLobbies;
+            public int fullLobbies;
+            public int lobbiesInGame;
+            public int lobbiesWithIssues;
+            public int orphanedLobbies;
+            public int disconnectedPlayers;
+            public int unstablePlayers;
+        }
+
+        [Serializable]
+        public class UgsThresholds
+        {
+            public int unstableAfterSec;
+            public int disconnectedAfterSec;
+        }
+
+        [Serializable]
+        public class UgsLobbyDto
+        {
+            public string id;
+            public string lobbyCode;
+            public string name;
+            public string hostId;
+            public int maxPlayers;
+            public int playerCount;
+            public bool isPrivate;
+            public bool isLocked;
+            public UgsLobbyData data;
+            public UgsPlayerDto[] players = Array.Empty<UgsPlayerDto>();
+            public UgsLobbyConnection connection;
+        }
+
+        /// <summary>Các key lobby data mà game ghi (Backend đã phẳng hoá { key: { value } } → { key: value }).</summary>
+        [Serializable]
+        public class UgsLobbyData
+        {
+            public string status;
+            public string sessionId;
+            public string dadUserId;
+            public string childUserId;
+        }
+
+        [Serializable]
+        public class UgsPlayerDto
+        {
+            public string id;
+            public bool isHost;
+            public string role;
+            public UgsPlayerData data;
+            public UgsPlayerConnection connection;
+        }
+
+        [Serializable]
+        public class UgsPlayerData
+        {
+            public string displayName;
+        }
+
+        [Serializable]
+        public class UgsPlayerConnection
+        {
+            /// <summary>Connected | Unstable | Disconnected | InLobby | Unknown</summary>
+            public string state;
+            public bool inUgsLobby;
+            public string lastPing;
+            public string username;
+            public string displayName;
+        }
+
+        [Serializable]
+        public class UgsMissingPlayer
+        {
+            public string role;
+            public UgsPlayerConnection connection;
+        }
+
+        [Serializable]
+        public class UgsLobbyConnection
+        {
+            /// <summary>Healthy | Unstable | Disconnected | Waiting | Unknown | Orphaned</summary>
+            public string status;
+            public bool inGame;
+            /// <summary>Phòng treo: UGS vẫn báo InGame nhưng trận trên backend đã kết thúc.</summary>
+            public bool orphaned;
+            public string sessionId;
+            public string currentScene;
+            public string lastActivityAt;
+            public int connected;
+            public int unstable;
+            public int disconnected;
+            public int unknown;
+            public UgsMissingPlayer[] missingPlayers = Array.Empty<UgsMissingPlayer>();
+        }
+
         // ─── Game Sessions Management ───────────────────────────────
 
         /// <summary>Lấy danh sách các trận đấu trong MongoDB (lọc theo status nếu cần).</summary>
