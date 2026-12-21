@@ -80,8 +80,7 @@ namespace Blocks.Gameplay.Core
                 {
                     if (fortressTransform != null)
                     {
-                        var players = Object.FindObjectsByType<CorePlayerManager>(FindObjectsSortMode.None);
-                        foreach (var p in players)
+                        foreach (var p in LevelTwoActors.All)
                         {
                             if (p != null && LevelOnePlayer.IsAlive(p))
                             {

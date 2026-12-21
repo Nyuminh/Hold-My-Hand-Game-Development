@@ -358,7 +358,7 @@ namespace Blocks.Gameplay.Core
                     }
                     else
                     {
-                        ShowPrompt("👶 [E] Đạp CHỐT GIU trên tháp để ghim cầu vĩnh viễn!", Color.cyan);
+                        ShowPrompt("👶 [E] Đạp CHỐT GIỮ trên tháp để ghim cầu vĩnh viễn!", Color.cyan);
                         if (IsInteractPressed()) StartCoroutine(PressLatchRoutine());
                     }
                 }
@@ -412,7 +412,7 @@ namespace Blocks.Gameplay.Core
             isBridgeOpened = true;
             isDadHoldingCrank = false;
             UISoundManager.PlaySuccess();
-            ShowPrompt("🔒 CHỐT GIU ĐÃ VÀO KHỚP! Cầu được ghim vĩnh viễn — Hai Cha Con cùng bước qua sang KHU MỎ!", Color.green, 8.0f);
+            ShowPrompt("🔒 CHỐT GIỮ ĐÃ VÀO KHỚP! Cầu được ghim vĩnh viễn — Hai Cha Con cùng bước qua sang KHU MỎ!", Color.green, 8.0f);
             Debug.Log("[CoveDrawbridge] Con đã đạp chốt giữ — cầu cửa vịnh đã mở vĩnh viễn!");
 
             if (holdLatch != null)

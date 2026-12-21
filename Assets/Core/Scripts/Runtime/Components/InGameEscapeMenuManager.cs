@@ -47,6 +47,9 @@ namespace Blocks.Gameplay.Core
         private Label m_StatusLabel;
         private Button m_ResumeButton;
         private Button m_BackToLobbyButton;
+        private Button m_RestartLevelButton;
+        private string m_RestartLevelOrigText;
+        private float m_RestartConfirmUntil = -1f;
 
         private bool m_IsOpen = false;
         public bool IsOpen => m_IsOpen;
@@ -185,7 +188,13 @@ namespace Blocks.Gameplay.Core
             var restart = root.Q<Button>("restart-level-button");
             bool campaign = CampaignProgress.Level(SceneManager.GetActiveScene().name) != 0;
             if (retry != null) { retry.style.display = campaign ? DisplayStyle.Flex : DisplayStyle.None; retry.clicked += () => RestartCampaign(false); }
-            if (restart != null) { restart.style.display = campaign ? DisplayStyle.Flex : DisplayStyle.None; restart.clicked += () => RestartCampaign(true); }
+            if (restart != null)
+            {
+                m_RestartLevelButton = restart;
+                m_RestartLevelOrigText = restart.text;
+                restart.style.display = campaign ? DisplayStyle.Flex : DisplayStyle.None;
+                restart.clicked += OnRestartLevelClicked;
+            }
             UISoundManager.BindButtons(root);
 
             // Ban đầu ẩn menu
@@ -208,6 +217,14 @@ namespace Blocks.Gameplay.Core
 
             // The intro consumes ESC for Skip, including the camera's return blend.
             if (TutorialIntroCutscene.IsAnyPlaying) return;
+            // Chặn mở chồng menu ESC khi đang hiện bảng mất kết nối (tránh khóa nhầm con trỏ chuột)
+            if (CoopConnectionMonitor.Instance != null && CoopConnectionMonitor.Instance.IsShowingLostPanel) return;
+
+            if (m_RestartLevelButton != null && m_RestartConfirmUntil > 0f && Time.unscaledTime > m_RestartConfirmUntil)
+            {
+                m_RestartConfirmUntil = -1f;
+                m_RestartLevelButton.text = m_RestartLevelOrigText;
+            }
 
             bool escPressed = false;
 
@@ -242,6 +259,20 @@ namespace Blocks.Gameplay.Core
             {
                 ToggleMenu();
             }
+        }
+
+        private void OnRestartLevelClicked()
+        {
+            if (m_RestartLevelButton != null && Time.unscaledTime > m_RestartConfirmUntil)
+            {
+                m_RestartConfirmUntil = Time.unscaledTime + 3.5f;
+                m_RestartLevelButton.text = "Bấm lại để xác nhận chơi lại từ đầu!";
+                UISoundManager.PlayClick();
+                return;
+            }
+            m_RestartConfirmUntil = -1f;
+            if (m_RestartLevelButton != null) m_RestartLevelButton.text = m_RestartLevelOrigText;
+            RestartCampaign(true);
         }
 
         private void RestartCampaign(bool fromBeginning)

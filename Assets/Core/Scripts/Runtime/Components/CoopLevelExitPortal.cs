@@ -346,10 +346,58 @@ namespace Blocks.Gameplay.Core
             SceneManager.LoadScene("Lobby");
         }
 
+        private Camera m_CachedCam;
+        private GUIStyle m_ApproachBoxStyle;
+        private GUIStyle m_CardStyle;
+        private GUIStyle m_TitleStyle;
+        private GUIStyle m_SubStyle;
+        private GUIStyle m_StatStyle;
+        private GUIStyle m_LoadStyle;
+
+        private void EnsureExitStyles()
+        {
+            if (m_CardStyle != null) return;
+            m_ApproachBoxStyle = new GUIStyle(GUI.skin.box)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 20,
+                fontStyle = FontStyle.Bold
+            };
+            m_CardStyle = new GUIStyle(GUI.skin.box);
+            m_CardStyle.normal.background = Texture2D.whiteTexture;
+            m_TitleStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 28,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1f, 0.85f, 0.25f) }
+            };
+            m_SubStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 17,
+                normal = { textColor = new Color(0.85f, 0.90f, 0.95f) }
+            };
+            m_StatStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 15,
+                normal = { textColor = new Color(0.7f, 0.95f, 0.8f) }
+            };
+            m_LoadStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 16,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(0.3f, 0.9f, 1f) }
+            };
+        }
+
         private void OnGUI()
         {
+            if (m_CachedCam == null) m_CachedCam = Camera.main;
+            Vector3 refPos = m_CachedCam != null ? m_CachedCam.transform.position : transform.position;
             // Bảng gợi ý khi tiếp cận cổng
-            if (!m_ShowVictoryScreen && (isDadOnPad || isChildOnPad || Vector3.Distance(Camera.main != null ? Camera.main.transform.position : transform.position, transform.position) < 18f))
+            if (!m_ShowVictoryScreen && (isDadOnPad || isChildOnPad || (refPos - transform.position).sqrMagnitude < 324f))
             {
                 DrawApproachPrompt();
             }
@@ -393,24 +441,25 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
+            EnsureExitStyles();
             GUI.depth = -110;
-            var boxStyle = new GUIStyle(GUI.skin.box);
-            boxStyle.alignment = TextAnchor.MiddleCenter;
-            boxStyle.fontSize = 20;
-            boxStyle.fontStyle = FontStyle.Bold;
-            boxStyle.normal.textColor = (isDadOnPad && isChildOnPad) ? new Color(0.4f, 1f, 0.5f) : Color.yellow;
+            m_ApproachBoxStyle.normal.textColor = (isDadOnPad && isChildOnPad) ? new Color(0.4f, 1f, 0.5f) : Color.yellow;
 
             float w = 920f, h = 64f;
             float x = (Screen.width - w) * 0.5f;
             float y = Screen.height - 120f;
 
+            Color prevBg = GUI.backgroundColor;
             GUI.backgroundColor = new Color(0.04f, 0.04f, 0.08f, 0.92f);
-            GUI.Box(new Rect(x, y, w, h), msg, boxStyle);
+            GUI.Box(new Rect(x, y, w, h), msg, m_ApproachBoxStyle);
+            GUI.backgroundColor = prevBg;
         }
 
         private void DrawVictoryOverlay()
         {
+            EnsureExitStyles();
             GUI.depth = -200;
+            Color prevBg = GUI.backgroundColor;
 
             // Background làm mờ toàn màn hình
             GUI.backgroundColor = new Color(0.02f, 0.03f, 0.06f, 0.95f);
@@ -420,50 +469,31 @@ namespace Blocks.Gameplay.Core
             float cardX = (Screen.width - cardW) * 0.5f;
             float cardY = (Screen.height - cardH) * 0.5f;
 
-            var cardStyle = new GUIStyle(GUI.skin.box);
-            cardStyle.normal.background = Texture2D.whiteTexture;
             GUI.backgroundColor = new Color(0.08f, 0.10f, 0.16f, 0.98f);
-            GUI.Box(new Rect(cardX, cardY, cardW, cardH), GUIContent.none, cardStyle);
+            GUI.Box(new Rect(cardX, cardY, cardW, cardH), GUIContent.none, m_CardStyle);
 
             // Tiêu đề
-            var titleStyle = new GUIStyle(GUI.skin.label);
-            titleStyle.alignment = TextAnchor.MiddleCenter;
-            titleStyle.fontSize = 28;
-            titleStyle.fontStyle = FontStyle.Bold;
-            titleStyle.normal.textColor = new Color(1f, 0.85f, 0.25f);
-            GUI.Label(new Rect(cardX, cardY + 30f, cardW, 40f), GameLocalization.Tr(finalCampaignLevel ? "HOÀN THÀNH MÀN 3!" : "🏆 HOÀN THÀNH MÀN HUẤN LUYỆN!"), titleStyle);
+            GUI.Label(new Rect(cardX, cardY + 30f, cardW, 40f), GameLocalization.Tr(finalCampaignLevel ? "HOÀN THÀNH MÀN 3!" : "🏆 HOÀN THÀNH MÀN HUẤN LUYỆN!"), m_TitleStyle);
 
             // Subtitle
-            var subStyle = new GUIStyle(GUI.skin.label);
-            subStyle.alignment = TextAnchor.MiddleCenter;
-            subStyle.fontSize = 17;
-            subStyle.normal.textColor = new Color(0.85f, 0.90f, 0.95f);
             GUI.Label(new Rect(cardX + 40f, cardY + 80f, cardW - 80f, 60f),
-                GameLocalization.Tr(finalCampaignLevel ? "Hai cha con đã cùng vượt qua vách vực và giông bão.\nHành trình đã trọn vẹn!" : "\"Tình Phụ Tử đã gắn kết hai cha con vượt qua mọi vách vực và giông bão.\nGiờ đây, cánh cổng cổ đại đã mở lối vào chuyến phiêu lưu thực sự!\""), subStyle);
+                GameLocalization.Tr(finalCampaignLevel ? "Hai cha con đã cùng vượt qua vách vực và giông bão.\nHành trình đã trọn vẹn!" : "\"Tình Phụ Tử đã gắn kết hai cha con vượt qua mọi vách vực và giông bão.\nGiờ đây, cánh cổng cổ đại đã mở lối vào chuyến phiêu lưu thực sự!\""), m_SubStyle);
 
             // Divider
             GUI.backgroundColor = new Color(1f, 0.85f, 0.25f, 0.4f);
             GUI.Box(new Rect(cardX + 60f, cardY + 155f, cardW - 120f, 2f), GUIContent.none);
 
             // Thống kê thành tích
-            var statStyle = new GUIStyle(GUI.skin.label);
-            statStyle.fontSize = 15;
-            statStyle.normal.textColor = new Color(0.7f, 0.95f, 0.8f);
             if (!finalCampaignLevel)
             {
-                GUI.Label(new Rect(cardX + 80f, cardY + 175f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 1: Cầu gỗ suối mù — Nắm tay vượt sợ hãi"), statStyle);
-                GUI.Label(new Rect(cardX + 80f, cardY + 205f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 2: Tường thành — Tung bổng & Thang dây đồng đội"), statStyle);
-                GUI.Label(new Rect(cardX + 80f, cardY + 235f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 3: Bập bênh búng người & Đu cáp trượt tuyết"), statStyle);
-                GUI.Label(new Rect(cardX + 80f, cardY + 265f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 4: Thuyền đắm bão biển — Rương báu Thuyền Trưởng"), statStyle);
+                GUI.Label(new Rect(cardX + 80f, cardY + 175f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 1: Cầu gỗ suối mù — Nắm tay vượt sợ hãi"), m_StatStyle);
+                GUI.Label(new Rect(cardX + 80f, cardY + 205f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 2: Tường thành — Tung bổng & Thang dây đồng đội"), m_StatStyle);
+                GUI.Label(new Rect(cardX + 80f, cardY + 235f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 3: Bập bênh búng người & Đu cáp trượt tuyết"), m_StatStyle);
+                GUI.Label(new Rect(cardX + 80f, cardY + 265f, cardW - 160f, 28f), GameLocalization.Tr("✔ Màn 4: Thuyền đắm bão biển — Rương báu Thuyền Trưởng"), m_StatStyle);
             }
 
             // Status loading
-            var loadStyle = new GUIStyle(GUI.skin.label);
-            loadStyle.alignment = TextAnchor.MiddleCenter;
-            loadStyle.fontSize = 16;
-            loadStyle.fontStyle = FontStyle.Bold;
-            loadStyle.normal.textColor = new Color(0.3f, 0.9f, 1f);
-            GUI.Label(new Rect(cardX, cardY + 315f, cardW, 30f), GameLocalization.Tr(m_VictoryStatusText), loadStyle);
+            GUI.Label(new Rect(cardX, cardY + 315f, cardW, 30f), GameLocalization.Tr(m_VictoryStatusText), m_LoadStyle);
 
             // Nút bấm
             float btnW = 260f, btnH = 50f;
@@ -480,6 +510,7 @@ namespace Blocks.Gameplay.Core
             {
                 ReturnToLobby();
             }
+            GUI.backgroundColor = prevBg;
         }
 
         #if UNITY_EDITOR

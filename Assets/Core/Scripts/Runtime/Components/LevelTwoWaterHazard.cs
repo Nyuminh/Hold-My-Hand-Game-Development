@@ -185,6 +185,8 @@ namespace Blocks.Gameplay.Core
 #endif
         }
 
+        private GUIStyle m_WaterBoxStyle;
+
         private void OnGUI()
         {
             if (!m_InWater) return;
@@ -205,8 +207,8 @@ namespace Blocks.Gameplay.Core
                 }
                 return;
             }
-            var style = new GUIStyle(GUI.skin.box) { fontSize = 20, alignment = TextAnchor.MiddleCenter };
-            GUI.Box(new Rect(Screen.width * 0.5f - 230, Screen.height * 0.2f, 460, 44), text, style);
+            m_WaterBoxStyle ??= new GUIStyle(GUI.skin.box) { fontSize = 20, alignment = TextAnchor.MiddleCenter };
+            GUI.Box(new Rect(Screen.width * 0.5f - 230, Screen.height * 0.2f, 460, 44), text, m_WaterBoxStyle);
         }
     }
 }

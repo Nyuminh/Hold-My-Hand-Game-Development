@@ -166,6 +166,7 @@ namespace Blocks.Gameplay.Core
             IsHost = false;
             AutoJoinSuppressed = false;
             AutoJoinFailures = 0;
+            IsRejoiningMatch = false;
         }
 
         // ── Vào lại phiên đang chơi (rejoin) ─────────────────────────────────────────────
@@ -175,6 +176,9 @@ namespace Blocks.Gameplay.Core
         /// (tránh vòng lặp kết nối tới một Host không còn tồn tại) cho tới khi phòng về "Waiting".
         /// </summary>
         public static bool AutoJoinSuppressed { get; set; }
+
+        /// <summary>True khi người chơi vừa bấm "TIẾP TỤC TRẬN ĐẤU" để vào lại trận đang dở (bỏ qua cutscene mở màn).</summary>
+        public static bool IsRejoiningMatch { get; set; }
 
         /// <summary>Số lần tự vào lại liên tiếp thất bại (chưa từng gặp được chủ phòng).</summary>
         public static int AutoJoinFailures { get; set; }

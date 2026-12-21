@@ -2,6 +2,9 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 namespace Blocks.Gameplay.Core
 {
@@ -36,6 +39,7 @@ namespace Blocks.Gameplay.Core
             passwordField.contentType = TMP_InputField.ContentType.Password;
             if (versionLabel != null) versionLabel.text = "v1.0 — Hold My Hand";
             loginButton.onClick.AddListener(OnLoginClicked);
+            if (passwordField != null) passwordField.onSubmit.AddListener(_ => OnLoginClicked());
             if (playButton != null) playButton.onClick.AddListener(OnPlayClicked);
             if (logoutButton != null) logoutButton.onClick.AddListener(OnLogoutClicked);
             EnsureQuitButton();
@@ -46,7 +50,13 @@ namespace Blocks.Gameplay.Core
             GameLocalization.OnLanguageChanged += OnLanguageChanged;
             RefreshLanguageButtons();
             ApiClient.OnSessionExpired += OnSessionExpired;
-            if (ApiClient.LoadSession())
+            string kickedNotice = PresencePinger.ConsumeLoginNotice();
+            if (!string.IsNullOrEmpty(kickedNotice))
+            {
+                ShowLoginForm();
+                SetStatus(kickedNotice);
+            }
+            else if (ApiClient.LoadSession())
             {
                 ShowLoggedInState();
                 SetStatus("");
@@ -55,9 +65,38 @@ namespace Blocks.Gameplay.Core
             else ShowLoginForm();
         }
 
+        private void Update()
+        {
+            if (loginForm != null && loginForm.activeInHierarchy && usernameField != null && passwordField != null)
+            {
+                bool tabPressed = false;
+#if ENABLE_INPUT_SYSTEM
+                if (Keyboard.current != null && Keyboard.current.tabKey.wasPressedThisFrame) tabPressed = true;
+#else
+                if (Input.GetKeyDown(KeyCode.Tab)) tabPressed = true;
+#endif
+                if (tabPressed)
+                {
+                    if (usernameField.isFocused) passwordField.ActivateInputField();
+                    else usernameField.ActivateInputField();
+                }
+            }
+            else if (loggedInState != null && loggedInState.activeInHierarchy && playButton != null && playButton.interactable)
+            {
+                bool enterPressed = false;
+#if ENABLE_INPUT_SYSTEM
+                if (Keyboard.current != null && (Keyboard.current.enterKey.wasPressedThisFrame || Keyboard.current.numpadEnterKey.wasPressedThisFrame)) enterPressed = true;
+#else
+                if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) enterPressed = true;
+#endif
+                if (enterPressed) OnPlayClicked();
+            }
+        }
+
         private void OnDisable()
         {
             if (loginButton != null) loginButton.onClick.RemoveListener(OnLoginClicked);
+            if (passwordField != null) passwordField.onSubmit.RemoveAllListeners();
             if (playButton != null) playButton.onClick.RemoveListener(OnPlayClicked);
             if (logoutButton != null) logoutButton.onClick.RemoveListener(OnLogoutClicked);
             if (quitButton != null) quitButton.onClick.RemoveListener(OnQuitClicked);
@@ -163,9 +202,16 @@ namespace Blocks.Gameplay.Core
         }
         private async void OnPlayClicked()
         {
+            if (Application.internetReachability == NetworkReachability.NotReachable)
+            {
+                UISoundManager.PlayError();
+                SetStatus("Máy đang mất kết nối mạng! Vui lòng kiểm tra Wi-Fi / LAN.");
+                return;
+            }
             UISoundManager.PlayConfirm();
             SetStatus("Đang tải dữ liệu và vào Lobby...");
             if (playButton != null) playButton.interactable = false;
+            if (logoutButton != null) logoutButton.interactable = false;
             try
             {
                 await CharacterStatsService.EnsureLoadedAsync();
@@ -173,32 +219,48 @@ namespace Blocks.Gameplay.Core
             }
             catch (System.Exception ex)
             {
-                SetStatus("Không thể tải dữ liệu nhân vật.");
+                SetStatus("Không thể tải dữ liệu nhân vật. Vui lòng thử lại!");
                 if (playButton != null) playButton.interactable = true;
+                if (logoutButton != null) logoutButton.interactable = true;
                 Debug.LogError($"[LoginManager] {ex}");
             }
         }
-        private void OnLogoutClicked()
+        private async void OnLogoutClicked()
         {
             UISoundManager.PlayCancel();
-            ApiClient.ClearSession();
+            if (logoutButton != null) logoutButton.interactable = false;
+            SetStatus("Đang đăng xuất...");
+            try
+            {
+                await ApiClient.LogoutAsync();
+            }
+            finally
+            {
+                if (logoutButton != null) logoutButton.interactable = true;
+            }
             ShowLoginForm();
             SetStatus("Đã đăng xuất.");
         }
         private async void OnLoginClicked()
         {
+            if (Application.internetReachability == NetworkReachability.NotReachable)
+            {
+                UISoundManager.PlayError();
+                SetStatus("Máy đang mất kết nối mạng! Vui lòng kiểm tra Wi-Fi / LAN.");
+                return;
+            }
             string username = usernameField.text?.Trim();
             string password = passwordField.text;
             if (string.IsNullOrWhiteSpace(username))
             {
                 UISoundManager.PlayError();
-                SetStatus("Vui lòng nhập username!");
+                SetStatus("Vui lòng nhập tên đăng nhập!");
                 return;
             }
             if (string.IsNullOrWhiteSpace(password))
             {
                 UISoundManager.PlayError();
-                SetStatus("Vui lòng nhập password!");
+                SetStatus("Vui lòng nhập mật khẩu!");
                 return;
             }
             loginButton.interactable = false;
@@ -214,18 +276,32 @@ namespace Blocks.Gameplay.Core
             catch (ApiException apiEx)
             {
                 UISoundManager.PlayError();
-                SetStatus(apiEx.StatusCode switch
+                string msg = apiEx.Message ?? "";
+                bool isBanned = apiEx.StatusCode == 403 ||
+                                msg.IndexOf("banned", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                msg.IndexOf("khóa", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                if (isBanned)
                 {
-                    401 => "Sai username hoặc password!",
-                    403 => "Tài khoản đã bị khóa.",
-                    _ => $"Lỗi: {apiEx.Message}"
-                });
+                    SetStatus(string.IsNullOrWhiteSpace(msg) ? "Tài khoản đã bị khóa." : $"Tài khoản đã bị khóa ({msg})");
+                }
+                else if (apiEx.StatusCode == 409)
+                {
+                    SetStatus("Tài khoản đang được sử dụng trên thiết bị khác!");
+                }
+                else if (apiEx.StatusCode == 401)
+                {
+                    SetStatus("Sai tên đăng nhập hoặc mật khẩu!");
+                }
+                else
+                {
+                    SetStatus($"Lỗi: {msg}");
+                }
                 Debug.LogError($"[LoginManager] API error: {apiEx}");
             }
             catch (System.Exception ex)
             {
                 UISoundManager.PlayError();
-                SetStatus("Không thể kết nối server!");
+                SetStatus("Không thể kết nối máy chủ! Vui lòng kiểm tra mạng.");
                 Debug.LogError($"[LoginManager] {ex}");
             }
             finally { if (loginButton != null) loginButton.interactable = true; }

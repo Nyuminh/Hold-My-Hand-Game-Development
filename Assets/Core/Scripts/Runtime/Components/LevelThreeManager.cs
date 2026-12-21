@@ -302,15 +302,17 @@ namespace Blocks.Gameplay.Core
             if (text != null) GameplayHudRouter.SetContinuousRedAlert(this, 90, text);
         }
 
+        private GUIStyle m_AlertBoxStyle;
+
         void OnGUI()
         {
             if (GameplayHudRouter.IsUnifiedHudActive) return;
-            var style = new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            m_AlertBoxStyle ??= new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             if (toastText != null && Time.unscaledTime < toastUntil)
-                GUI.Box(new Rect((Screen.width - 620) * 0.5f, Screen.height * 0.2f, 620, 48), GameLocalization.Tr(toastText), style);
+                GUI.Box(new Rect((Screen.width - 620) * 0.5f, Screen.height * 0.2f, 620, 48), GameLocalization.Tr(toastText), m_AlertBoxStyle);
             string text = CrewAlertText();
             if (text == null) return;
-            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), GameLocalization.Tr(text), style);
+            GUI.Box(new Rect((Screen.width - 560) * 0.5f, Screen.height * 0.3f, 560, 54), GameLocalization.Tr(text), m_AlertBoxStyle);
         }
 
         static bool BothBeyond(Transform marker)
@@ -340,7 +342,12 @@ namespace Blocks.Gameplay.Core
         // Client: GameManager just put our player at the scene's default spawn (first join,
         // "Continue", or a rejoin), possibly after the host's checkpoint restore. Ask to be seated again.
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
-        void CrewMemberPlacedRpc() => seatPending = true;
+        void CrewMemberPlacedRpc()
+        {
+            // Nếu là người chơi vừa mất mạng vào lại: giữ nguyên vị trí lúc mất kết nối, không kéo cả 2 về checkpoint!
+            if (CoopConnectionMonitor.Instance != null && CoopConnectionMonitor.Instance.HasSavedPartnerPosition) return;
+            seatPending = true;
+        }
         void SeatPendingCrew()
         {
             if (!seatPending || !ready || crewWiping || tether.CrewIsFalling || Time.time < recoverAfter) return;

@@ -287,13 +287,51 @@ public class AutoSessionStarter : MonoBehaviour
                 throw new System.InvalidOperationException($"Không thể kết nối Client EOS P2P tới {hostPuid}.");
 
             GameManager.Instance?.AttachDirectLanSession();
+
+            // Đợi tối đa 15 giây để xác nhận đã bắt tay kết nối thành công với Host (tránh đứng màn hình mãi mãi!)
+            float deadline = Time.realtimeSinceStartup + 15f;
+            while (this != null && net != null && net.IsListening && !net.IsConnectedClient && Time.realtimeSinceStartup < deadline)
+            {
+                await Task.Delay(250);
+            }
+
+            if (this == null) return;
+            if (net == null || !net.IsConnectedClient)
+            {
+                throw new System.TimeoutException($"Quá thời gian kết nối EOS P2P tới Host ({hostPuid}).");
+            }
+
+            Debug.Log("[AutoSessionStarter] Client đã kết nối EOS P2P thành công tới Host!");
             Destroy(gameObject);
         }
         catch (System.Exception e)
         {
             Debug.LogError($"[AutoSessionStarter] EOS P2P Client Error: {e}");
-            Destroy(gameObject);
+            ReturnToLobbyOnStartupFailure("Không kết nối được EOS P2P tới chủ phòng. Đã đưa bạn về sảnh!");
         }
+    }
+
+    private void ReturnToLobbyOnStartupFailure(string reason)
+    {
+        Debug.LogWarning($"[AutoSessionStarter] Startup fallback -> Lobby: {reason}");
+        foreach (var net in Object.FindObjectsByType<NetworkManager>(FindObjectsSortMode.None))
+        {
+            if (net == null) continue;
+            try { if (net.IsListening) net.Shutdown(); } catch { }
+            Destroy(net.gameObject);
+        }
+        foreach (var gm in Object.FindObjectsByType<GameManager>(FindObjectsSortMode.None))
+        {
+            if (gm != null) Destroy(gm.gameObject);
+        }
+        Time.timeScale = 1f;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+        LobbySessionContext.AutoJoinSuppressed = true;
+        LobbySessionContext.IsRejoiningMatch = false;
+        CoopConnectionMonitor.PendingLobbyNotice = reason;
+        Destroy(gameObject);
+        UnityEngine.SceneManagement.SceneManager.LoadScene("Lobby");
     }
 
     private async Task StartDirectHostRoutine()
@@ -384,7 +422,7 @@ public class AutoSessionStarter : MonoBehaviour
         catch (System.Exception e)
         {
             Debug.LogError($"[AutoSessionStarter] Direct LAN Client Error: {e}");
-            Destroy(gameObject);
+            ReturnToLobbyOnStartupFailure("Không kết nối được mạng LAN tới chủ phòng. Hãy kiểm tra IP và thử lại!");
         }
     }
 
@@ -400,7 +438,7 @@ public class AutoSessionStarter : MonoBehaviour
             try
             {
                 var options = new SessionOptions { 
-                    MaxPlayers = 2, 
+                    MaxPlayers = 6, // Dư slot Relay để người chơi rớt mạng/đổi máy vào lại ngay không bị lỗi "maximum connected players limit reached" (Lobby vẫn khóa chặt 2 người!)
                     Name = $"Game_{Random.Range(1000,9999)}",
                     Type = "default-session"
                 }.WithRelayNetwork(PreferredRelayRegion).WithNetworkOptions(relayNetOpts);
@@ -410,7 +448,7 @@ public class AutoSessionStarter : MonoBehaviour
             {
                 Debug.LogWarning($"[AutoSessionStarter] Không tạo được Relay tại {PreferredRelayRegion} ({regionEx.Message}), fallback sang auto QoS...");
                 var fallbackOptions = new SessionOptions { 
-                    MaxPlayers = 2, 
+                    MaxPlayers = 6, 
                     Name = $"Game_{Random.Range(1000,9999)}",
                     Type = "default-session"
                 }.WithRelayNetwork().WithNetworkOptions(relayNetOpts);
@@ -440,7 +478,7 @@ public class AutoSessionStarter : MonoBehaviour
         catch (System.Exception e) 
         { 
             Debug.LogError($"[AutoSessionStarter] Host Error: {e}"); 
-            Destroy(gameObject);
+            ReturnToLobbyOnStartupFailure("Khởi tạo phiên chơi thất bại do lỗi mạng. Đã đưa bạn về sảnh!");
         }
     }
 
@@ -480,8 +518,18 @@ public class AutoSessionStarter : MonoBehaviour
             {
                 Debug.Log($"[AutoSessionStarter] Tìm thấy Session: {sessionId}. Chờ SDK cleanup rồi Join...");
                 
+                // Dọn sạch các MPS session cũ còn sót lại trước khi Join lại (tránh kẹt kết nối cũ)
+                if (MultiplayerService.Instance?.Sessions != null)
+                {
+                    foreach (var oldSess in new List<ISession>(MultiplayerService.Instance.Sessions.Values))
+                    {
+                        if (oldSess == null) continue;
+                        try { await oldSess.LeaveAsync(); } catch { }
+                    }
+                }
+
                 // Đợi thêm để SDK nội bộ hoàn tất cleanup Lobby session cũ
-                await Task.Delay(2000);
+                await Task.Delay(1200);
 
                 var joinOptions = new JoinSessionOptions { Type = "default-session" }
                     .WithNetworkOptions(new NetworkOptions { RelayProtocol = RelayProtocol.UDP });
@@ -509,13 +557,15 @@ public class AutoSessionStarter : MonoBehaviour
             else
             {
                 Debug.LogError("[AutoSessionStarter] Không tìm thấy sessionId sau 30 lần thử!");
+                ReturnToLobbyOnStartupFailure("Không nhận được phiên chơi từ chủ phòng (hết thời gian chờ). Đã đưa bạn về sảnh!");
+                return;
             }
             Destroy(gameObject);
         }
         catch (System.Exception e) 
         { 
             Debug.LogError($"[AutoSessionStarter] Client Error: {e}"); 
-            Destroy(gameObject);
+            ReturnToLobbyOnStartupFailure("Kết nối tới phiên chơi thất bại do lỗi mạng. Đã đưa bạn về sảnh!");
         }
     }
 }
