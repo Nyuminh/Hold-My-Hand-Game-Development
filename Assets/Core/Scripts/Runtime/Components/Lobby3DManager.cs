@@ -246,6 +246,10 @@ namespace Blocks.Gameplay.Core
                 else
                 {
                     ShowPendingConnectionNotice(null);
+                    if (ApiClient.IsLoggedIn && !LobbySessionContext.AutoJoinSuppressed && string.IsNullOrEmpty(LobbySessionContext.HostDisconnectedPopupMessage))
+                    {
+                        _ = CheckCrossDeviceActiveMatchAsync();
+                    }
                 }
 
                 // Tải trước chỉ số nhân vật từ backend để sẵn sàng trước khi vào scene

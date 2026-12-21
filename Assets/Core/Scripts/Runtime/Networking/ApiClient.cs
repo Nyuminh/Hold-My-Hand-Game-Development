@@ -44,7 +44,12 @@ namespace Blocks.Gameplay.Core
         /// <summary>Đăng nhập bằng username/password, lưu JWT token.</summary>
         public static async Task<LoginResponseData> LoginAsync(string username, string password)
         {
-            var body = JsonUtility.ToJson(new LoginRequestData { username = username, password = password });
+            var body = JsonUtility.ToJson(new LoginRequestData
+            {
+                username = username,
+                password = password,
+                deviceId = SystemInfo.deviceUniqueIdentifier
+            });
             var json = await PostAsync("/auth/login", body, authenticated: false);
             var response = JsonUtility.FromJson<LoginResponseData>(json);
 
@@ -419,6 +424,7 @@ namespace Blocks.Gameplay.Core
         {
             public string username;
             public string password;
+            public string deviceId;
         }
 
         [Serializable]
