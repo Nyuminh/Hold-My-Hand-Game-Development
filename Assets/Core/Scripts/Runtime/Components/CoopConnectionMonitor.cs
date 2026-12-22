@@ -10,6 +10,7 @@ using Unity.Services.Lobbies;
 using Unity.Services.Lobbies.Models;
 using Unity.Services.Multiplayer;
 using UnityEngine;
+using UnityEngine.Networking;
 using UnityEngine.SceneManagement;
 using Cursor = UnityEngine.Cursor;
 
@@ -19,9 +20,11 @@ namespace Blocks.Gameplay.Core
     /// Giám sát kết nối của trận co-op 2 người trong các màn campaign (PlayScene1/2/4).
     /// - Host và Client gửi "ping" cho nhau mỗi giây qua Custom Message (chạy trên mọi transport: EOS, LAN, Relay),
     ///   nên phát hiện mất kết nối sau ~6 giây thay vì chờ transport timeout (~30 giây).
-    /// - Người còn lại thấy thông báo, game tạm dừng (cần đủ 2 người). Host chờ người chơi cùng vào lại tối đa 2 phút.
-    /// - Người bị rớt mạng thấy thông báo, được đưa về sảnh rồi tự vào lại phiên khi Host vẫn đang chơi.
-    /// - Tắt game giữa trận: báo cho người kia biết ngay ("đã thoát game").
+    /// - Mất mạng tạm thời: cả hai máy tạm dừng, hiện "đang kết nối lại" và chờ tối đa 20s ngay trong màn.
+    ///   Có ping lại trong 20s -> chơi tiếp, không phải vào lại phòng. Host KHÔNG kick người chơi cùng trong 20s này.
+    /// - Quá 20s (hoặc người chơi cùng thoát game / crash): Host giải phóng slot, được chọn chờ ngay trong màn tối đa 3 phút
+    ///   hoặc về sảnh chờ (phòng vẫn được giữ). Client về sảnh và vào lại đúng phòng cũ.
+    /// - Tắt game giữa trận (kể cả Alt+F4): báo cho người kia biết ngay ("đã thoát game").
     /// </summary>
     public sealed class CoopConnectionMonitor : MonoBehaviour
     {
@@ -30,11 +33,13 @@ namespace Blocks.Gameplay.Core
         private const string MsgPlaceNear = "HMH_CoopPlaceNear";
 
         private const float PingInterval = 1f;
-        private const float LinkLostAfter = 6f;        // không nhận ping trong 6s -> coi là mất kết nối
+        private const float LinkLostAfter = 6f;        // không nhận ping trong 6s -> tạm dừng, hiện "đang kết nối lại"
         private const float RecoveredWithin = 2f;      // ping mới trong 2s -> kết nối đã ổn định lại
-        private const float ClientGiveUpAfter = 12f;   // Client chờ Host tối đa 12s rồi về sảnh để vào lại nhanh
-        private const float HostWaitSeconds = 180f;    // Host chờ người chơi cùng vào lại tối đa 3 phút (đủ cho mất mạng 2 phút + vào lại)
+        private const float ReconnectWindow = 20f;     // chờ tự nối lại ngay trong màn tối đa 20s rồi mới coi là rớt hẳn
+        private const float HostWaitSeconds = 180f;    // người chơi cùng rớt hẳn / thoát game: Host chờ trong màn tối đa 3 phút
         private const float SceneEventGrace = 15f;     // đang chuyển màn: máy kia có thể khựng vài giây khi load
+        private const float SilenceProbeAfter = 2f;    // im lặng 2s -> bắt đầu kiểm tra mạng của chính máy mình
+        private const float NetProbeInterval = 2f;
 
         public static CoopConnectionMonitor Instance { get; private set; }
 
@@ -62,6 +67,16 @@ namespace Blocks.Gameplay.Core
         private bool m_PartnerDropped, m_PartnerQuit, m_PartnerDeclinedRejoin, m_HostQuit;
         private float m_NextDeclinePollAt;
         private bool m_DeclinePollBusy;
+        private float m_PartnerGoneAt;                 // Host: lúc giải phóng slot (bắt đầu đếm 3 phút chờ vào lại)
+
+        // Client: ghi nhận máy mình có mất mạng trong lúc sự cố hay không (thay vì chỉ nhìn trạng thái mạng ở thời điểm hiện tại).
+        // Khởi tạo nhỏ hơn hẳn m_LastHeard (-100) để không bị hiểu nhầm là "đã mất mạng" khi chưa có sự cố nào.
+        private float m_LastOwnNetDownAt = -1000f;
+        private float m_LastProbeOkAt = -1000f, m_LastProbeFailAt = -1000f;
+        private float m_NextNetProbeAt;
+        private bool m_NetProbeBusy;
+        private bool m_TransportClosed;                // Client: Netcode đã đóng kết nối tới Host, không thể nối lại trong màn
+        private float m_TransportClosedAt = -100f;
         private bool m_Leaving, m_Paused, m_QuitPending, m_QuitApproved, m_ModReportSent;
         private string m_Banner;
         private float m_BannerUntil;
@@ -214,10 +229,25 @@ namespace Blocks.Gameplay.Core
             var net = m_Net;
             if (net == null || !net.IsServer || clientId == net.LocalClientId) return;
             if (m_Leaving || m_State == LinkState.Connecting) return;
-            m_PartnerDropped = true;
+            // Transport đã đóng hẳn kết nối của người chơi cùng: không thể nối lại trong màn nữa -> giải phóng slot để họ vào lại.
             if (m_State == LinkState.Playing) EnterPartnerLost();
-            // Giải phóng chỗ trong phòng (Lobby + Relay session) để người chơi cùng vào lại được, kể cả khi mở lại game.
-            _ = ForgetDepartedPartnerAsync();
+            ReleasePartnerSlot();
+        }
+
+        /// <summary>
+        /// Client: Netcode vừa đóng hẳn kết nối tới Host (InGameEscapeMenuManager gọi).
+        /// Trả về true nếu monitor tiếp quản: giữ popup "đang kết nối lại", chờ có mạng trở lại rồi mới về sảnh vào lại phòng,
+        /// thay vì về sảnh ngay lập tức với thông báo sai.
+        /// </summary>
+        public bool HandleConnectionClosed()
+        {
+            if (m_Leaving) return true;
+            if (LobbySessionContext.IsHost || m_HostQuit || m_State == LinkState.Connecting) return false;
+            m_TransportClosed = true;
+            m_TransportClosedAt = Time.realtimeSinceStartup;
+            if (m_State != LinkState.HostLost) EnterHostLost();
+            Debug.LogWarning("[CoopConnection] Kết nối tới chủ phòng đã đóng. Chờ có mạng trở lại để vào lại phòng.");
+            return true;
         }
 
         private void Send(string message, ulong target, NetworkDelivery delivery)
@@ -260,9 +290,17 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
+            float now = Time.realtimeSinceStartup;
+            if (OwnNetworkDown) m_LastOwnNetDownAt = now;
+
             var net = NetworkManager.Singleton;
-            // Kết nối đã đóng hẳn: InGameEscapeMenuManager nhận OnClientDisconnect và đưa về sảnh kèm thông báo.
-            if (net == null || !net.IsListening) return;
+            if (net == null || !net.IsListening)
+            {
+                // Client đã bị đóng kết nối (HandleConnectionClosed): vẫn đếm giờ, chờ có mạng lại rồi về sảnh vào lại phòng.
+                // Các trường hợp khác: InGameEscapeMenuManager nhận OnClientDisconnect và đưa về sảnh kèm thông báo.
+                if (m_TransportClosed && m_State == LinkState.HostLost) UpdateClientOutage(now);
+                return;
+            }
             if (m_Net != net || m_Messaging != net.CustomMessagingManager) Hook(net);
             if (m_SceneManager == null && net.SceneManager != null)
             {
@@ -270,7 +308,6 @@ namespace Blocks.Gameplay.Core
                 m_SceneManager.OnSceneEvent += OnSceneEvent;
             }
 
-            float now = Time.realtimeSinceStartup;
             if (now >= m_NextPing)
             {
                 m_NextPing = now + PingInterval;
@@ -323,20 +360,36 @@ namespace Blocks.Gameplay.Core
                             m_HasLastPartnerPos = true;
                         }
                     }
-                    if (!partnerConnected || m_PartnerQuit || (now - m_LastHeard > LinkLostAfter && !InSceneGrace(now)))
+                    if (!partnerConnected || m_PartnerQuit)
                     {
-                        if (!partnerConnected) m_PartnerDropped = true;
+                        // Thoát game (Alt+F4) / kết nối đã đóng hẳn: không chờ nối lại, giải phóng slot ngay.
+                        EnterPartnerLost();
+                        ReleasePartnerSlot();
+                    }
+                    else if (now - m_LastHeard > LinkLostAfter && !InSceneGrace(now))
+                    {
+                        // Có thể chỉ là mất mạng tạm thời: tạm dừng và chờ tự nối lại, CHƯA kick người chơi cùng.
                         EnterPartnerLost();
                     }
                     break;
                 case LinkState.PartnerLost:
-                    if (partnerConnected && now - m_LastHeard < RecoveredWithin && PartnerSpawned(net)) RecoverHost();
-                    else if (!m_PartnerDeclinedRejoin && now >= m_NextDeclinePollAt && !m_DeclinePollBusy)
+                    if (partnerConnected && now - m_LastHeard < RecoveredWithin && PartnerSpawned(net))
+                    {
+                        RecoverHost();
+                        break;
+                    }
+                    if (!m_PartnerDropped)
+                    {
+                        // Hết 20s chờ nối lại (hoặc người chơi cùng thoát game / transport đóng) -> coi là rớt hẳn.
+                        if (m_PartnerQuit || !partnerConnected || now - m_StateSince > ReconnectWindow) ReleasePartnerSlot();
+                        break;
+                    }
+                    if (!m_PartnerDeclinedRejoin && now >= m_NextDeclinePollAt && !m_DeclinePollBusy)
                     {
                         m_NextDeclinePollAt = now + 3.5f;
                         _ = CheckPartnerDeclinedRejoinAsync();
                     }
-                    if (now - m_StateSince > HostWaitSeconds)
+                    if (now - m_PartnerGoneAt > HostWaitSeconds)
                         LeaveForLobby("Người chơi cùng không quay lại. Đang đưa bạn về sảnh...",
                             (m_PartnerDeclinedRejoin ? "Người chơi cùng đã chọn không tiếp tục trận đấu" :
                              m_PartnerQuit ? "Người chơi cùng đã thoát game" : "Người chơi cùng mất kết nối") +
@@ -353,14 +406,24 @@ namespace Blocks.Gameplay.Core
         {
             Enter(LinkState.PartnerLost);
             m_PartnerDeclinedRejoin = false;
-            m_NextDeclinePollAt = Time.realtimeSinceStartup + 3f;
             SetPaused(true);
-            Debug.LogWarning($"[CoopConnection] Người chơi cùng mất kết nối / thoát game (room={LobbySessionContext.CurrentLobbyCode}, session={MatchTracker.CurrentSessionId}). Giải phóng slot ngay để vào lại cùng phòng.");
-            ClientEventLog.Session("PartnerDisconnected",
-                "reason", m_PartnerQuit ? "Quit" : m_PartnerDropped ? "Dropped" : "Timeout");
+            Debug.LogWarning($"[CoopConnection] Mất liên lạc với người chơi cùng (room={LobbySessionContext.CurrentLobbyCode}, session={MatchTracker.CurrentSessionId}). Tạm dừng, chờ tự nối lại tối đa {ReconnectWindow:0}s.");
+            ClientEventLog.Session("PartnerConnectionLost", "reason", m_PartnerQuit ? "Quit" : "Silence");
+        }
 
-            // Giải phóng slot Netcode + Lobby + Relay NGAY LẬP TỨC (không đợi transport timeout 10-30s)
-            // để Client mở lại game có thể vào đúng mã phòng cũ mà không bị lỗi LobbyFull!
+        /// <summary>
+        /// Host: người chơi cùng đã rớt hẳn (hết 20s chờ nối lại / thoát game / transport đóng).
+        /// Giải phóng slot Netcode + Relay + Lobby để họ vào lại đúng mã phòng cũ, và bắt đầu đếm 3 phút chờ trong màn.
+        /// </summary>
+        private void ReleasePartnerSlot()
+        {
+            if (m_PartnerDropped) return;
+            m_PartnerDropped = true;
+            m_PartnerGoneAt = Time.realtimeSinceStartup;
+            m_NextDeclinePollAt = m_PartnerGoneAt + 3f;
+            Debug.LogWarning($"[CoopConnection] Người chơi cùng rớt hẳn / thoát game (room={LobbySessionContext.CurrentLobbyCode}). Giải phóng slot để vào lại cùng phòng.");
+            ClientEventLog.Session("PartnerDisconnected", "reason", m_PartnerQuit ? "Quit" : "Dropped");
+
             if (m_Net != null && m_Net.IsServer && m_PartnerClientId != ulong.MaxValue && m_PartnerClientId != m_Net.LocalClientId)
             {
                 if (m_Net.ConnectedClients.ContainsKey(m_PartnerClientId))
@@ -397,42 +460,101 @@ namespace Blocks.Gameplay.Core
                     }
                     break;
                 case LinkState.Playing:
-                    if (now - m_LastHeard > LinkLostAfter && !InSceneGrace(now))
+                    if (!InSceneGrace(now))
                     {
-                        Enter(LinkState.HostLost);
-                        SetPaused(true);
-                        Debug.LogWarning("[CoopConnection] Mất liên lạc với chủ phòng. Tạm dừng và thử kết nối lại.");
-                        ClientEventLog.Session("HostConnectionLost", "ownNetworkDown", OwnNetworkDown ? "true" : "false");
+                        // Host im lặng 2s: kiểm tra luôn mạng của máy mình để biết ai mới là người mất mạng.
+                        if (now - m_LastHeard > SilenceProbeAfter) ProbeNetworkIfDue(now);
+                        if (now - m_LastHeard > LinkLostAfter) EnterHostLost();
                     }
                     break;
                 case LinkState.HostLost:
-                    if (now - m_LastHeard < RecoveredWithin)
-                    {
-                        Enter(LinkState.Playing);
-                        SetPaused(false);
-                        ClientEventLog.Session("ConnectionRecovered");
-                        ShowBanner("Kết nối đã ổn định trở lại.");
-                    }
-                    else
-                    {
-                        // Nếu máy Client vẫn có mạng mà Host im lặng -> Host đã bị văng! Đưa Client về sảnh nhanh (5s) thay vì chờ 12s.
-                        float giveUp = OwnNetworkDown ? ClientGiveUpAfter : 5f;
-                        if (now - m_StateSince > giveUp)
-                        {
-                            DescribeConnectionClosed(out string status, out string notice);
-                            LeaveForLobby(status, notice);
-                        }
-                    }
+                    UpdateClientOutage(now);
                     break;
             }
         }
+
+        private void EnterHostLost()
+        {
+            Enter(LinkState.HostLost);
+            SetPaused(true);
+            Debug.LogWarning($"[CoopConnection] Mất liên lạc với chủ phòng. Tạm dừng và tự kết nối lại tối đa {ReconnectWindow:0}s.");
+            ClientEventLog.Session("HostConnectionLost", "ownNetworkDown", OwnNetworkLostThisOutage ? "true" : "false");
+        }
+
+        /// <summary>Client: đang mất liên lạc với Host — chờ tự nối lại trong màn tối đa 20s rồi mới về sảnh.</summary>
+        private void UpdateClientOutage(float now)
+        {
+            if (!m_TransportClosed && now - m_LastHeard < RecoveredWithin)
+            {
+                Enter(LinkState.Playing);
+                SetPaused(false);
+                ClientEventLog.Session("ConnectionRecovered");
+                ShowBanner("Kết nối đã ổn định trở lại.");
+                return;
+            }
+
+            ProbeNetworkIfDue(now);
+            bool giveUp = now - m_StateSince > ReconnectWindow;
+            // Netcode đã đóng kết nối thì không thể nối lại ngay trong màn: có mạng trở lại là về sảnh vào lại phòng luôn.
+            if (!giveUp && m_TransportClosed && !OwnNetworkDown && m_LastProbeOkAt > m_TransportClosedAt) giveUp = true;
+            if (giveUp)
+            {
+                DescribeConnectionClosed(out string status, out string notice);
+                LeaveForLobby(status, notice);
+            }
+        }
+
+        private void ProbeNetworkIfDue(float now)
+        {
+            if (m_NetProbeBusy || now < m_NextNetProbeAt || !isActiveAndEnabled) return;
+            m_NextNetProbeAt = now + NetProbeInterval;
+            StartCoroutine(ProbeNetwork());
+        }
+
+        /// <summary>Gửi 1 request nhỏ tới backend: có phản hồi HTTP bất kỳ (kể cả 404) nghĩa là máy mình vẫn ra được Internet.</summary>
+        private IEnumerator ProbeNetwork()
+        {
+            m_NetProbeBusy = true;
+            float sentAt = Time.realtimeSinceStartup;
+            using (var req = UnityWebRequest.Head(ApiClient.CurrentBaseUrl))
+            {
+                req.timeout = 3;
+                yield return req.SendWebRequest();
+                if (req.responseCode > 0) m_LastProbeOkAt = Time.realtimeSinceStartup;
+                else m_LastProbeFailAt = sentAt;
+            }
+            m_NetProbeBusy = false;
+        }
+
+        /// <summary>Máy mình có bị mất mạng lúc nào đó kể từ khi Host im lặng hay không.</summary>
+        private bool OwnNetworkLostThisOutage
+        {
+            get
+            {
+                float outageStart = m_LastHeard - 0.5f;
+                return OwnNetworkDown || m_LastOwnNetDownAt >= outageStart || m_LastProbeFailAt >= outageStart;
+            }
+        }
+
+        /// <summary>
+        /// Chỉ kết luận Host văng khi có bằng chứng: máy mình KHÔNG hề mất mạng trong suốt sự cố
+        /// và vẫn ra được Internet trong lúc Host im lặng.
+        /// </summary>
+        private bool HostSilentWhileWeWereOnline =>
+            !OwnNetworkLostThisOutage && m_LastProbeOkAt > m_LastHeard + SilenceProbeAfter;
 
         /// <summary>Nội dung thông báo khi kết nối của Client với Host bị đóng (dùng cả ở InGameEscapeMenuManager).</summary>
         public static void DescribeConnectionClosed(out string status, out string lobbyNotice)
         {
             var monitor = Instance;
-            // Trường hợp 1: Chủ phòng thoát game hoặc bị văng (Client vẫn có mạng bình thường -> lỗi phía Host!)
-            if ((monitor != null && monitor.m_HostQuit) || !OwnNetworkDown)
+            bool hostGone;
+            if (monitor == null || monitor.m_State == LinkState.Connecting)
+                hostGone = (monitor != null && monitor.m_HostQuit) || !OwnNetworkDown; // chưa vào trận: giữ cách xử lý cũ
+            else
+                hostGone = monitor.m_HostQuit || monitor.HostSilentWhileWeWereOnline;
+
+            // Trường hợp 1: Chủ phòng thoát game, hoặc bị văng trong khi máy mình vẫn có mạng suốt sự cố.
+            if (hostGone)
             {
                 LobbySessionContext.AutoJoinSuppressed = true;
                 LobbySessionContext.IsRejoiningMatch = false;
@@ -450,9 +572,15 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
-            // Trường hợp 2: Chính máy Client bị rớt mạng (OwnNetworkDown == true) -> giữ mã rejoin để có mạng lại vào tiếp ngay!
-            status = "Máy của bạn bị mất kết nối mạng. Đang đưa bạn về sảnh...";
-            lobbyNotice = "Máy của bạn bị mất kết nối mạng. Khi có mạng trở lại, bấm Tiếp tục trận đấu để vào lại cạnh Chủ phòng!";
+            // Trường hợp 2: Máy mình mất mạng (hoặc chưa rõ nguyên nhân) -> giữ phòng + mã rejoin để vào lại cạnh Chủ phòng.
+            if (monitor == null || monitor.OwnNetworkLostThisOutage)
+            {
+                status = "Máy của bạn bị mất kết nối mạng. Đang đưa bạn về sảnh...";
+                lobbyNotice = "Máy của bạn bị mất kết nối mạng. Khi có mạng trở lại, bấm Tiếp tục trận đấu để vào lại cạnh Chủ phòng!";
+                return;
+            }
+            status = "Không kết nối lại được với Chủ phòng. Đang đưa bạn về sảnh...";
+            lobbyNotice = "Kết nối với Chủ phòng bị gián đoạn quá lâu. Bấm Tiếp tục trận đấu để vào lại cạnh Chủ phòng!";
         }
 
         private void LeaveForLobby(string status, string lobbyNotice)
@@ -810,36 +938,48 @@ namespace Blocks.Gameplay.Core
             GUI.DrawTexture(new Rect(panel.x, panel.yMax - 2f, panel.width, 2f), Texture2D.whiteTexture);
             GUI.color = old;
 
-            string roomCode = string.IsNullOrEmpty(LobbySessionContext.CurrentLobbyCode) ? "N/A" : LobbySessionContext.CurrentLobbyCode;
-            string sessionId = string.IsNullOrEmpty(MatchTracker.CurrentSessionId) ? "local" : MatchTracker.CurrentSessionId;
-            string modSupportLine = $"\nMã phòng: {roomCode}  |  Mã phiên: {sessionId}\n" +
-                                    "[MOD] Log sự cố đã tự động đồng bộ về hệ thống Moderator để hỗ trợ kiểm tra.";
+            string roomCode = LobbySessionContext.CurrentLobbyCode;
 
             string title, body, button;
             if (m_State == LinkState.PartnerLost)
             {
-                int left = Mathf.Max(0, Mathf.CeilToInt(HostWaitSeconds - (now - m_StateSince)));
                 if (m_PartnerDeclinedRejoin)
                 {
                     title = "ĐỒNG ĐỘI KHÔNG TIẾP TỤC TRẬN ĐẤU";
                     body = "Người chơi cùng đã chọn KHÔNG tiếp tục trận đấu này.\n" +
-                           "Tiến trình đã được lưu ở checkpoint gần nhất — bạn có thể quay về sảnh ngay!" + modSupportLine;
+                           "Tiến trình đã được lưu ở checkpoint gần nhất — bạn có thể quay về sảnh ngay!";
+                    button = "Về sảnh ngay";
+                }
+                else if (!m_PartnerDropped)
+                {
+                    // Giai đoạn 1 (tối đa 20s): có thể chỉ là mất mạng tạm thời -> chờ tự nối lại, chưa kick.
+                    int left = Mathf.Max(0, Mathf.CeilToInt(ReconnectWindow - (now - m_StateSince)));
+                    title = "NGƯỜI CHƠI CÙNG MẤT KẾT NỐI";
+                    body = "Hold My Hand cần đủ 2 người để tiếp tục, trò chơi đã tạm dừng.\n" +
+                           $"Đang chờ người chơi cùng tự kết nối lại... ({left}s)";
+                    button = "Về sảnh ngay";
                 }
                 else
                 {
-                    title = m_PartnerQuit ? "NGƯỜI CHƠI CÙNG ĐÃ THOÁT GAME" : "NGƯỜI CHƠI CÙNG MẤT KẾT NỐI";
-                    body = "Hold My Hand cần đủ 2 người để tiếp tục, trò chơi đã tạm dừng.\n" +
-                           $"Đang chờ người chơi cùng vào lại đúng phòng này... còn {left / 60}:{left % 60:00}\n" +
-                           "Slot phòng đã được mở sẵn — người chơi cùng chỉ cần vào lại mã phòng." + modSupportLine;
+                    // Giai đoạn 2: rớt hẳn / thoát game (kể cả Alt+F4) -> Host chọn chờ ngay trong màn (3 phút) hoặc về sảnh chờ.
+                    int left = Mathf.Max(0, Mathf.CeilToInt(HostWaitSeconds - (now - m_PartnerGoneAt)));
+                    title = m_PartnerQuit ? "NGƯỜI CHƠI CÙNG ĐÃ THOÁT GAME" : "NGƯỜI CHƠI CÙNG KHÔNG KẾT NỐI LẠI ĐƯỢC";
+                    body = "Bạn có thể chờ ngay tại đây, hoặc về sảnh chờ — phòng vẫn được giữ.\n" +
+                           $"Đang chờ người chơi cùng vào lại đúng phòng này... còn {left / 60}:{left % 60:00}";
+                    // Mã phòng là thông tin duy nhất người chơi cần để đồng đội vào lại.
+                    if (!string.IsNullOrEmpty(roomCode))
+                        body += $"\nMã phòng: {roomCode}";
+                    button = "Về sảnh chờ";
                 }
-                button = "Về sảnh ngay";
             }
             else
             {
-                int left = Mathf.Max(0, Mathf.CeilToInt(ClientGiveUpAfter - (now - m_StateSince)));
-                title = OwnNetworkDown ? "MÁY CỦA BẠN MẤT KẾT NỐI MẠNG" : "MẤT KẾT NỐI VỚI CHỦ PHÒNG";
-                body = $"Trò chơi đã tạm dừng. Đang thử kết nối lại... ({left}s)\n" +
-                       "Nếu không nối lại được, bạn sẽ về sảnh và có thể vào lại đúng phòng cũ." + modSupportLine;
+                int left = Mathf.Max(0, Mathf.CeilToInt(ReconnectWindow - (now - m_StateSince)));
+                title = OwnNetworkLostThisOutage ? "MÁY CỦA BẠN MẤT KẾT NỐI MẠNG" : "MẤT KẾT NỐI VỚI CHỦ PHÒNG";
+                body = (m_TransportClosed
+                           ? $"Trò chơi đã tạm dừng. Đang chờ có mạng trở lại... ({left}s)\n"
+                           : $"Trò chơi đã tạm dừng. Đang thử kết nối lại... ({left}s)\n") +
+                       "Nếu không nối lại được, bạn sẽ về sảnh và có thể vào lại đúng phòng cũ.";
                 button = "Về sảnh";
             }
 
@@ -848,7 +988,7 @@ namespace Blocks.Gameplay.Core
             float btnY = panel.y + panel.height - 68;
             if (m_ReportFormOpen)
             {
-                DrawModReportForm(panel, btnY, roomCode);
+                DrawModReportForm(panel, btnY);
                 return;
             }
 
@@ -858,7 +998,7 @@ namespace Blocks.Gameplay.Core
             {
                 if (m_State == LinkState.PartnerLost)
                     LeaveForLobby("Đang đưa bạn về sảnh...",
-                        "Đã kết thúc trận vì người chơi cùng không còn trong phiên. Tiến trình đã được lưu ở checkpoint gần nhất.");
+                        "Phòng vẫn được giữ. Tiến trình đã được lưu ở checkpoint gần nhất — khi người chơi cùng vào lại phòng, bấm Chơi để tiếp tục.");
                 else
                 {
                     DescribeConnectionClosed(out string status, out string notice);
@@ -881,11 +1021,11 @@ namespace Blocks.Gameplay.Core
         /// Form mô tả sự cố thay cho phần nội dung popup. Bấm "Gửi báo cáo" sẽ ghi một dòng
         /// [MOD_SUPPORT_REPORT] mức Error; ClientLogUploader đẩy dòng đó lên POST /api/game/logs.
         /// </summary>
-        private void DrawModReportForm(Rect panel, float btnY, string roomCode)
+        private void DrawModReportForm(Rect panel, float btnY)
         {
             float x = panel.x + 28, w = panel.width - 56;
             GUI.Label(new Rect(x, panel.y + 66, w, 24),
-                GameLocalization.Tr($"Mô tả lỗi bạn gặp phải (phòng {roomCode} và mã phiên sẽ được đính kèm tự động):"),
+                GameLocalization.Tr("Mô tả lỗi bạn gặp phải:"),
                 m_HintStyle);
 
             GUI.SetNextControlName(ModReportControlName);
@@ -935,7 +1075,7 @@ namespace Blocks.Gameplay.Core
             m_ReportFormOpen = false;
             m_ReportText = string.Empty;
             Debug.LogError($"[MOD_SUPPORT_REPORT] user={ApiClient.Username} ({ApiClient.UserId}) | room={roomCode} | session={sessionId} | scene={SceneManager.GetActiveScene().name} | state={m_State} | ownNetDown={OwnNetworkDown} | description={description}");
-            ShowBanner("Đã gửi báo cáo sự cố kèm mã phiên lên hệ thống Moderator!");
+            ShowBanner("Đã gửi báo cáo sự cố cho Moderator!");
             return true;
         }
 

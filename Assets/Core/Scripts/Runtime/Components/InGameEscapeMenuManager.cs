@@ -479,6 +479,12 @@ namespace Blocks.Gameplay.Core
             // Người chơi cùng (Client) rớt khỏi Host do CoopConnectionMonitor xử lý: Host tạm dừng và chờ họ vào lại.
             if (clientId == NetworkManager.Singleton.LocalClientId || clientId == NetworkManager.ServerClientId)
             {
+                // Client mất kết nối giữa trận co-op: CoopConnectionMonitor giữ popup "đang kết nối lại",
+                // chờ có mạng trở lại rồi mới về sảnh (không về ngay với thông báo sai "Chủ phòng bị văng").
+                if (!NetworkManager.Singleton.IsServer && CoopConnectionMonitor.Instance != null &&
+                    CoopConnectionMonitor.Instance.HandleConnectionClosed())
+                    return;
+
                 Debug.LogWarning("[InGameEscapeMenu] Mất kết nối session. Đang tự động chuyển về Lobby...");
                 CoopConnectionMonitor.DescribeConnectionClosed(out string status, out string notice);
                 ReturnToLobbyAfterConnectionLoss(status, notice);
