@@ -74,6 +74,7 @@ namespace Blocks.Gameplay.Core
         private VisualElement m_QuestNoticeBox;
         private Label m_QuestNoticeLabel;
         private VisualElement m_StandaloneNotice;
+        private Label m_StandaloneNoticeTitleLabel;
         private Label m_StandaloneNoticeLabel;
         private float m_StandaloneNoticeUntil;
         private WaitRoomManager m_CachedWaitRoom;
@@ -339,6 +340,7 @@ namespace Blocks.Gameplay.Core
             m_QuestNoticeBox = root.Q<VisualElement>("quest-notice-box");
             m_QuestNoticeLabel = root.Q<Label>("quest-notice-label");
             m_StandaloneNotice = root.Q<VisualElement>("standalone-notice");
+            m_StandaloneNoticeTitleLabel = root.Q<Label>("standalone-notice-title");
             m_StandaloneNoticeLabel = root.Q<Label>("standalone-notice-label");
         }
 
@@ -346,6 +348,8 @@ namespace Blocks.Gameplay.Core
         public void ShowStandaloneNotice(string message, float duration = 3.5f)
         {
             if (m_StandaloneNotice == null || m_StandaloneNoticeLabel == null || string.IsNullOrEmpty(message)) return;
+            if (m_StandaloneNoticeTitleLabel != null)
+                m_StandaloneNoticeTitleLabel.text = GameLocalization.Tr("TIẾN TRÌNH ĐÃ LƯU");
             m_StandaloneNoticeLabel.text = GameLocalization.Tr(message);
             m_StandaloneNoticeUntil = Time.unscaledTime + Mathf.Max(0.5f, duration);
             m_StandaloneNotice.style.display = DisplayStyle.Flex;

@@ -12,6 +12,7 @@ namespace Blocks.Gameplay.Core
         RectTransform topLid, bottomLid;
         Material eyelidMaterial;
         Text subtitle, skipHint;
+        Image creditsFrame;
         CanvasGroup credits;
         Button lobbyButton, replayButton;
 
@@ -67,24 +68,53 @@ namespace Blocks.Gameplay.Core
             skipHint.text = "Bỏ qua  [Space / ESC]";
             skipHint.color = new Color(1, 1, 1, 0);
 
+            creditsFrame = FullImage("Final Credits Frame", new Color(.33f, .25f, .09f, 0f), transform);
+            creditsFrame.raycastTarget = false;
+            var frameRect = creditsFrame.rectTransform;
+            frameRect.anchorMin = new Vector2(.205f, .145f); frameRect.anchorMax = new Vector2(.795f, .855f);
+            frameRect.offsetMin = frameRect.offsetMax = Vector2.zero;
+
             var creditsObject = new GameObject("Final Credits", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
             creditsObject.transform.SetParent(transform, false);
             var cr = creditsObject.GetComponent<RectTransform>();
-            cr.anchorMin = new Vector2(.2f, .18f); cr.anchorMax = new Vector2(.8f, .82f);
+            cr.anchorMin = new Vector2(.21f, .15f); cr.anchorMax = new Vector2(.79f, .85f);
             cr.offsetMin = cr.offsetMax = Vector2.zero;
-            creditsObject.GetComponent<Image>().color = new Color(.01f, .015f, .035f, .9f);
+            creditsObject.GetComponent<Image>().color = new Color(.012f, .02f, .04f, .97f);
             credits = creditsObject.GetComponent<CanvasGroup>();
             credits.alpha = 0; credits.interactable = credits.blocksRaycasts = false;
 
-            var title = Label("Title", creditsObject.transform, 48, TextAnchor.MiddleCenter);
+            var accent = FullImage("Golden Accent", new Color(.95f, .72f, .25f, 1f), creditsObject.transform);
+            accent.raycastTarget = false;
+            var accentRect = accent.rectTransform;
+            accentRect.anchorMin = new Vector2(.39f, .91f); accentRect.anchorMax = new Vector2(.61f, .916f);
+            accentRect.offsetMin = accentRect.offsetMax = Vector2.zero;
+
+            var chapter = Label("Completion", creditsObject.transform, 17, TextAnchor.MiddleCenter);
+            chapter.text = "HÀNH TRÌNH ĐÃ HOÀN THÀNH";
+            chapter.color = new Color(.95f, .75f, .34f);
+            chapter.fontStyle = FontStyle.Bold;
+            Anchor(chapter.rectTransform, .80f, .9f);
+
+            var title = Label("Title", creditsObject.transform, 38, TextAnchor.MiddleCenter);
             title.fontStyle = FontStyle.Bold;
-            title.text = "HOLD MY HAND · NẮM TAY CHA";
-            Anchor(title.rectTransform, .62f, .9f);
-            var body = Label("Message", creditsObject.transform, 28, TextAnchor.MiddleCenter);
-            body.text = "Cảm ơn hai cha con đã nắm tay nhau đi đến cuối hành trình.";
-            Anchor(body.rectTransform, .36f, .64f);
-            lobbyButton = MakeButton("Quay về Lobby", creditsObject.transform, new Vector2(.28f, .12f), new Vector2(.49f, .28f));
-            replayButton = MakeButton("Xem lại ký ức", creditsObject.transform, new Vector2(.51f, .12f), new Vector2(.72f, .28f));
+            title.text = "CẢM ƠN BẠN ĐÃ ĐỒNG HÀNH";
+            Anchor(title.rectTransform, .66f, .81f);
+
+            var body = Label("Journey Message", creditsObject.transform, 24, TextAnchor.MiddleCenter);
+            body.text = "Ba và Con đã đi đến cuối hành trình —\nkhông phải vì con đường dễ dàng,\nmà vì họ chưa từng buông tay nhau.";
+            body.lineSpacing = 1.15f;
+            body.color = new Color(.9f, .93f, .98f);
+            Anchor(body.rectTransform, .40f, .66f);
+
+            var message = Label("Player Message", creditsObject.transform, 19, TextAnchor.MiddleCenter);
+            message.text = "Hy vọng câu chuyện nhỏ này sẽ nhắc chúng ta:\ndù đi xa đến đâu, vẫn luôn có một bàn tay chờ mình nắm lấy.";
+            message.lineSpacing = 1.12f;
+            message.fontStyle = FontStyle.Italic;
+            message.color = new Color(.72f, .79f, .89f);
+            Anchor(message.rectTransform, .25f, .42f);
+
+            lobbyButton = MakeButton("Quay về Lobby", creditsObject.transform, new Vector2(.25f, .08f), new Vector2(.49f, .2f), false);
+            replayButton = MakeButton("Xem lại ký ức", creditsObject.transform, new Vector2(.51f, .08f), new Vector2(.75f, .2f), true);
         }
 
         public void Bind(Action lobby, Action replay)
@@ -128,8 +158,13 @@ namespace Blocks.Gameplay.Core
 
         public void SetCredits(float alpha, bool interactive)
         {
-            credits.alpha = Mathf.Clamp01(alpha);
+            alpha = Mathf.Clamp01(alpha);
+            credits.alpha = alpha;
             credits.interactable = credits.blocksRaycasts = interactive;
+            if (creditsFrame != null)
+            {
+                var color = creditsFrame.color; color.a = .9f * alpha; creditsFrame.color = color;
+            }
         }
 
         static Image FullImage(string name, Color color, Transform parent)
@@ -160,15 +195,22 @@ namespace Blocks.Gameplay.Core
             rect.offsetMin = rect.offsetMax = Vector2.zero;
         }
 
-        static Button MakeButton(string caption, Transform parent, Vector2 min, Vector2 max)
+        static Button MakeButton(string caption, Transform parent, Vector2 min, Vector2 max, bool primary)
         {
             var go = new GameObject(caption, typeof(RectTransform), typeof(Image), typeof(Button)); go.transform.SetParent(parent, false);
             var rect = go.GetComponent<RectTransform>(); rect.anchorMin = min; rect.anchorMax = max; rect.offsetMin = rect.offsetMax = Vector2.zero;
-            go.GetComponent<Image>().color = new Color(.18f, .25f, .4f, .96f);
-            var label = Label("Label", go.transform, 23, TextAnchor.MiddleCenter); label.text = caption;
+            var image = go.GetComponent<Image>();
+            image.color = primary ? new Color(.78f, .52f, .16f, .98f) : new Color(.12f, .18f, .29f, .98f);
+            var button = go.GetComponent<Button>();
+            var colors = button.colors;
+            colors.highlightedColor = primary ? new Color(1f, .78f, .36f) : new Color(.22f, .32f, .48f);
+            colors.pressedColor = primary ? new Color(.68f, .4f, .1f) : new Color(.08f, .13f, .22f);
+            button.colors = colors;
+            var label = Label("Label", go.transform, 20, TextAnchor.MiddleCenter); label.text = caption;
+            label.fontStyle = FontStyle.Bold;
             label.rectTransform.anchorMin = Vector2.zero; label.rectTransform.anchorMax = Vector2.one;
             label.rectTransform.offsetMin = label.rectTransform.offsetMax = Vector2.zero;
-            return go.GetComponent<Button>();
+            return button;
         }
 
         void OnDestroy()

@@ -261,23 +261,69 @@
 
 #standalone-notice {
     position: absolute;
-    top: 46px;
+    top: 48px;
     left: 20px;
-    min-width: 180px;
-    max-width: 300px;
-    padding: 7px 12px;
-    background-color: rgba(20, 24, 30, 0.94);
-    border-left-width: 2px;
-    border-left-color: rgb(255, 200, 65);
-    border-radius: 5px;
+    width: 278px;
+    min-height: 58px;
+    padding: 10px 14px;
+    flex-direction: row;
+    align-items: center;
+    background-color: rgba(7, 20, 25, 0.95);
+    border-width: 1px;
+    border-color: rgba(107, 231, 190, 0.38);
+    border-radius: 9px;
+}
+
+#standalone-notice-icon {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    margin-right: 11px;
+    justify-content: center;
+    align-items: center;
+    background-color: rgba(80, 220, 170, 0.16);
+    border-width: 1px;
+    border-color: rgba(104, 238, 190, 0.45);
+    border-radius: 17px;
+}
+
+#standalone-notice-icon Label {
+    color: rgb(112, 239, 190);
+    font-size: 18px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+
+#standalone-notice-content {
+    flex-grow: 1;
+    flex-direction: column;
+    justify-content: center;
+}
+
+#standalone-notice-title {
+    color: rgb(112, 239, 190);
+    font-size: 9px;
+    -unity-font-style: bold;
+    letter-spacing: 1px;
+    margin-bottom: 3px;
 }
 
 #standalone-notice-label {
-    color: rgb(255, 230, 120);
-    font-size: 11px;
-    -unity-font-style: bold;
-    -unity-text-align: middle-center;
+    color: rgba(235, 246, 244, 0.94);
+    font-size: 10px;
+    -unity-text-align: middle-left;
     white-space: normal;
+}
+
+#standalone-notice-accent {
+    position: absolute;
+    left: 0px;
+    bottom: 0px;
+    width: 100%;
+    height: 2px;
+    background-color: rgb(83, 220, 169);
+    border-bottom-left-radius: 9px;
+    border-bottom-right-radius: 9px;
 }
 
 /* Message Overlay */

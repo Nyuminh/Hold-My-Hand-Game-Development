@@ -42,7 +42,14 @@
         </ui:VisualElement>
 
         <ui:VisualElement name="standalone-notice" style="display: none;" picking-mode="Ignore">
-            <ui:Label name="standalone-notice-label" text="" picking-mode="Ignore"/>
+            <ui:VisualElement name="standalone-notice-icon" picking-mode="Ignore">
+                <ui:Label text="✓" picking-mode="Ignore"/>
+            </ui:VisualElement>
+            <ui:VisualElement name="standalone-notice-content" picking-mode="Ignore">
+                <ui:Label name="standalone-notice-title" text="TIẾN TRÌNH ĐÃ LƯU" picking-mode="Ignore"/>
+                <ui:Label name="standalone-notice-label" text="" picking-mode="Ignore"/>
+            </ui:VisualElement>
+            <ui:VisualElement name="standalone-notice-accent" picking-mode="Ignore"/>
         </ui:VisualElement>
         <ui:VisualElement name="notification-container" class="notification-container" picking-mode="Ignore"/>
         <ui:VisualElement name="message-overlay" style="display: none;" picking-mode="Ignore">
