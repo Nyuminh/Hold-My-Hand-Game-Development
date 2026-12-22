@@ -100,8 +100,9 @@ namespace Blocks.Gameplay.Core
                     }
                     break;
                 case GateClimaxPhase.Slamming:
-                    // Tốc độ sập cổng (m/s). 12 cũ quá nhanh -> 7 (~0.8s từ mở hết tới đóng). Chỉnh qua LevelTuning "castleGateSlamSpeed".
-                    lift.Value = Mathf.MoveTowards(lift.Value, 0f, Time.deltaTime * LevelTuning.Get("castleGateSlamSpeed", 7f));
+                    // Thời gian sập cổng từ mở hết (5.5m) tới đóng: 1.5s. Chỉnh qua LevelTuning "castleGateSlamSeconds".
+                    float slamSeconds = Mathf.Max(0.1f, LevelTuning.Get("castleGateSlamSeconds", 1.5f));
+                    lift.Value = Mathf.MoveTowards(lift.Value, 0f, Time.deltaTime * (5.5f / slamSeconds));
                     if (lift.Value <= 0f) { SetPhase(GateClimaxPhase.BossImpact); boss.ChargeGate(); }
                     break;
                 case GateClimaxPhase.BossImpact:
