@@ -50,12 +50,95 @@ namespace Blocks.Gameplay.Core
                 if (p != null && LevelOnePlayer.IsAlive(p)) yield return p;
         }
 
-        private bool IsOutsideFortressWorld(Vector3 worldPos)
+        // Footprint (local fortress space) that counts as "inside the walls".
+        private const float FootprintHalfX = 3.32f;
+        private const float FootprintHalfZ = 3.02f;
+        // Player must be this close to the outside terrain to count as "fallen out" (world units).
+        private const float MaxHeightAboveGround = 2.5f;
+        // Player must stay outside continuously for this long before the boss reacts.
+        private const float OutsideDwellSeconds = 0.5f;
+
+        private readonly Dictionary<CorePlayerManager, float> outsideSince = new Dictionary<CorePlayerManager, float>();
+        private static readonly RaycastHit[] groundHits = new RaycastHit[16];
+
+        private bool IsOutsideFootprint(Vector3 worldPos)
         {
             if (fortressTransform == null) return false;
             Vector3 localPos = fortressTransform.InverseTransformPoint(worldPos);
-            bool outsideXZ = Mathf.Abs(localPos.x) > 3.32f || Mathf.Abs(localPos.z) > 3.02f;
-            return outsideXZ && localPos.y < 0.55f;
+            return Mathf.Abs(localPos.x) > FootprintHalfX || Mathf.Abs(localPos.z) > FootprintHalfZ;
+        }
+
+        /// <summary>
+        /// True only when the player is outside the wall footprint AND actually down on the outside ground.
+        /// Standing / walking / jumping on top of the walls or towers is NOT "outside" (the outer half of the
+        /// wall top lies beyond the footprint, which used to trigger the ambush falsely).
+        /// </summary>
+        private bool IsOutsideFortress(CorePlayerManager player)
+        {
+            if (player == null || fortressTransform == null) return false;
+            Vector3 pos = player.transform.position;
+            if (!IsOutsideFootprint(pos)) return false;
+            if (IsStandingOnFortress(player)) return false;
+            return pos.y - OutsideGroundHeight(pos) <= MaxHeightAboveGround;
+        }
+
+        /// <summary>Raycasts down from the player; true if the first solid surface below belongs to the castle.</summary>
+        private bool IsStandingOnFortress(CorePlayerManager player)
+        {
+            Vector3 origin = player.transform.position + Vector3.up * 0.5f;
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, groundHits, 6f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            float best = float.MaxValue;
+            Transform bestHit = null;
+            for (int i = 0; i < count; i++)
+            {
+                var col = groundHits[i].collider;
+                if (col == null || col.transform.IsChildOf(player.transform)) continue;
+                if (groundHits[i].distance < best) { best = groundHits[i].distance; bestHit = col.transform; }
+            }
+            return bestHit != null && bestHit.IsChildOf(fortressTransform);
+        }
+
+        /// <summary>Height of the outside terrain under worldPos, ignoring the castle geometry.</summary>
+        private float OutsideGroundHeight(Vector3 worldPos)
+        {
+            var terrain = Terrain.activeTerrain;
+            if (terrain != null && terrain.terrainData != null)
+            {
+                Vector3 tp = terrain.transform.position;
+                Vector3 size = terrain.terrainData.size;
+                if (worldPos.x >= tp.x && worldPos.x <= tp.x + size.x && worldPos.z >= tp.z && worldPos.z <= tp.z + size.z)
+                    return terrain.SampleHeight(worldPos) + tp.y;
+            }
+
+            Vector3 origin = new Vector3(worldPos.x, worldPos.y + 40f, worldPos.z);
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, groundHits, 200f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            float lowest = float.MaxValue;
+            for (int i = 0; i < count; i++)
+            {
+                var col = groundHits[i].collider;
+                if (col == null || col.transform.IsChildOf(fortressTransform)) continue;
+                if (col.GetComponentInParent<CorePlayerManager>() != null) continue;
+                lowest = Mathf.Min(lowest, groundHits[i].point.y);
+            }
+            return lowest < float.MaxValue ? lowest : fortressTransform.position.y;
+        }
+
+        /// <summary>Clamp a world point so it stays outside the fortress footprint (boss never enters the courtyard).</summary>
+        private Vector3 ClampOutsideFootprint(Vector3 worldPos)
+        {
+            if (fortressTransform == null) return worldPos;
+            Vector3 l = fortressTransform.InverseTransformPoint(worldPos);
+            const float margin = 0.35f; // keep boss clear of the outer wall face
+            float hx = FootprintHalfX + margin, hz = FootprintHalfZ + margin;
+            if (Mathf.Abs(l.x) < hx && Mathf.Abs(l.z) < hz)
+            {
+                // Push out through the nearest side.
+                if (hx - Mathf.Abs(l.x) < hz - Mathf.Abs(l.z)) l.x = Mathf.Sign(l.x == 0f ? 1f : l.x) * hx;
+                else l.z = Mathf.Sign(l.z == 0f ? 1f : l.z) * hz;
+            }
+            Vector3 w = fortressTransform.TransformPoint(l);
+            w.y = OutsideGroundHeight(w);
+            return w;
         }
 
         private bool IsCourtyardPhaseActive()
@@ -107,8 +190,20 @@ namespace Blocks.Gameplay.Core
                 {
                     foreach (var p in AlivePlayers())
                     {
-                        if (p != null && LevelOnePlayer.IsAlive(p) && IsOutsideFortressWorld(p.transform.position))
+                        if (p == null) continue;
+                        if (!LevelOnePlayer.IsAlive(p) || !IsOutsideFortress(p))
                         {
+                            outsideSince.Remove(p);
+                            continue;
+                        }
+                        if (!outsideSince.TryGetValue(p, out float since))
+                        {
+                            outsideSince[p] = Time.time;
+                            continue;
+                        }
+                        if (Time.time - since >= OutsideDwellSeconds)
+                        {
+                            outsideSince.Clear();
                             TriggerAmbush(p);
                             break;
                         }
@@ -127,6 +222,8 @@ namespace Blocks.Gameplay.Core
 
             var player = other.GetComponentInParent<CorePlayerManager>();
             if (player == null || !LevelOnePlayer.IsAlive(player)) return;
+            // The trigger strips overlap the wall footprint: only ambush players really down on the outside ground.
+            if (!IsOutsideFortress(player)) return;
 
             TriggerAmbush(player);
         }
@@ -227,8 +324,8 @@ namespace Blocks.Gameplay.Core
                 }
             }
 
-            // Finally add the player's ground position outside the wall
-            path.Add(SnapToGround(targetWorldPos));
+            // Finally add the player's ground position outside the wall (never inside the courtyard)
+            path.Add(ClampOutsideFootprint(targetWorldPos));
 
             return path.ToArray();
         }
@@ -314,7 +411,7 @@ namespace Blocks.Gameplay.Core
                 timeout -= Time.deltaTime;
 
                 // Nếu nạn nhân đã trèo lại vào trong thành thì dừng rượt (sau 1.5s để tránh nhiễu lúc vừa rơi)
-                if (timeout < 20.5f && victim != null && LevelOnePlayer.IsAlive(victim) && !IsOutsideFortressWorld(victim.transform.position))
+                if (timeout < 20.5f && victim != null && LevelOnePlayer.IsAlive(victim) && !IsOutsideFortress(victim))
                     break;
 
                 // Determine target position: waypoints first, then directly to victim
@@ -333,7 +430,7 @@ namespace Blocks.Gameplay.Core
                 else
                 {
                     targetPos = victim != null && LevelOnePlayer.IsAlive(victim)
-                        ? victim.transform.position
+                        ? ClampOutsideFootprint(victim.transform.position)
                         : (waypoints != null && waypoints.Length > 0 ? waypoints[waypoints.Length - 1] : visual.position);
                 }
 
@@ -346,14 +443,19 @@ namespace Blocks.Gameplay.Core
                 }
 
                 float speed = Mathf.Max(22f, LevelTuning.Get("castleBossChargeSpeed", bossChargeSpeed));
-                visual.position = Vector3.MoveTowards(visual.position, targetPos, speed * Time.deltaTime);
+                // Move on the horizontal plane only, glued to the outside ground (no flying up onto walls / into the courtyard).
+                Vector3 flatTarget = new Vector3(targetPos.x, visual.position.y, targetPos.z);
+                Vector3 next = Vector3.MoveTowards(visual.position, flatTarget, speed * Time.deltaTime);
+                next.y = OutsideGroundHeight(next);
+                visual.position = next;
 
-                // Elimination check (Server authoritatively verifies distance to victim)
+                // Elimination check (Server authoritatively verifies distance to victim; victim must really be outside on the ground)
                 Vector3 victimPos = victim != null ? victim.transform.position : targetPos;
                 Vector3 distVector = victimPos - visual.position;
                 distVector.y = 0;
+                bool victimReachable = victim == null || IsOutsideFortress(victim);
 
-                if (distVector.magnitude <= catchDistance)
+                if (victimReachable && distVector.magnitude <= catchDistance)
                 {
                     caught = true;
                     break;
