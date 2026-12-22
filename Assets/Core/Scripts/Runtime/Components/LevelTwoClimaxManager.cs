@@ -230,14 +230,14 @@ namespace Blocks.Gameplay.Core
                 {
                     string msg = !west.Lit || !east.Lit ? "Hãy thắp sáng đủ hai hải đăng trước khi hoàn thành màn." :
                         !watermill.Passed ? "Chưa ghi nhận vượt cối xay. Cả hai cùng chèo thuyền qua lúc cửa mở." :
-                        "Haven Harbor: cả hai bấm [E] lên bờ.\nCùng tới Bàn Thờ Ký Ức, đứng sát và giữ [H] nắm tay để hoàn thành.";
+                        "Haven Harbor: cả hai bấm [E] lên bờ.\nCùng tới điểm cuối, đứng sát và giữ [H] nắm tay để hoàn thành.";
                     GameplayHudRouter.SetObjective(this, 35, !west.Lit || !east.Lit ? "Thắp sáng đủ hai hải đăng" :
-                        !watermill.Passed ? "Cùng chèo thuyền vượt qua cối xay" : "Lên bờ, cùng nắm tay tại Bàn Thờ Ký Ức");
+                        !watermill.Passed ? "Cùng chèo thuyền vượt qua cối xay" : "Lên bờ, cùng nắm tay tại điểm cuối");
                     if (local != null && west.Lit && east.Lit && watermill.Passed)
-                        GameplayHudRouter.WorldPromptNear(this, altar, local.transform, 3f, "H", "nắm tay tại Bàn Thờ Ký Ức", hold: true);
+                        GameplayHudRouter.WorldPromptNear(this, altar, local.transform, 3f, "H", "nắm tay để hoàn thành", hold: true);
                     if (GameplayHudRouter.IsUnifiedHudActive)
                     {
-                        GameplayHudRouter.SetContinuousQuest(this, 35, "MÀN 2 · BẾN BỜ", "Bàn Thờ Ký Ức", msg);
+                        GameplayHudRouter.SetContinuousQuest(this, 35, "MÀN 2 · BẾN BỜ", "CÙNG NẮM TAY", msg);
                         return;
                     }
                     GUI.Box(new Rect(20, 85, 650, 60), GameLocalization.Tr(msg));

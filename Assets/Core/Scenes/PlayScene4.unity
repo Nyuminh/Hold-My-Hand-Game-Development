@@ -23082,6 +23082,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.LevelThreeManager
   ShowTopMostFoldoutHeaderGroup: 1
+  checkpointChime: {fileID: 8300000, guid: 23efe949b1e3a6143b539c9343ca8eb5, type: 3}
   tether: {fileID: 474975207}
   bridge: {fileID: 1508285084}
   gate: {fileID: 1329529426}

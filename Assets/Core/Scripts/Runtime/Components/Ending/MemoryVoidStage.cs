@@ -11,11 +11,16 @@ namespace Blocks.Gameplay.Core
     {
         static readonly string[] Captions =
         {
-            "Ngày đầu tiên, Ba và Con đã chọn bước đi cùng nhau.",
-            "Qua những con đường xa lạ, bàn tay ấy chưa từng buông.",
-            "Mỗi lần vấp ngã là một lần hai cha con hiểu nhau hơn.",
-            "Giữa bóng tối, họ đã trở thành ánh sáng của nhau.",
-            "Và ở cuối hành trình, điều còn lại chính là ký ức."
+            "Ngày con chào đời, bàn tay bé xíu đã nắm lấy ngón tay Ba.",
+            "Từ những bước chân đầu tiên, Ba luôn dang tay chờ con phía trước.",
+            "Một ngày mưa cũng hóa thành cuộc phiêu lưu khi hai cha con ở bên nhau.",
+            "Ngày đầu đến trường, con can đảm bước vào vì biết Ba vẫn ở ngay sau lưng.",
+            "Rồi Ba buông tay khỏi chiếc xe, để con tự tin đi bằng chính đôi chân mình.",
+            "Gian bếp nhỏ từng đầy bột mì, bánh cháy và tiếng cười của hai cha con.",
+            "Dưới bầu trời đầy sao, Ba lắng nghe mọi ước mơ của con.",
+            "Những đêm con ốm, bàn tay Ba vẫn ở đó cho đến khi con ngủ yên.",
+            "Có những lúc chẳng hiểu nhau, nhưng hai cha con luôn chọn ngồi lại và nắm tay.",
+            "Và khi cánh cửa kỳ diệu lại mở ra, hai cha con vẫn chọn nắm tay bước tiếp."
         };
 
         Camera endingCamera;

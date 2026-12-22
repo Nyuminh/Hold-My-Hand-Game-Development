@@ -27,8 +27,6 @@ namespace Blocks.Gameplay.Core
         [Header("Stingers")]
         [SerializeField] private AudioClip revealStinger;
         [SerializeField] private AudioClip caughtStinger;
-        [Tooltip("Tùy chọn: phát khi đội đạt checkpoint mới.")]
-        [SerializeField] private AudioClip checkpointStinger;
         [Tooltip("Thời gian im lặng sau khi bị bắt (giây).")]
         [SerializeField] private float caughtSilence = 1.5f;
 
@@ -54,7 +52,6 @@ namespace Blocks.Gameplay.Core
         private AudioSource m_Roar;
         private bool m_HasState;
         private ChaseState m_LastState;
-        private int m_LastCheckpoint;
         private float m_NextRoar;
         private float m_Threat;  // 0..1 theo heartbeatRange
         private float m_Danger;  // 0..1 theo dangerRadius
@@ -102,16 +99,10 @@ namespace Blocks.Gameplay.Core
                 OnStateChanged(m_HasState ? m_LastState : (ChaseState?)null, state);
                 m_HasState = true;
                 m_LastState = state;
-                m_LastCheckpoint = boss.CheckpointIndex;
             }
 
             if (state == ChaseState.Chasing)
             {
-                if (boss.CheckpointIndex > m_LastCheckpoint)
-                {
-                    m_LastCheckpoint = boss.CheckpointIndex;
-                    OnCheckpoint();
-                }
                 UpdateChase();
             }
             else
@@ -157,13 +148,6 @@ namespace Blocks.Gameplay.Core
                     director.Stop(3f);
                     break;
             }
-        }
-
-        private void OnCheckpoint()
-        {
-            var director = MusicDirector.EnsureInstance();
-            if (checkpointStinger != null) director.PlayStinger(checkpointStinger, 0.8f, 0.5f);
-            else director.Duck(0.6f, 1.5f, 2f);
         }
 
         private void UpdateChase()

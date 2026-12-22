@@ -53,7 +53,7 @@ namespace Blocks.Gameplay.Core.QuestTools
             new QuestKind(typeof(Stage3ZiplineCoopController), "Zipline"),
             new QuestKind(typeof(CraneElevatorController), "Thang cẩu"),
             new QuestKind(typeof(GiantGearTurntableController), "Bàn xoay bánh răng"),
-            new QuestKind(typeof(LevelTwoClimaxManager), "Bàn thờ ký ức (Climax)"),
+            new QuestKind(typeof(LevelTwoClimaxManager), "Điểm cuối Màn 2 (Climax)"),
             // Level 3
             new QuestKind(typeof(LevelThreeDrawbridgePulley), "Tời hạ cầu"),
             new QuestKind(typeof(LevelThreeCryptCrawlGate), "Cổng hầm mộ"),

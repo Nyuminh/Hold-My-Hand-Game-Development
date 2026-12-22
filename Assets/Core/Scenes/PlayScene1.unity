@@ -9619,6 +9619,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.CampaignCheckpointController
   ShowTopMostFoldoutHeaderGroup: 1
   level: 1
+  checkpointChime: {fileID: 8300000, guid: 23efe949b1e3a6143b539c9343ca8eb5, type: 3}
 --- !u!1 &415760507
 GameObject:
   m_ObjectHideFlags: 0
@@ -50417,7 +50418,6 @@ MonoBehaviour:
   musicRange: 35
   revealStinger: {fileID: 8300000, guid: a7e5fe2fe89d5eb4189211fa36fb2120, type: 3}
   caughtStinger: {fileID: 8300000, guid: a7e5fe2fe89d5eb4189211fa36fb2120, type: 3}
-  checkpointStinger: {fileID: 0}
   caughtSilence: 1.5
   roarClip: {fileID: 8300000, guid: 561c62d3b7ae9c147a42e78a0654c12d, type: 3}
   roarVolume: 1

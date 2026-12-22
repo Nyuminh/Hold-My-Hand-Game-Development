@@ -119581,6 +119581,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Blocks.Gameplay.Core::Blocks.Gameplay.Core.CampaignCheckpointController
   ShowTopMostFoldoutHeaderGroup: 1
   level: 2
+  checkpointChime: {fileID: 8300000, guid: 23efe949b1e3a6143b539c9343ca8eb5, type: 3}
 --- !u!1 &2136710636
 GameObject:
   m_ObjectHideFlags: 0
