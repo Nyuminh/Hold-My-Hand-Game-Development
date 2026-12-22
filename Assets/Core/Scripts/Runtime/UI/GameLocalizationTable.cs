@@ -515,6 +515,16 @@ namespace Blocks.Gameplay.Core
             ["Mỗi lần vấp ngã là một lần hai cha con hiểu nhau hơn."] = "Every stumble brought father and child closer together.",
             ["Giữa bóng tối, họ đã trở thành ánh sáng của nhau."] = "In the darkness, they became each other's light.",
             ["Và ở cuối hành trình, điều còn lại chính là ký ức."] = "And at the end of the road, what remains are the memories.",
+            ["Ngày con chào đời, bàn tay bé xíu đã nắm lấy ngón tay Ba."] = "On the day you were born, your tiny hand wrapped around Dad's finger.",
+            ["Từ những bước chân đầu tiên, Ba luôn dang tay chờ con phía trước."] = "From your very first steps, Dad was always there ahead with open arms.",
+            ["Một ngày mưa cũng hóa thành cuộc phiêu lưu khi hai cha con ở bên nhau."] = "Even a rainy day became an adventure whenever Dad and Child were together.",
+            ["Ngày đầu đến trường, con can đảm bước vào vì biết Ba vẫn ở ngay sau lưng."] = "On the first day of school, Child stepped forward bravely, knowing Dad was right behind.",
+            ["Rồi Ba buông tay khỏi chiếc xe, để con tự tin đi bằng chính đôi chân mình."] = "Then Dad let go of the bicycle, so Child could ride confidently on their own.",
+            ["Gian bếp nhỏ từng đầy bột mì, bánh cháy và tiếng cười của hai cha con."] = "The little kitchen was once filled with flour, burnt cakes, and their laughter.",
+            ["Dưới bầu trời đầy sao, Ba lắng nghe mọi ước mơ của con."] = "Under a sky full of stars, Dad listened to every one of Child's dreams.",
+            ["Những đêm con ốm, bàn tay Ba vẫn ở đó cho đến khi con ngủ yên."] = "On nights when Child was ill, Dad's hand stayed there until Child slept peacefully.",
+            ["Có những lúc chẳng hiểu nhau, nhưng hai cha con luôn chọn ngồi lại và nắm tay."] = "There were times they did not understand each other, but they always chose to sit down and hold hands.",
+            ["Và khi cánh cửa kỳ diệu lại mở ra, hai cha con vẫn chọn nắm tay bước tiếp."] = "And when the magical door opened again, they still chose to step forward hand in hand.",
             ["Xem lại ký ức"] = "Replay Memories",
 
             // ── Co-op Mechanics, Shipwreck, Cove, Crane, Zipline, Portal ──────

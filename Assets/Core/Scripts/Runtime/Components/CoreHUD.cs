@@ -32,7 +32,8 @@ namespace Blocks.Gameplay.Core
             {
                 if (!IsSpawned || !IsOwner || !enabled) return false;
                 string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name.ToLower();
-                return !sceneName.Contains("lobby") && !sceneName.Contains("login") && !sceneName.Contains("tutorial");
+                return !sceneName.Contains("lobby") && !sceneName.Contains("login") && !sceneName.Contains("tutorial") &&
+                    !sceneName.Contains("ending") && !LevelThreeEndingDirector.IsEndingActive;
             }
         }
 
@@ -697,6 +698,7 @@ namespace Blocks.Gameplay.Core
 
         private bool ShouldSuppressOverlayHud()
         {
+            if (LevelThreeEndingDirector.IsEndingActive) return true;
             if (TutorialIntroCutscene.IsAnyPlaying) return true;
             if (InGameEscapeMenuManager.Instance != null && InGameEscapeMenuManager.Instance.IsOpen) return true;
 
@@ -724,7 +726,9 @@ namespace Blocks.Gameplay.Core
 
             if (m_NotificationContainer != null)
             {
-                m_NotificationContainer.style.display = IsUnifiedQuestCardEnabled ? DisplayStyle.None : DisplayStyle.Flex;
+                m_NotificationContainer.style.display = suppressAll || IsUnifiedQuestCardEnabled
+                    ? DisplayStyle.None
+                    : DisplayStyle.Flex;
             }
 
             // 1. Top-Center Critical Red Alert Banner (positioned right below GuidanceHudOverlay objective banner if visible)
