@@ -451,7 +451,7 @@ namespace Blocks.Gameplay.Core
 
             Color prevBg = GUI.backgroundColor;
             GUI.backgroundColor = new Color(0.04f, 0.04f, 0.08f, 0.92f);
-            GUI.Box(new Rect(x, y, w, h), msg, m_ApproachBoxStyle);
+            GUI.Box(new Rect(x, y, w, h), GameLocalization.Tr(msg), m_ApproachBoxStyle);
             GUI.backgroundColor = prevBg;
         }
 

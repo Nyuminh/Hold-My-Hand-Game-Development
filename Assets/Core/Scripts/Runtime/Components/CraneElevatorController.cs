@@ -1636,7 +1636,7 @@ namespace Blocks.Gameplay.Core
             };
             float textOffset = isLeft ? 10f : -18f;
             Rect labelRect = new Rect(rect.x + textOffset, rect.y, rect.width - 20f, rect.height);
-            GUI.Label(labelRect, name, labelStyle);
+            GUI.Label(labelRect, GameLocalization.Tr(name), labelStyle);
 
             // Lỗ cắm chốt kim loại (Port)
             float portSize = 16f;
@@ -1712,7 +1712,7 @@ namespace Blocks.Gameplay.Core
                 alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = new Color(0.35f, 0.85f, 1f) }
             };
-            GUI.Label(new Rect(startX, startY + 12f, panelW, 26f), "⚡ HỆ THỐNG ĐẤU NỐI MẠCH ĐIỆN TỜI // ZONE 3 ⚡", headerStyle);
+            GUI.Label(new Rect(startX, startY + 12f, panelW, 26f), GameLocalization.Tr("⚡ HỆ THỐNG ĐẤU NỐI MẠCH ĐIỆN TỜI // ZONE 3 ⚡"), headerStyle);
 
             int connectedCount = 0;
             for (int k = 0; k < 4; k++) if (wireConnected[k]) connectedCount++;
@@ -1723,7 +1723,7 @@ namespace Blocks.Gameplay.Core
                 alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = new Color(0.75f, 0.80f, 0.88f) }
             };
-            GUI.Label(new Rect(startX, startY + 38f, panelW, 22f), "DÙNG CHUỘT NHẤP VÀ KÉO ĐẦU DÂY BÊN A ➔ KÉO DÃN DÂY NỐI VÀO CỌC CÙNG MÀU BÊN B", tipStyle);
+            GUI.Label(new Rect(startX, startY + 38f, panelW, 22f), GameLocalization.Tr("DÙNG CHUỘT NHẤP VÀ KÉO ĐẦU DÂY BÊN A ➔ KÉO DÃN DÂY NỐI VÀO CỌC CÙNG MÀU BÊN B"), tipStyle);
 
             if (GUI.Button(new Rect(startX + panelW - 42f, startY + 10f, 32f, 26f), "✕"))
             {
@@ -1844,8 +1844,8 @@ namespace Blocks.Gameplay.Core
                 alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = new Color(0.9f, 0.9f, 0.9f) }
             };
-            GUI.Label(new Rect(leftBaseX, firstY - 26f, socketW, 20f), "CỌC PHÁT (A)", colTagStyle);
-            GUI.Label(new Rect(rightBaseX, firstY - 26f, socketW, 20f), "CỌC NHẬN (B)", colTagStyle);
+            GUI.Label(new Rect(leftBaseX, firstY - 26f, socketW, 20f), GameLocalization.Tr("CỌC PHÁT (A)"), colTagStyle);
+            GUI.Label(new Rect(rightBaseX, firstY - 26f, socketW, 20f), GameLocalization.Tr("CỌC NHẬN (B)"), colTagStyle);
 
             for (int i = 0; i < 4; i++)
             {
@@ -1905,19 +1905,19 @@ namespace Blocks.Gameplay.Core
             if (connectedCount >= 4)
             {
                 statusStyle.normal.textColor = new Color(0.25f, 1f, 0.45f);
-                GUI.Label(new Rect(startX, statusY, panelW, 26f), "⚡ HOÀN THÀNH TOÀN BỘ MẠCH ĐIỆN! NGUỒN ĐIỆN MÁY TỜI ĐÃ PHỤC HỒI! ⚡", statusStyle);
+                GUI.Label(new Rect(startX, statusY, panelW, 26f), GameLocalization.Tr("⚡ HOÀN THÀNH TOÀN BỘ MẠCH ĐIỆN! NGUỒN ĐIỆN MÁY TỜI ĐÃ PHỤC HỒI! ⚡"), statusStyle);
             }
             else if (!string.IsNullOrEmpty(wirePuzzleMessage))
             {
-                GUI.Label(new Rect(startX, statusY, panelW, 26f), wirePuzzleMessage, statusStyle);
+                GUI.Label(new Rect(startX, statusY, panelW, 26f), GameLocalization.Tr(wirePuzzleMessage), statusStyle);
             }
             else
             {
                 statusStyle.normal.textColor = Color.white;
-                GUI.Label(new Rect(startX, statusY, panelW, 26f), $"Tiến độ: {connectedCount}/4 cọc dây đã kết nối", statusStyle);
+                GUI.Label(new Rect(startX, statusY, panelW, 26f), GameLocalization.Tr($"Tiến độ: {connectedCount}/4 cọc dây đã kết nối"), statusStyle);
             }
 
-            if (GUI.Button(new Rect(startX + 35f, startY + panelH - 36f, 160f, 26f), "⚡ Nối Tự Động (Skip)"))
+            if (GUI.Button(new Rect(startX + 35f, startY + panelH - 36f, 160f, 26f), GameLocalization.Tr("⚡ Nối Tự Động (Skip)")))
             {
                 for (int k = 0; k < 4; k++) wireConnected[k] = true;
                 CheckAllWiresConnected();
@@ -1953,7 +1953,7 @@ namespace Blocks.Gameplay.Core
                 float x = (Screen.width - width) / 2f;
                 float y = Screen.height - 130f;
 
-                GUI.Box(new Rect(x, y, width, height), currentPrompt, style);
+                GUI.Box(new Rect(x, y, width, height), GameLocalization.Tr(currentPrompt), style);
             }
         }
 

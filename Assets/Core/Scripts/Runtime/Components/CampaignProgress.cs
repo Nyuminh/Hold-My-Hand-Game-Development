@@ -141,6 +141,9 @@ namespace Blocks.Gameplay.Core
             return 0;
         }
 
+        /// <summary>The level itself if enabled, else the next enabled level after it (0 if none).</summary>
+        public static int PlayableFrom(int level) => Available(level) ? level : NextAvailable(level);
+
         public static bool SkipQuest(int level, string key)
         {
             var chapter = catalog == null ? null : Array.Find(catalog.chapters, item => item.scene == Scene(level));
@@ -201,6 +204,7 @@ namespace Blocks.Gameplay.Core
         {
             if (level < 1 || level > 3) return;
             checkpoint = Clamp(level, checkpoint);
+            ClientEventLog.NoteCheckpoint(level, checkpoint);
             completed |= CheckpointCompletes(level, checkpoint);
             PlayerPrefs.SetInt(LastLevelKey, level);
             PlayerPrefs.SetInt(CheckpointKey(level), checkpoint);
@@ -264,6 +268,7 @@ namespace Blocks.Gameplay.Core
             // progression from the previous level start a fresh attempt.
             int checkpoint = requestedLevel == level ? requestedCheckpoint : 0;
             requestedLevel = 0;
+            ClientEventLog.NoteLevelStart(level, checkpoint);
             return checkpoint;
         }
         /// <summary>Where Continue starts for a slot: a finished level moves on to the next one.</summary>

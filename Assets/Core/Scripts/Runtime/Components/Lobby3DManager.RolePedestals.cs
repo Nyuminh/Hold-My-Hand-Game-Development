@@ -491,6 +491,7 @@ namespace Blocks.Gameplay.Core
                 ApplyLobbyState(updated);
                 if (accept)
                 {
+                    ClientEventLog.Session("RoleSwapped", "requestedBy", "partner");
                     UISoundManager.PlaySwapRole();
                     ShowToast("Đã đồng ý đổi vai — bạn giờ là " + (AmIDad ? "Ba." : "Con."));
                 }
@@ -551,7 +552,7 @@ namespace Blocks.Gameplay.Core
             DrawBorderedBox(rect, new Color(0.06f, 0.09f, 0.15f, 0.92f), borderCol, 2f);
 
             string title = isDadSlot ? "VAI BA" : "VAI CON";
-            GUI.Label(new Rect(rect.x + 8, rect.y + 4, rect.width - 16, 20), title, m_CardTitleStyle);
+            GUI.Label(new Rect(rect.x + 8, rect.y + 4, rect.width - 16, 20), GameLocalization.Tr(title), m_CardTitleStyle);
 
             Rect btnRect = new Rect(rect.x + 12, rect.y + 26, rect.width - 24, 24);
             if (!occupied)
@@ -561,7 +562,7 @@ namespace Blocks.Gameplay.Core
                     ? (isDadSlot ? "ĐỔI SANG VAI BA" : "ĐỔI SANG VAI CON")
                     : (isDadSlot ? "CHỌN VAI BA" : "CHỌN VAI CON");
                 GUI.enabled = !m_RolePickBusy && !m_CountingDown && !m_StartingGame;
-                if (GUI.Button(btnRect, btnLabel, m_GoldBtnStyle))
+                if (GUI.Button(btnRect, GameLocalization.Tr(btnLabel), m_GoldBtnStyle))
                 {
                     _ = PickRoleAsync(isDadSlot);
                 }
@@ -569,12 +570,12 @@ namespace Blocks.Gameplay.Core
             }
             else if (isMine)
             {
-                GUI.Label(btnRect, "ĐÃ CHỌN (BẠN)", m_CardSelectedStyle);
+                GUI.Label(btnRect, GameLocalization.Tr("ĐÃ CHỌN (BẠN)"), m_CardSelectedStyle);
             }
             else
             {
                 string who = ResolveRolePlainName(occupantId);
-                GUI.Label(btnRect, $"ĐÃ CHỌN: {who}", m_CardTakenStyle);
+                GUI.Label(btnRect, GameLocalization.Tr($"ĐÃ CHỌN: {who}"), m_CardTakenStyle);
             }
         }
 

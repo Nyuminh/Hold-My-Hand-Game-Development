@@ -803,7 +803,7 @@ namespace Blocks.Gameplay.Core
             float y = Screen.height - 110f;
 
             GUI.backgroundColor = new Color(0.05f, 0.05f, 0.08f, 0.88f);
-            GUI.Box(new Rect(x, y, width, height), currentPrompt, boxStyle);
+            GUI.Box(new Rect(x, y, width, height), GameLocalization.Tr(currentPrompt), boxStyle);
         }
 
         #endregion

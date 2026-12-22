@@ -108,6 +108,7 @@ namespace Blocks.Gameplay.Core
             action.onClick.AddListener(SubmitSocial);
             m_SocialActionLabel = action.GetComponentInChildren<TMP_Text>();
             if (m_PlayerNameLabel != null) m_SocialActionLabel.font = m_PlayerNameLabel.font;
+            SetupGift(panel);
             m_SocialModal.SetActive(false);
             InvokeRepeating(nameof(PollSocial), 0f, 5f);
         }
@@ -161,6 +162,7 @@ namespace Blocks.Gameplay.Core
             }
             if (!m_SocialModal.activeSelf || m_SocialTab != tab)
             {
+                CloseGift();
                 m_SocialTab = tab;
                 m_FoundPerson = null;
                 m_SocialInput.SetTextWithoutNotify("");
@@ -380,9 +382,11 @@ namespace Blocks.Gameplay.Core
                     statsLabel.text = "Chưa có trận đấu nào";
                 }
 
-                AddPresence(row, friend.person);
-                if (CanInvite) SocialButton(row, "invite-friend", "MỜI CHƠI", 552, 11, 132,
+                // Có nút MỜI CHƠI thì thu hẹp nhãn trạng thái để nhường chỗ.
+                AddPresence(row, friend.person, CanInvite ? 150f : 285f);
+                if (CanInvite) SocialButton(row, "invite-friend", "MỜI CHƠI", 498, 11, 132,
                     () => SendTicket("invite", m_CurrentLobbyId, friend.person.id));
+                AddGiftButton(row, friend.person, 638, 11);
             }
             if (!hasFriends) SocialRow(ref y, "Chưa có bạn bè.");
         }
@@ -392,14 +396,14 @@ namespace Blocks.Gameplay.Core
         private static readonly Color OnlineColor = new Color(.35f, .92f, .53f);
         private static readonly Color OfflineColor = new Color(.55f, .6f, .68f);
 
-        private void AddPresence(Transform row, Person person)
+        private void AddPresence(Transform row, Person person, float width = 205f)
         {
             var color = person.online ? OnlineColor : OfflineColor;
             var dot = SocialRect(row, "presence-dot", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             PlaceTop(dot, 322, 27, 10, 10);
             SocialImage(dot, color).raycastTarget = false;
             var label = SocialText(row, "presence-label", 15f);
-            PlaceTop(label.rectTransform, 340, 9, 205, 46);
+            PlaceTop(label.rectTransform, 340, 9, width, 46);
             label.color = color;
             label.text = PresenceText(person);
         }

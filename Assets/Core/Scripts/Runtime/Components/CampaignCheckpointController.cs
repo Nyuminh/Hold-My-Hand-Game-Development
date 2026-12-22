@@ -240,13 +240,13 @@ namespace Blocks.Gameplay.Core
             }
 
             GUI.Box(new Rect(Screen.width - 310, 20, 290, 66),
-                "Độ bền thuyền: " + BoatHealth + "/100\n" + CampaignProgress.Description(level, Checkpoint) +
-                (BoatHealth == 0 ? " · Đang cứu hộ..." : " · ESC: chơi lại"));
+                GameLocalization.Tr("Độ bền thuyền: " + BoatHealth + "/100\n" + CampaignProgress.Description(level, Checkpoint) +
+                (BoatHealth == 0 ? " · Đang cứu hộ..." : " · ESC: chơi lại")));
             if (Time.unscaledTime < crewDownUntil)
             {
                 m_CrewDownStyle ??= new GUIStyle(GUI.skin.box) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
                 GUI.Box(new Rect((Screen.width - 520) * 0.5f, Screen.height * 0.35f, 520, 54),
-                    "Một người đã ngã xuống! Cả đội quay lại checkpoint...", m_CrewDownStyle);
+                    GameLocalization.Tr("Một người đã ngã xuống! Cả đội quay lại checkpoint..."), m_CrewDownStyle);
             }
         }
     }

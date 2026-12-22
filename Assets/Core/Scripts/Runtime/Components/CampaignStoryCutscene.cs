@@ -245,7 +245,7 @@ namespace Blocks.Gameplay.Core
             }
         }
 
-        void Centered(string text) => GUI.Label(new Rect(0, 0, Screen.width, Screen.height), text, titleStyle);
+        void Centered(string text) => GUI.Label(new Rect(0, 0, Screen.width, Screen.height), GameLocalization.Tr(text), titleStyle);
 
         static string Dots() => new string('.', 1 + (int)(Time.unscaledTime * 2f) % 3);
 

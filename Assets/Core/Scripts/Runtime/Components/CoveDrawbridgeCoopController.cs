@@ -644,7 +644,7 @@ namespace Blocks.Gameplay.Core
             float y = Screen.height - 170f;
 
             GUI.backgroundColor = new Color(0.05f, 0.05f, 0.08f, 0.88f);
-            GUI.Box(new Rect(x, y, width, height), currentPrompt, boxStyle);
+            GUI.Box(new Rect(x, y, width, height), GameLocalization.Tr(currentPrompt), boxStyle);
         }
 
         private bool IsAnyPlayerInCoveZone()
@@ -678,7 +678,7 @@ namespace Blocks.Gameplay.Core
 
             float w = 340f, h = 82f;
             float x = Screen.width - w - 18f, y = 18f;
-            GUI.Box(new Rect(x, y, w, h), "🌉 MỤC TIÊU CẦU CỬA VỊNH", titleStyle);
+            GUI.Box(new Rect(x, y, w, h), GameLocalization.Tr("🌉 MỤC TIÊU CẦU CỬA VỊNH"), titleStyle);
 
             DrawObjectiveLine(itemStyle, x, y + 30f, isPinReleased,
             "1. Con chui khe hẹp → nhổ chốt chiến");
@@ -689,7 +689,7 @@ namespace Blocks.Gameplay.Core
         private void DrawObjectiveLine(GUIStyle style, float x, float y, bool done, string text)
         {
             style.normal.textColor = done ? new Color(0.45f, 0.95f, 0.5f) : new Color(0.85f, 0.87f, 0.92f);
-            GUI.Label(new Rect(x + 12f, y, 316f, 24f), (done ? "✔ " : "○ ") + text, style);
+            GUI.Label(new Rect(x + 12f, y, 316f, 24f), (done ? "✔ " : "○ ") + GameLocalization.Tr(text), style);
         }
 
         #endregion

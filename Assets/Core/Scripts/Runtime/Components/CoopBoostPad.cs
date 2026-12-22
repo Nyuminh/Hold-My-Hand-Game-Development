@@ -324,7 +324,7 @@ namespace Blocks.Gameplay.Core
             };
             style.normal.textColor = Color.yellow;
             float w = 460f, h = 55f;
-            GUI.Box(new Rect((Screen.width - w) / 2f, Screen.height - 130f, w, h), m_Prompt, style);
+            GUI.Box(new Rect((Screen.width - w) / 2f, Screen.height - 130f, w, h), GameLocalization.Tr(m_Prompt), style);
         }
 
         private void OnDrawGizmos()

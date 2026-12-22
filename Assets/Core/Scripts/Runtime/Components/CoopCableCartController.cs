@@ -360,7 +360,7 @@ namespace Blocks.Gameplay.Core
                 alignment = TextAnchor.MiddleCenter
             };
             style.normal.textColor = Color.yellow;
-            GUI.Box(new Rect((Screen.width - 460f) / 2f, Screen.height - 130f, 460f, 55f), m_Prompt, style);
+            GUI.Box(new Rect((Screen.width - 460f) / 2f, Screen.height - 130f, 460f, 55f), GameLocalization.Tr(m_Prompt), style);
         }
 
         #endregion

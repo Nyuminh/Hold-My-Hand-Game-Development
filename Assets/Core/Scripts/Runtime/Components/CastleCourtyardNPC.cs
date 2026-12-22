@@ -333,7 +333,7 @@ namespace Blocks.Gameplay.Core
             };
 
             string promptText = isConversing ? "[E] Tiếp tục hội thoại" : $"[E] Nói chuyện với {npcTitle}";
-            GUI.Label(rect, promptText, style);
+            GUI.Label(rect, GameLocalization.Tr(promptText), style);
         }
     }
 }

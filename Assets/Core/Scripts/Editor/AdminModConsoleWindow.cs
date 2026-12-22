@@ -3,17 +3,13 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using Unity.Services.Core;
-using Unity.Services.Authentication;
-using Unity.Services.Lobbies;
-using Unity.Services.Lobbies.Models;
 using Blocks.Gameplay.Core;
 
 namespace Blocks.Gameplay.Core
 {
     /// <summary>
     /// Unity Editor Window quản trị và điều khiển CRUD dữ liệu Backend cho Admin và Moderator.
-    /// - Quản lý phòng chờ trực tuyến trực tiếp qua Unity Gaming Services (UGS Lobby).
+    /// - Quản lý phòng trực tuyến Unity Gaming Services (UGS Lobby) qua Backend API /admin/ugs/lobbies.
     /// - Quản trị tài khoản, màn chơi, nhiệm vụ trên Backend.
     /// - Tinh chỉnh toàn bộ chỉ số RPG (Health, Stamina) và Di chuyển / Nhảy (CoreMovement Settings).
     /// </summary>
@@ -47,7 +43,8 @@ namespace Blocks.Gameplay.Core
         private string m_BanReason = "Vi phạm quy tắc cộng đồng";
 
         // Tab: Lobbies & Sessions Data (UGS Lobby & Mongo Sessions)
-        private List<Lobby> m_UgsLobbies;
+        private AdminApiClient.UgsLobbyList m_UgsLobbyList;
+        private AdminApiClient.UgsLobbyDto[] m_UgsLobbies;
         private AdminApiClient.AdminSessionDto[] m_Sessions;
 
         // Tab: Chapters & Quests Data
@@ -482,38 +479,19 @@ namespace Blocks.Gameplay.Core
 
             EditorGUILayout.Space(8);
 
-            // Active UGS Lobbies
-            EditorGUILayout.LabelField($"Phòng chờ đang mở trên Unity Gaming Services ({m_UgsLobbies?.Count ?? 0}):", EditorStyles.boldLabel);
-            if (m_UgsLobbies != null && m_UgsLobbies.Count > 0)
+            // Active UGS Lobbies (qua Backend: public + private đã đăng ký, kèm trạng thái kết nối)
+            EditorGUILayout.LabelField($"Phòng đang mở trên Unity Gaming Services ({m_UgsLobbies?.Length ?? 0}):", EditorStyles.boldLabel);
+            var sum = m_UgsLobbyList?.summary;
+            if (sum != null)
+            {
+                EditorGUILayout.LabelField(
+                    $"Đang chơi: {sum.lobbiesInGame} | Phòng có sự cố: {sum.lobbiesWithIssues} | Mất kết nối: {sum.disconnectedPlayers} | Lag: {sum.unstablePlayers} | Người chơi: {sum.playersInLobbies}",
+                    EditorStyles.miniLabel);
+            }
+            if (m_UgsLobbies != null && m_UgsLobbies.Length > 0)
             {
                 foreach (var lobby in m_UgsLobbies)
-                {
-                    EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-                    EditorGUILayout.BeginHorizontal();
-
-                    string status = lobby.Data != null && lobby.Data.ContainsKey("status") ? lobby.Data["status"].Value : "Waiting";
-                    string dadUser = lobby.Data != null && lobby.Data.ContainsKey("dadUserId") ? lobby.Data["dadUserId"].Value : "N/A";
-                    string childUser = lobby.Data != null && lobby.Data.ContainsKey("childUserId") ? lobby.Data["childUserId"].Value : "Trống";
-                    string session = lobby.Data != null && lobby.Data.ContainsKey("sessionId") ? lobby.Data["sessionId"].Value : "Chưa tạo";
-
-                    EditorGUILayout.LabelField($"Code: {lobby.LobbyCode} | Tên: {lobby.Name} | Players: {lobby.Players.Count}/{lobby.MaxPlayers} | Trạng thái: {status}", EditorStyles.boldLabel);
-
-                    GUI.backgroundColor = new Color(1f, 0.4f, 0.4f);
-                    if (GUILayout.Button("Force Đóng Phòng", GUILayout.Width(130)))
-                    {
-                        if (EditorUtility.DisplayDialog("Xác nhận", $"Bạn có chắc muốn đóng phòng {lobby.LobbyCode} trên Unity Services?", "Đóng phòng", "Huỷ"))
-                        {
-                            _ = ForceCloseUgsLobbyAsync(lobby.Id);
-                        }
-                    }
-                    GUI.backgroundColor = Color.white;
-
-                    EditorGUILayout.EndHorizontal();
-
-                    EditorGUILayout.LabelField($"Lobby ID: {lobby.Id} | Host ID: {lobby.HostId}", EditorStyles.miniLabel);
-                    EditorGUILayout.LabelField($"Dad Player: {dadUser} | Child Player: {childUser} | Session ID: {session}", EditorStyles.miniLabel);
-                    EditorGUILayout.EndVertical();
-                }
+                    DrawUgsLobby(lobby);
             }
             else
             {
@@ -549,6 +527,109 @@ namespace Blocks.Gameplay.Core
                 EditorGUILayout.HelpBox("Chưa có phiên trận đấu nào được ghi nhận trong MongoDB.", MessageType.None);
             }
         }
+
+        private void DrawUgsLobby(AdminApiClient.UgsLobbyDto lobby)
+        {
+            var conn = lobby.connection;
+            string status = !string.IsNullOrEmpty(lobby.data?.status) ? lobby.data.status : "Waiting";
+
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField(
+                $"Code: {lobby.lobbyCode} | Players: {lobby.playerCount}/{lobby.maxPlayers} | Trạng thái: {status}{(lobby.isPrivate ? " | Private" : "")}",
+                EditorStyles.boldLabel);
+
+            var prevColor = GUI.color;
+            GUI.color = StateColor(conn?.status);
+            GUILayout.Label(LobbyStatusLabel(conn?.status), EditorStyles.boldLabel, GUILayout.Width(150));
+            GUI.color = prevColor;
+
+            GUI.backgroundColor = new Color(1f, 0.4f, 0.4f);
+            if (GUILayout.Button("Force Đóng Phòng", GUILayout.Width(130)))
+            {
+                if (EditorUtility.DisplayDialog("Xác nhận", $"Bạn có chắc muốn đóng phòng {lobby.lobbyCode} trên Unity Services?", "Đóng phòng", "Huỷ"))
+                    _ = ForceCloseUgsLobbyAsync(lobby.id);
+            }
+            GUI.backgroundColor = Color.white;
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.LabelField(
+                (conn != null && conn.orphaned
+                    ? "PHÒNG TREO: trận đã kết thúc nhưng phòng vẫn báo đang chơi — có thể Force Đóng. | "
+                    : "") +
+                $"Lobby ID: {lobby.id} | Session: {(string.IsNullOrEmpty(conn?.sessionId) ? "Chưa có" : conn.sessionId)} | Scene: {(string.IsNullOrEmpty(conn?.currentScene) ? "-" : conn.currentScene)}",
+                EditorStyles.miniLabel);
+
+            foreach (var p in lobby.players ?? Array.Empty<AdminApiClient.UgsPlayerDto>())
+            {
+                string name = FirstNonEmpty(p.connection?.displayName, p.data?.displayName, p.connection?.username, p.id);
+                DrawPlayerConnectionRow(p.role, name + (p.isHost ? " (Host)" : ""), p.connection);
+            }
+            foreach (var m in conn?.missingPlayers ?? Array.Empty<AdminApiClient.UgsMissingPlayer>())
+            {
+                string name = FirstNonEmpty(m.connection?.displayName, m.connection?.username, "?");
+                DrawPlayerConnectionRow(m.role, name + " — đã rớt khỏi phòng", m.connection);
+            }
+            EditorGUILayout.EndVertical();
+        }
+
+        private void DrawPlayerConnectionRow(string role, string name, AdminApiClient.UgsPlayerConnection c)
+        {
+            EditorGUILayout.BeginHorizontal();
+            var prevColor = GUI.color;
+            GUI.color = StateColor(c?.state);
+            GUILayout.Label("●", GUILayout.Width(14));
+            GUI.color = prevColor;
+            EditorGUILayout.LabelField(
+                $"[{(string.IsNullOrEmpty(role) ? "?" : role)}] {name} — {PlayerStateLabel(c?.state)}{PingAgo(c?.lastPing)}",
+                EditorStyles.miniLabel);
+            EditorGUILayout.EndHorizontal();
+        }
+
+        /// <summary>" | tín hiệu cuối 35s trước" — tính theo giờ server (generatedAt) để không lệch đồng hồ máy.</summary>
+        private string PingAgo(string lastPing)
+        {
+            if (string.IsNullOrEmpty(lastPing) || !DateTime.TryParse(lastPing, null, System.Globalization.DateTimeStyles.RoundtripKind, out var ping))
+                return "";
+            DateTime now = DateTime.TryParse(m_UgsLobbyList?.generatedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var gen)
+                ? gen : DateTime.UtcNow;
+            int sec = Math.Max(0, (int)(now.ToUniversalTime() - ping.ToUniversalTime()).TotalSeconds);
+            return sec < 120 ? $" | tín hiệu cuối {sec}s trước" : $" | tín hiệu cuối {sec / 60} phút trước";
+        }
+
+        private static string FirstNonEmpty(params string[] values)
+        {
+            foreach (var v in values) if (!string.IsNullOrEmpty(v)) return v;
+            return "";
+        }
+
+        private static Color StateColor(string state) => state switch
+        {
+            "Connected" or "Healthy" => new Color(0.4f, 0.9f, 0.4f),
+            "Unstable" => new Color(1f, 0.8f, 0.3f),
+            "Disconnected" or "Orphaned" => new Color(1f, 0.4f, 0.4f),
+            "InLobby" or "Waiting" => new Color(0.6f, 0.8f, 1f),
+            _ => Color.gray,
+        };
+
+        private static string PlayerStateLabel(string state) => state switch
+        {
+            "Connected" => "Đang kết nối",
+            "Unstable" => "Mạng chập chờn",
+            "Disconnected" => "MẤT KẾT NỐI",
+            "InLobby" => "Ở sảnh chờ",
+            _ => "Không rõ",
+        };
+
+        private static string LobbyStatusLabel(string status) => status switch
+        {
+            "Healthy" => "● Ổn định",
+            "Unstable" => "● Có người lag",
+            "Disconnected" => "● Có người mất KN",
+            "Waiting" => "● Đang chờ",
+            "Orphaned" => "● Phòng treo",
+            _ => "● Không rõ",
+        };
 
         // ─── Tab 3: Chapters & Quests Management ────────────────────
 
@@ -1050,20 +1131,15 @@ namespace Blocks.Gameplay.Core
 
         private async Task FetchUgsLobbiesAsync()
         {
-            SetStatus("Đang kết nối Unity Gaming Services để quét phòng...", MessageType.Info);
+            SetStatus("Đang quét phòng Unity Gaming Services qua Backend...", MessageType.Info);
             try
             {
-                if (UnityServices.State == ServicesInitializationState.Uninitialized)
-                    await UnityServices.InitializeAsync();
-
-                if (!AuthenticationService.Instance.IsSignedIn)
-                    await AuthenticationService.Instance.SignInAnonymouslyAsync();
-
-                var options = new QueryLobbiesOptions { Count = 25 };
-                var queryResponse = await LobbyService.Instance.QueryLobbiesAsync(options);
-                m_UgsLobbies = queryResponse.Results;
-
-                SetStatus($"Đã quét được {m_UgsLobbies.Count} phòng trực tuyến trên Unity Services.", MessageType.Info);
+                m_UgsLobbyList = await AdminApiClient.GetUgsLobbiesAsync();
+                m_UgsLobbies = m_UgsLobbyList?.lobbies ?? Array.Empty<AdminApiClient.UgsLobbyDto>();
+                int issues = m_UgsLobbyList?.summary?.lobbiesWithIssues ?? 0;
+                SetStatus($"Đã quét được {m_UgsLobbies.Length} phòng trực tuyến trên Unity Services" +
+                          (issues > 0 ? $" — {issues} phòng có người lag / mất kết nối." : "."),
+                          issues > 0 ? MessageType.Warning : MessageType.Info);
                 Repaint();
             }
             catch (Exception ex)
@@ -1076,7 +1152,7 @@ namespace Blocks.Gameplay.Core
         {
             try
             {
-                await LobbyService.Instance.DeleteLobbyAsync(lobbyId);
+                await AdminApiClient.ForceCloseUgsLobbyAsync(lobbyId);
                 SetStatus($"Đã đóng phòng ID: {lobbyId} trên Unity Services.", MessageType.Info);
                 await FetchUgsLobbiesAsync();
             }

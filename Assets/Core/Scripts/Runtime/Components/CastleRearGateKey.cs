@@ -173,7 +173,7 @@ namespace Blocks.Gameplay.Core
                 fontStyle = FontStyle.Bold,
                 normal = { textColor = new Color(1f, 0.85f, 0.3f) }
             };
-            GUI.Label(rect, "[E] Nhặt Chìa Khóa Cổng Sau", style);
+            GUI.Label(rect, GameLocalization.Tr("[E] Nhặt Chìa Khóa Cổng Sau"), style);
         }
     }
 }

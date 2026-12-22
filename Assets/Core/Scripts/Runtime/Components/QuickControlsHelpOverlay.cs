@@ -116,7 +116,7 @@ namespace Blocks.Gameplay.Core
             GUI.depth = -120;
 
             // Gợi ý nhỏ gọn góc dưới phải (không bao giờ che thanh HP/Stamina ở góc dưới trái hay Quest ở góc trên phải)
-            if (GUI.Button(new Rect(Screen.width - 184f, Screen.height - 38f, 170f, 26f), "[F1] Phím điều khiển", m_PillStyle))
+            if (GUI.Button(new Rect(Screen.width - 184f, Screen.height - 38f, 170f, 26f), GameLocalization.Tr("[F1] Phím điều khiển"), m_PillStyle))
             {
                 m_ShowHelp = !m_ShowHelp;
             }
@@ -136,19 +136,19 @@ namespace Blocks.Gameplay.Core
             GUI.color = old;
 
             GUILayout.BeginArea(new Rect(r.x + 18, r.y + 14, r.width - 36, r.height - 28));
-            GUILayout.Label("HƯỚNG DẪN PHÍM ĐIỀU KHIỂN", m_TitleStyle);
+            GUILayout.Label(GameLocalization.Tr("HƯỚNG DẪN PHÍM ĐIỀU KHIỂN"), m_TitleStyle);
             GUILayout.Space(8);
-            GUILayout.Label("• <b>W / A / S / D</b> : Di chuyển nhân vật", m_RowStyle);
-            GUILayout.Label("• <b>Shift (giữ)</b> : Chạy nhanh (tốn thể lực)", m_RowStyle);
-            GUILayout.Label("• <b>Space</b> : Nhảy / vượt chướng ngại vật", m_RowStyle);
-            GUILayout.Label("• <b>E</b> : Tương tác (mở cửa, gạt cần, nâng vật, lên thuyền)", m_RowStyle);
-            GUILayout.Label("• <b>H (giữ)</b> : Nắm tay dẫn đường (Ctrl + H để buông tay)", m_RowStyle);
-            GUILayout.Label("• <b>F (giữ)</b> : Ba tung Con qua vực / hỗ trợ leo cao", m_RowStyle);
-            GUILayout.Label("• <b>G</b> : Gọi đồng đội / đánh dấu vị trí", m_RowStyle);
-            GUILayout.Label("• <b>V</b> : Nói chuyện qua Mic (Push-to-Talk)", m_RowStyle);
-            GUILayout.Label("• <b>ESC</b> : Mở Menu / Chơi lại Checkpoint / Về Sảnh", m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>W / A / S / D</b> : Di chuyển nhân vật"), m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>Shift (giữ)</b> : Chạy nhanh (tốn thể lực)"), m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>Space</b> : Nhảy / vượt chướng ngại vật"), m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>E</b> : Tương tác (mở cửa, gạt cần, nâng vật, lên thuyền)"), m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>H (giữ)</b> : Nắm tay dẫn đường (Ctrl + H để buông tay)"), m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>F (giữ)</b> : Ba tung Con qua vực / hỗ trợ leo cao"), m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>G</b> : Gọi đồng đội / đánh dấu vị trí"), m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>V</b> : Nói chuyện qua Mic (Push-to-Talk)"), m_RowStyle);
+            GUILayout.Label(GameLocalization.Tr("• <b>ESC</b> : Mở Menu / Chơi lại Checkpoint / Về Sảnh"), m_RowStyle);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("ĐÓNG (F1)", m_CloseBtnStyle, GUILayout.Height(28)))
+            if (GUILayout.Button(GameLocalization.Tr("ĐÓNG (F1)"), m_CloseBtnStyle, GUILayout.Height(28)))
             {
                 m_ShowHelp = false;
             }

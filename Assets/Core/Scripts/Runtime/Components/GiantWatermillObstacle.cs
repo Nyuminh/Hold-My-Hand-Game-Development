@@ -68,7 +68,7 @@ namespace Blocks.Gameplay.Core
                 GameplayHudRouter.SetContinuousQuest(this, 32, "MÀN 2 · CỐI XAY", "Vượt Cối Xay Nước Khổng Lồ", msg);
                 return;
             }
-            GUI.Box(new Rect(20, 85, 650, 60), msg);
+            GUI.Box(new Rect(20, 85, 650, 60), GameLocalization.Tr(msg));
         }
     }
 }

@@ -822,7 +822,7 @@ namespace Blocks.Gameplay.Core
             float y = Screen.height - 110f;
 
             GUI.backgroundColor = new Color(0.05f, 0.05f, 0.08f, 0.88f);
-            GUI.Box(new Rect(x, y, width, height), currentPrompt, boxStyle);
+            GUI.Box(new Rect(x, y, width, height), GameLocalization.Tr(currentPrompt), boxStyle);
         }
 
         /// <summary>
@@ -856,7 +856,7 @@ namespace Blocks.Gameplay.Core
 
             float w = 330f, h = 108f;
             float x = 18f, y = 18f;
-            GUI.Box(new Rect(x, y, w, h), "🎯 MỤC TIÊU KHU TÀU ĐẮM", titleStyle);
+            GUI.Box(new Rect(x, y, w, h), GameLocalization.Tr("🎯 MỤC TIÊU KHU TÀU ĐẮM"), titleStyle);
 
             bool phase1Done = isBridgeLowered;
             bool phase2Done = isWheelCompleted;
@@ -873,7 +873,7 @@ namespace Blocks.Gameplay.Core
         private void DrawObjectiveLine(GUIStyle style, float x, float y, bool done, string text)
         {
             style.normal.textColor = done ? new Color(0.45f, 0.95f, 0.5f) : new Color(0.85f, 0.87f, 0.92f);
-            GUI.Label(new Rect(x + 12f, y, 310f, 24f), (done ? "✔ " : "○ ") + text, style);
+            GUI.Label(new Rect(x + 12f, y, 310f, 24f), (done ? "✔ " : "○ ") + GameLocalization.Tr(text), style);
         }
 
         #endregion

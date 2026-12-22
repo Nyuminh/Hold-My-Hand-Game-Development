@@ -242,7 +242,7 @@ namespace Blocks.Gameplay.Core
             if (Application.internetReachability == NetworkReachability.NotReachable)
             {
                 GUI.Box(new Rect((Screen.width - 540f) * 0.5f, 88f, 540f, 34f),
-                    "MÁY ĐANG MẤT KẾT NỐI MẠNG! Vui lòng kiểm tra Wi-Fi / LAN.", m_OfflineBannerStyle);
+                    GameLocalization.Tr("MÁY ĐANG MẤT KẾT NỐI MẠNG! Vui lòng kiểm tra Wi-Fi / LAN."), m_OfflineBannerStyle);
             }
 
             if (IsAnyLobbyOverlayOpen()) return;
@@ -299,12 +299,12 @@ namespace Blocks.Gameplay.Core
             GUI.color = old;
 
             DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.97f), new Color(1f, 0.42f, 0.35f, 0.98f), 2f);
-            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), "CHỦ PHÒNG ĐÃ MẤT KẾT NỐI", m_HudTitleStyle);
-            GUI.Label(new Rect(r.x + 18, r.y + 44, r.width - 36, 56), message, m_HudBodyStyle);
+            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), GameLocalization.Tr("CHỦ PHÒNG ĐÃ MẤT KẾT NỐI"), m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 18, r.y + 44, r.width - 36, 56), GameLocalization.Tr(message), m_HudBodyStyle);
 
             const float btnW = 180f;
             const float btnH = 34f;
-            if (GUI.Button(new Rect(r.x + (r.width - btnW) * 0.5f, r.y + 112f, btnW, btnH), "ĐÃ HIỂU", m_GoldBtnStyle))
+            if (GUI.Button(new Rect(r.x + (r.width - btnW) * 0.5f, r.y + 112f, btnW, btnH), GameLocalization.Tr("ĐÃ HIỂU"), m_GoldBtnStyle))
             {
                 LobbySessionContext.HostDisconnectedPopupMessage = null;
                 UISoundManager.PlayClick();
@@ -324,9 +324,9 @@ namespace Blocks.Gameplay.Core
             GUI.color = old;
 
             DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.97f), new Color(1f, 0.82f, 0.26f, 0.98f), 2f);
-            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), "TIẾP TỤC TRẬN ĐẤU?", m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 14, r.y + 12, r.width - 28, 24), GameLocalization.Tr("TIẾP TỤC TRẬN ĐẤU?"), m_HudTitleStyle);
             GUI.Label(new Rect(r.x + 18, r.y + 42, r.width - 36, 46),
-                $"Phòng <b>{roomCode}</b> đang có trận đấu dở dang.\nBạn có muốn tiếp tục trận đấu này không?", m_HudBodyStyle);
+                GameLocalization.Tr($"Phòng <b>{roomCode}</b> đang có trận đấu dở dang.\nBạn có muốn tiếp tục trận đấu này không?"), m_HudBodyStyle);
 
             const float btnW = 192f;
             const float btnH = 34f;
@@ -335,7 +335,7 @@ namespace Blocks.Gameplay.Core
             float btnY = r.y + 100f;
 
             GUI.enabled = !m_RoomConnecting && !m_StartingGame && !m_DeclineRejoinBusy;
-            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), "TIẾP TỤC TRẬN ĐẤU", m_GoldBtnStyle))
+            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), GameLocalization.Tr("TIẾP TỤC TRẬN ĐẤU"), m_GoldBtnStyle))
             {
                 if (Application.internetReachability == NetworkReachability.NotReachable)
                 {
@@ -355,7 +355,7 @@ namespace Blocks.Gameplay.Core
                         _ = JoinRoomByCodeAsync(roomCode);
                 }
             }
-            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), "KHÔNG TIẾP TỤC", m_LockBtnStyle))
+            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), GameLocalization.Tr("KHÔNG TIẾP TỤC"), m_LockBtnStyle))
             {
                 _ = DeclineRejoinAndNotifyHostAsync(roomCode, isAlreadyInRoom);
             }
@@ -431,7 +431,7 @@ namespace Blocks.Gameplay.Core
             Rect r = new Rect((Screen.width - w) * 0.5f, y, w, h);
             DrawBorderedBox(r, new Color(0.08f, 0.11f, 0.18f, 0.96f), new Color(1f, 0.82f, 0.24f, 1f), 2f);
             GUI.enabled = !m_RoomConnecting && !m_StartingGame;
-            if (GUI.Button(new Rect(r.x + 4, r.y + 4, r.width - 8, r.height - 8), label, m_GoldBtnStyle))
+            if (GUI.Button(new Rect(r.x + 4, r.y + 4, r.width - 8, r.height - 8), GameLocalization.Tr(label), m_GoldBtnStyle))
             {
                 onClick?.Invoke();
             }
@@ -488,7 +488,7 @@ namespace Blocks.Gameplay.Core
             string pubLabel = m_IsRoomPublic ? "PHÒNG CÔNG KHAI (HIỆN TÌM PHÒNG)" : "PHÒNG RIÊNG TƯ (CHỈ VÀO BẰNG MÃ)";
             if (barW < 230f)
                 pubLabel = m_IsRoomPublic ? "CÔNG KHAI • TÌM PHÒNG" : "RIÊNG TƯ • CHỈ MÃ PHÒNG";
-            if (GUI.Button(pubRect, pubLabel, m_IsRoomPublic ? m_PublicBtnStyle : m_PrivateBtnStyle))
+            if (GUI.Button(pubRect, GameLocalization.Tr(pubLabel), m_IsRoomPublic ? m_PublicBtnStyle : m_PrivateBtnStyle))
             {
                 ToggleRoomPublicVisibility();
             }
@@ -506,11 +506,11 @@ namespace Blocks.Gameplay.Core
             Rect r = new Rect((Screen.width - w) * 0.5f, y, w, h);
 
             DrawBorderedBox(r, new Color(0.05f, 0.08f, 0.14f, 0.96f), new Color(1f, 0.82f, 0.26f, 0.98f), 2f);
-            GUI.Label(new Rect(r.x + 12, r.y + 8, r.width - 24, 22), "YÊU CẦU ĐỔI VAI", m_HudTitleStyle);
+            GUI.Label(new Rect(r.x + 12, r.y + 8, r.width - 24, 22), GameLocalization.Tr("YÊU CẦU ĐỔI VAI"), m_HudTitleStyle);
 
             string who = string.IsNullOrEmpty(m_IncomingSwapReqName) ? "Đồng đội" : m_IncomingSwapReqName;
             GUI.Label(new Rect(r.x + 14, r.y + 32, r.width - 28, 24),
-                $"<b>{who}</b> muốn đổi vai (Ba ↔ Con) với bạn", m_HudBodyStyle);
+                GameLocalization.Tr($"<b>{who}</b> muốn đổi vai (Ba ↔ Con) với bạn"), m_HudBodyStyle);
 
             const float btnW = 148f;
             const float btnH = 28f;
@@ -519,11 +519,11 @@ namespace Blocks.Gameplay.Core
             float btnY = r.y + 64f;
 
             GUI.enabled = !m_SwapDecisionBusy && !m_StartingGame && !m_CountingDown;
-            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), "ĐỒNG Ý ĐỔI", m_GoldBtnStyle))
+            if (GUI.Button(new Rect(startX, btnY, btnW, btnH), GameLocalization.Tr("ĐỒNG Ý ĐỔI"), m_GoldBtnStyle))
             {
                 _ = RespondToRoleSwapRequestAsync(true);
             }
-            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), "TỪ CHỐI", m_LockBtnStyle))
+            if (GUI.Button(new Rect(startX + btnW + btnGap, btnY, btnW, btnH), GameLocalization.Tr("TỪ CHỐI"), m_LockBtnStyle))
             {
                 _ = RespondToRoleSwapRequestAsync(false);
             }
