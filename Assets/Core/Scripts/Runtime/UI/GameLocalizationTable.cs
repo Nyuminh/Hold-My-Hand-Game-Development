@@ -839,6 +839,7 @@ namespace Blocks.Gameplay.Core
             ["Máy của bạn đang mất kết nối mạng!"] = "Your device has lost its network connection!",
             ["Không kết nối lại được với Chủ phòng. Đang đưa bạn về sảnh..."] = "Couldn't reconnect to the host. Taking you to the lobby...",
             ["Kết nối với Chủ phòng bị gián đoạn quá lâu. Bấm Tiếp tục trận đấu để vào lại cạnh Chủ phòng!"] = "The connection to the host was interrupted for too long. Press Continue Match to rejoin the host!",
+            ["Không vào lại được trận đấu — chủ phòng đã thoát hoặc bị văng khỏi trận."] = "Couldn't rejoin the match — the host quit or crashed.",
             ["NGƯỜI CHƠI CÙNG KHÔNG KẾT NỐI LẠI ĐƯỢC"] = "YOUR PARTNER COULDN'T RECONNECT",
             ["Bạn có thể chờ ngay tại đây, hoặc về sảnh chờ — phòng vẫn được giữ."] = "You can wait right here, or wait in the lobby — the room is kept.",
             ["Về sảnh chờ"] = "Wait in lobby",

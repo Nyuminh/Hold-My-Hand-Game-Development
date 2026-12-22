@@ -328,8 +328,19 @@ public class AutoSessionStarter : MonoBehaviour
         Time.timeScale = 1f;
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
+        bool failedRejoin = LobbySessionContext.IsRejoiningMatch && !LobbySessionContext.IsHost;
         LobbySessionContext.AutoJoinSuppressed = true;
         LobbySessionContext.IsRejoiningMatch = false;
+        if (failedRejoin && Application.internetReachability != NetworkReachability.NotReachable)
+        {
+            // Vào lại trận đang dở thất bại trong khi máy vẫn có mạng: Chủ phòng không còn trong trận (thoát / crash).
+            // Rời luôn phòng cũ, không hỏi "Tiếp tục trận đấu" nữa (tránh kẹt trong phòng ma của Host đã chết).
+            LobbySessionContext.ForgetRejoin();
+            LobbySessionContext.LeaveLobbyOnReturn = true;
+            reason = "Không vào lại được trận đấu — chủ phòng đã thoát hoặc bị văng khỏi trận.\n" +
+                     "Tiến trình đã được lưu ở checkpoint gần nhất — hãy chờ chủ phòng tạo phòng mới để chơi tiếp!";
+            LobbySessionContext.HostDisconnectedPopupMessage = reason;
+        }
         CoopConnectionMonitor.PendingLobbyNotice = reason;
         Destroy(gameObject);
         UnityEngine.SceneManagement.SceneManager.LoadScene("Lobby");

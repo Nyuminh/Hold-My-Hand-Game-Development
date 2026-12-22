@@ -520,7 +520,8 @@ namespace Blocks.Gameplay.Core
             {
                 req.timeout = 3;
                 yield return req.SendWebRequest();
-                if (req.responseCode > 0) m_LastProbeOkAt = Time.realtimeSinceStartup;
+                // Ghi theo thời điểm GỬI: request gửi sau ping cuối mà có phản hồi -> lúc Host im lặng máy mình vẫn có mạng.
+                if (req.responseCode > 0) m_LastProbeOkAt = sentAt;
                 else m_LastProbeFailAt = sentAt;
             }
             m_NetProbeBusy = false;
@@ -540,8 +541,9 @@ namespace Blocks.Gameplay.Core
         /// Chỉ kết luận Host văng khi có bằng chứng: máy mình KHÔNG hề mất mạng trong suốt sự cố
         /// và vẫn ra được Internet trong lúc Host im lặng.
         /// </summary>
+        // Host crash -> EOS đóng kết nối gần như ngay, nên chỉ cần 1 lần kiểm tra mạng thành công sau ping cuối.
         private bool HostSilentWhileWeWereOnline =>
-            !OwnNetworkLostThisOutage && m_LastProbeOkAt > m_LastHeard + SilenceProbeAfter;
+            !OwnNetworkLostThisOutage && m_LastProbeOkAt > m_LastHeard;
 
         /// <summary>Nội dung thông báo khi kết nối của Client với Host bị đóng (dùng cả ở InGameEscapeMenuManager).</summary>
         public static void DescribeConnectionClosed(out string status, out string lobbyNotice)
@@ -918,10 +920,13 @@ namespace Blocks.Gameplay.Core
                 return;
             }
 
+            // Đặt ngay dưới bảng NHIỆM VỤ (GuidanceHudOverlay) để không đè lên nó.
+            float bannerY = Mathf.Max(40f, GuidanceHudOverlay.ObjectiveBannerBottomScreenPx + 12f);
+            var bannerRect = new Rect((Screen.width - 560) * 0.5f, bannerY, 560, 56);
             if (now < m_BannerUntil && !string.IsNullOrEmpty(m_Banner))
-                GUI.Box(new Rect((Screen.width - 560) * 0.5f, 40, 560, 56), GameLocalization.Tr(m_Banner), m_BannerStyle);
+                GUI.Box(bannerRect, GameLocalization.Tr(m_Banner), m_BannerStyle);
             else if (OwnNetworkDown && m_State == LinkState.Playing)
-                GUI.Box(new Rect((Screen.width - 560) * 0.5f, 40, 560, 56), GameLocalization.Tr("Máy của bạn đang mất kết nối mạng!"), m_BannerStyle);
+                GUI.Box(bannerRect, GameLocalization.Tr("Máy của bạn đang mất kết nối mạng!"), m_BannerStyle);
         }
 
         private void DrawLostPanel(float now)
