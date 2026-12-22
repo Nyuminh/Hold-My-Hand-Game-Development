@@ -36,14 +36,14 @@
             <ui:Label name="quest-footer-label" text="" style="display: none;" picking-mode="Ignore"/>
 
             <ui:VisualElement name="quest-notice-divider" style="display: none;" picking-mode="Ignore"/>
-            <ui:VisualElement name="quest-prompt-box" style="display: none;" picking-mode="Ignore">
-                <ui:Label name="quest-prompt-label" text="" picking-mode="Ignore"/>
-            </ui:VisualElement>
             <ui:VisualElement name="quest-notice-box" style="display: none;" picking-mode="Ignore">
                 <ui:Label name="quest-notice-label" text="" picking-mode="Ignore"/>
             </ui:VisualElement>
         </ui:VisualElement>
 
+        <ui:VisualElement name="standalone-notice" style="display: none;" picking-mode="Ignore">
+            <ui:Label name="standalone-notice-label" text="" picking-mode="Ignore"/>
+        </ui:VisualElement>
         <ui:VisualElement name="notification-container" class="notification-container" picking-mode="Ignore"/>
         <ui:VisualElement name="message-overlay" style="display: none;" picking-mode="Ignore">
             <ui:Label name="message-label" text="RESPAWN IN" picking-mode="Ignore"/>

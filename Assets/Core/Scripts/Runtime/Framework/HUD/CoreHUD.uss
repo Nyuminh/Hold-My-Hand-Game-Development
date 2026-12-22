@@ -200,22 +200,6 @@
     margin-bottom: 6px;
 }
 
-#quest-prompt-box {
-    background-color: rgba(245, 185, 50, 0.16);
-    border-left-width: 2px;
-    border-left-color: rgb(255, 200, 65);
-    border-radius: 3px;
-    padding: 4px 7px;
-    margin-bottom: 4px;
-}
-
-#quest-prompt-label {
-    font-size: 10px;
-    -unity-font-style: bold;
-    color: rgb(255, 230, 120);
-    white-space: normal;
-}
-
 #quest-notice-box {
     background-color: rgba(65, 165, 245, 0.15);
     border-left-width: 2px;
@@ -273,6 +257,28 @@
 
 .notification-fade-out {
     opacity: 0;
+}
+
+#standalone-notice {
+    position: absolute;
+    left: 50%;
+    bottom: 110px;
+    translate: -50% 0;
+    min-width: 240px;
+    max-width: 420px;
+    padding: 10px 18px;
+    background-color: rgba(20, 24, 30, 0.94);
+    border-left-width: 3px;
+    border-left-color: rgb(255, 200, 65);
+    border-radius: 6px;
+}
+
+#standalone-notice-label {
+    color: rgb(255, 230, 120);
+    font-size: 13px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    white-space: normal;
 }
 
 /* Message Overlay */

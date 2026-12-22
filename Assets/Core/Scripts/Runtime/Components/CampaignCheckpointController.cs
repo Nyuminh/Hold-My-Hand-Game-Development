@@ -264,7 +264,9 @@ namespace Blocks.Gameplay.Core
     {
         public static void Show(AudioClip chime)
         {
-            GameplayHudRouter.PushNotice("Đã lưu checkpoint.", 3.5f, HudNoticeKind.Action);
+            var hud = CoreHUD.LocalInstance;
+            if (hud != null) hud.ShowStandaloneNotice("Đã lưu checkpoint.");
+            else GameplayHudRouter.PushNotice("Đã lưu checkpoint.", 3.5f, HudNoticeKind.Action);
             if (chime != null) MusicDirector.EnsureInstance().PlayStinger(chime, 0.8f, 0.75f);
         }
     }

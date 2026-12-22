@@ -70,10 +70,11 @@ namespace Blocks.Gameplay.Core
         private Label m_QuestSubnoteLabel;
         private Label m_QuestFooterLabel;
         private VisualElement m_QuestNoticeDivider;
-        private VisualElement m_QuestPromptBox;
-        private Label m_QuestPromptLabel;
         private VisualElement m_QuestNoticeBox;
         private Label m_QuestNoticeLabel;
+        private VisualElement m_StandaloneNotice;
+        private Label m_StandaloneNoticeLabel;
+        private float m_StandaloneNoticeUntil;
         private WaitRoomManager m_CachedWaitRoom;
         private float m_NextWaitRoomCheck;
 
@@ -334,10 +335,19 @@ namespace Blocks.Gameplay.Core
             m_QuestSubnoteLabel = root.Q<Label>("quest-subnote-label");
             m_QuestFooterLabel = root.Q<Label>("quest-footer-label");
             m_QuestNoticeDivider = root.Q<VisualElement>("quest-notice-divider");
-            m_QuestPromptBox = root.Q<VisualElement>("quest-prompt-box");
-            m_QuestPromptLabel = root.Q<Label>("quest-prompt-label");
             m_QuestNoticeBox = root.Q<VisualElement>("quest-notice-box");
             m_QuestNoticeLabel = root.Q<Label>("quest-notice-label");
+            m_StandaloneNotice = root.Q<VisualElement>("standalone-notice");
+            m_StandaloneNoticeLabel = root.Q<Label>("standalone-notice-label");
+        }
+
+        /// <summary>Shows a short toast outside the quest card.</summary>
+        public void ShowStandaloneNotice(string message, float duration = 3.5f)
+        {
+            if (m_StandaloneNotice == null || m_StandaloneNoticeLabel == null || string.IsNullOrEmpty(message)) return;
+            m_StandaloneNoticeLabel.text = GameLocalization.Tr(message);
+            m_StandaloneNoticeUntil = Time.unscaledTime + Mathf.Max(0.5f, duration);
+            m_StandaloneNotice.style.display = DisplayStyle.Flex;
         }
 
         /// <summary>
@@ -706,6 +716,12 @@ namespace Blocks.Gameplay.Core
             bool showRedBanner = !suppressAll && IsAlertBannerEnabled;
             bool showQuestCard = !suppressAll && IsUnifiedQuestCardEnabled;
 
+            if (m_StandaloneNotice != null)
+            {
+                bool showStandalone = !suppressAll && Time.unscaledTime < m_StandaloneNoticeUntil;
+                m_StandaloneNotice.style.display = showStandalone ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
             if (m_NotificationContainer != null)
             {
                 m_NotificationContainer.style.display = IsUnifiedQuestCardEnabled ? DisplayStyle.None : DisplayStyle.Flex;
@@ -756,7 +772,7 @@ namespace Blocks.Gameplay.Core
             var quest = GameplayHudRouter.GetBestQuest();
             var notices = GameplayHudRouter.GetNoticeSnapshot();
 
-            bool hasAnyContent = quest.hasQuest || notices.hasPrompt || notices.hasNotice;
+            bool hasAnyContent = quest.hasQuest || notices.hasNotice;
             if (!hasAnyContent)
             {
                 m_QuestHudCard.style.display = DisplayStyle.None;
@@ -800,23 +816,10 @@ namespace Blocks.Gameplay.Core
                 m_QuestFooterLabel.style.display = hasFooter ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
-            bool hasNoticeSection = notices.hasPrompt || notices.hasNotice;
+            bool hasNoticeSection = notices.hasNotice;
             if (m_QuestNoticeDivider != null)
             {
                 m_QuestNoticeDivider.style.display = (quest.hasQuest && hasNoticeSection) ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-
-            if (m_QuestPromptBox != null && m_QuestPromptLabel != null)
-            {
-                if (notices.hasPrompt)
-                {
-                    m_QuestPromptLabel.text = notices.promptText;
-                    m_QuestPromptBox.style.display = DisplayStyle.Flex;
-                }
-                else
-                {
-                    m_QuestPromptBox.style.display = DisplayStyle.None;
-                }
             }
 
             if (m_QuestNoticeBox != null && m_QuestNoticeLabel != null)
