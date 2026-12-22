@@ -177,6 +177,7 @@ namespace Blocks.Gameplay.Core
             ["Sẵn sàng!"] = "Ready!",
             ["Tiến độ đã lưu."] = "Progress saved.",
             ["Checkpoint đã lưu."] = "Checkpoint saved.",
+            ["Đã lưu checkpoint."] = "Checkpoint saved.",
             ["Không tìm thấy micro."] = "No microphone found.",
             ["Micro bị ứng dụng khác chiếm hoặc bị chặn quyền."] = "Microphone is in use by another app or permission was denied.",
             ["Không bind được Relay voice."] = "Could not bind voice relay.",
@@ -487,9 +488,9 @@ namespace Blocks.Gameplay.Core
             ["Vượt Cối Xay Nước Khổng Lồ"] = "Pass the Giant Watermill",
             ["CỬA MỞ! Con giữ thẳng mũi thuyền. Ba nhấn Space liên tục để nước rút!"] = "GATE OPEN! Child keeps the bow straight. Dad taps Space rapidly to sprint!",
             ["Chưa ghi nhận vượt cối xay. Cả hai cùng chèo thuyền qua lúc cửa mở."] = "Watermill crossing not recorded. Row through together while the blades are open.",
-            ["Bàn Thờ Ký Ức"] = "Altar of Memories",
-            ["Haven Harbor: cả hai bấm [E] lên bờ.\nCùng tới Bàn Thờ Ký Ức, đứng sát và giữ [H] nắm tay để hoàn thành."] =
-                "Haven Harbor: both press [E] to go ashore.\nApproach the Altar of Memories, stand close, and hold [H] to hold hands.",
+            ["Haven Harbor: cả hai bấm [E] lên bờ.\nCùng tới điểm cuối, đứng sát và giữ [H] nắm tay để hoàn thành."] =
+                "Haven Harbor: both press [E] to go ashore.\nReach the end together, stand close, and hold [H] to hold hands.",
+            ["CÙNG NẮM TAY"] = "HOLD HANDS TOGETHER",
             ["MÀN 2 HOÀN THÀNH\nNẮM TAY NHAU — BẾN BỜ BÌNH MINH"] = "LEVEL 2 COMPLETED\nHAND IN HAND — HAVEN HARBOR",
 
             // ── Level 3: Sky Fortress & Ending ────────────────────────────────
@@ -649,7 +650,6 @@ namespace Blocks.Gameplay.Core
             ["Cầu cửa vịnh"] = "Cove Drawbridge",
             ["Bàn xoay bánh răng"] = "Giant Gear Turntable",
             ["Bánh lái hải đăng"] = "Lighthouse Wheel",
-            ["Bàn thờ ký ức (Climax)"] = "Altar of Memories (Climax)",
             ["Bệ thờ đôi"] = "Dual Altar",
             ["Cây đổ"] = "Fallen Tree",
             ["Chìa khóa cổng sau"] = "Rear Gate Key",
@@ -954,8 +954,8 @@ namespace Blocks.Gameplay.Core
             ["Chờ cối xay dừng rồi chèo qua khe hở"] = "Wait for the watermill to stop, then row through the gap",
             ["Thắp sáng đủ hai hải đăng"] = "Light both lighthouses",
             ["Cùng chèo thuyền vượt qua cối xay"] = "Row together past the watermill",
-            ["Lên bờ, cùng nắm tay tại Bàn Thờ Ký Ức"] = "Go ashore and hold hands at the Altar of Memories",
-            ["nắm tay tại Bàn Thờ Ký Ức"] = "hold hands at the Altar of Memories",
+            ["Lên bờ, cùng nắm tay tại điểm cuối"] = "Go ashore and hold hands at the final point",
+            ["nắm tay để hoàn thành"] = "hold hands to finish",
             ["leo lên bờ"] = "climb ashore",
             ["ngoi lên mặt nước"] = "swim to the surface",
 

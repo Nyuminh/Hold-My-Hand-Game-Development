@@ -35,6 +35,7 @@ namespace Blocks.Gameplay.Core
         public LevelThreeEndingDirector endingDirector;
         public Transform[] checkpoints;
         public Text objective;
+        [SerializeField] AudioClip checkpointChime;
         readonly NetworkVariable<int> progress = new(-1);
         // Moderator level params chosen by the host (see LevelTuning); replicated so both peers agree.
         readonly NetworkVariable<FixedString4096Bytes> tuning = new();
@@ -170,12 +171,22 @@ namespace Blocks.Gameplay.Core
             if (enabledStage != progress.Value) { Restore(enabledStage); return; }
             switch (progress.Value)
             {
-                case 0: if (bridge.Open && BothBeyond(bridge.landing)) progress.Value = 1; break;
-                case 1: if (gate.Open && BothBeyond(gate.lever)) progress.Value = 2; break;
-                case 2: if (BothBeyond(checkpoints[6])) { progress.Value = 3; altar.Armed = true; } break;
-                case 3: if (altar.Lit) progress.Value = 4; break;
+                case 0: if (bridge.Open && BothBeyond(bridge.landing)) ReachCheckpoint(1); break;
+                case 1: if (gate.Open && BothBeyond(gate.lever)) ReachCheckpoint(2); break;
+                case 2: if (BothBeyond(checkpoints[6])) { ReachCheckpoint(3); altar.Armed = true; } break;
+                case 3: if (altar.Lit) ReachCheckpoint(4); break;
             }
         }
+
+        void ReachCheckpoint(int index)
+        {
+            if (index <= progress.Value) return;
+            progress.Value = index;
+            PresentCheckpointRpc();
+        }
+
+        [Rpc(SendTo.Everyone)]
+        void PresentCheckpointRpc() => CheckpointFeedback.Show(checkpointChime);
         bool CanToggleTether => IsSpawned && tether != null && tether.IsSpawned && progress.Value >= 0 &&
             (endingDirector == null || !endingDirector.HasStarted) && !tether.CrewIsFalling && crewRespawnAt.Value < 0;
 

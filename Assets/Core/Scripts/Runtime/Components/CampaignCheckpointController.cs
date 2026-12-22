@@ -10,6 +10,7 @@ namespace Blocks.Gameplay.Core
     public sealed class CampaignCheckpointController : NetworkBehaviour
     {
         public int level = 2;
+        [SerializeField] private AudioClip checkpointChime;
         private readonly NetworkVariable<int> checkpoint = new NetworkVariable<int>();
         private readonly NetworkVariable<int> boatHealth = new NetworkVariable<int>(100);
         // Moderator level params chosen by the host (see LevelTuning); replicated so both peers agree.
@@ -97,8 +98,16 @@ namespace Blocks.Gameplay.Core
                 // positional checkpoint was missed. Never overwrite its saved 6.
                 if (climax.Completed) next = 6;
             }
-            if (next > checkpoint.Value) { checkpoint.Value = next; boatHealth.Value = 100; }
+            if (next > checkpoint.Value)
+            {
+                checkpoint.Value = next;
+                boatHealth.Value = 100;
+                PresentCheckpointRpc();
+            }
         }
+
+        [Rpc(SendTo.Everyone)]
+        private void PresentCheckpointRpc() => CheckpointFeedback.Show(checkpointChime);
         public void RequestRestart(bool fromBeginning) { if (IsSpawned) RestartRpc(fromBeginning); }
 
         private int handledPlacement;
@@ -248,6 +257,15 @@ namespace Blocks.Gameplay.Core
                 GUI.Box(new Rect((Screen.width - 520) * 0.5f, Screen.height * 0.35f, 520, 54),
                     GameLocalization.Tr("Một người đã ngã xuống! Cả đội quay lại checkpoint..."), m_CrewDownStyle);
             }
+        }
+    }
+
+    internal static class CheckpointFeedback
+    {
+        public static void Show(AudioClip chime)
+        {
+            GameplayHudRouter.PushNotice("Đã lưu checkpoint.", 3.5f, HudNoticeKind.Action);
+            if (chime != null) MusicDirector.EnsureInstance().PlayStinger(chime, 0.8f, 0.75f);
         }
     }
 }
